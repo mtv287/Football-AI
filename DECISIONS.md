@@ -1,0 +1,48 @@
+# Architecture Decision Log
+
+Format: ID · date · status · decision · context · consequences.
+
+## D-001 · 2026-12-22 · Accepted · Python 3.13 instead of 3.11
+- **Context:** The spec preferred Python 3.11. The machine's default interpreter is 3.15.2, and PyTorch has no stable Windows CUDA wheels for it. Python 3.13.6 is already installed and supported by PyTorch 2.16, Ultralytics and FastAPI.
+- **Decision:** Use Python 3.13.6 in a project venv (`backend/.venv`), created with `py -3.13 -m venv`.
+- **Consequences:** No extra interpreter install. Always use the venv, never the global `python` (3.15). `scripts/verify_env.py` checks the version is between 3.11 and 3.14.
+
+## D-002 · 2026-12-22 · Accepted · PyTorch 2.16.0 + CUDA 13.2 wheels (cu132)
+- **Context:** Driver 621.24 supports CUDA up to 13.5. The `cu132` index publishes torch 2.16.0 for cp313/win_amd64.
+- **Decision:** `pip install torch==2.16.0 torchvision --index-url https://download.pytorch.org/whl/cu132`.
+- **Consequences:** No CUDA Toolkit or nvcc needed, because the wheels bundle the runtime. Plain `pip install torch` must never be used: it would install the CPU-only build.
+
+## D-003 · 2026-12-22 · Accepted · Ultralytics YOLO (AGPL-3.0) for detection
+- **Context:** Ultralytics is the most practical nano detector + tracker (ByteTrack built in) for 6 GB VRAM. License is AGPL-3.0.
+- **Decision:** Accept AGPL for local/personal use. Weights come only from official Ultralytics release assets.
+- **Consequences:** Distributing a closed-source desktop build would need an Ultralytics Enterprise license, or a switch to an Apache-2.0 detector (RT-DETR, YOLOX, RTMDet). Revisit before Phase 7 packaging.
+
+## D-004 · 2026-12-22 · Accepted · Ollama + Qwen3 1.7B (Q4_K_M) as the local LLM
+- **Context:** No paid APIs allowed. 6 GB VRAM, about 1.2 GB of it already used by the desktop.
+- **Decision:** Ollama (MIT) serving `qwen3:1.7b` (Apache-2.0). Models stored in `F:\AI\ollama-models` (`OLLAMA_MODELS`). `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`. Ollama stays on 127.0.0.1 (`OLLAMA_HOST` never set to 0.0.0.0).
+- **Consequences:** Qwen3 "thinking" mode is off by default (`think=false`) for latency. `num_ctx=2048`.
+
+## D-005 · 2026-12-22 · Accepted · MinGit (portable, per-user) instead of the Git installer
+- **Context:** `winget install Git.Git` needs elevation and failed with exit code 1 in the agent session (UAC not completed).
+- **Decision:** Install the official MinGit 2.56.1.2 zip from git-for-windows GitHub releases (SHA-256 verified) into `%LOCALAPPDATA%\Programs\MinGit` and add it to the user PATH.
+- **Consequences:** CLI git only (no Git GUI/Bash). The full installer can be run later by the user if wanted.
+
+## D-006 · 2026-12-22 · Accepted · Single-process FastAPI with in-process concurrency limits (Phase 1)
+- **Context:** 1–5 users, a single GPU, and no Redis/Celery wanted at this stage.
+- **Decision:** `asyncio.Semaphore` limits: LLM = 1 concurrent request, GPU jobs = 1. A durable job queue gets designed in Phase 2, when video jobs exist.
+- **Consequences:** Simple and testable. Limits do not survive restarts and do not span processes, which is acceptable for Phase 1.
+
+## D-007 · 2026-12-22 · Accepted · SQLite / no DB in Phase 1; PostgreSQL + pgvector deferred to Phase 3
+- **Context:** Phase 1 has no persistent domain data.
+- **Decision:** No database in Phase 1.
+- **Consequences:** Phase 3 decides how to install PostgreSQL (native Windows vs. Docker).
+
+## D-008 · 2026-12-23 · Accepted · Localhost security hardening before auth (Phase 1)
+- **Context:** Phase 1 has no user authentication yet, so a malicious webpage visited by the user could attempt DNS rebinding or cross-site simple POSTs against `127.0.0.1:8000`, or starve the single GPU via oversized prompts/responses.
+- **Decision:** Enforce `TrustedHostMiddleware` (`127.0.0.1`, `localhost`), non-wildcard CORS allowlist, 64 KB body-size cap, server-controlled `system` prompt (client roles limited to `user`/`assistant`), `num_predict=512`, `chat_max_total_chars=8000`, bounded FIFO limiter with wait timeout, loopback-only `ollama_base_url` (unless `FAI_OLLAMA_ALLOW_REMOTE=true`), and `trust_env=False` on `httpx.AsyncClient`.
+- **Consequences:** Strong localhost baseline. Full auth, TLS, and per-user rate limiting remain mandatory before any non-localhost exposure.
+
+## D-009 · 2026-12-23 · Accepted · `yolo11n.pt` as initial Phase 2 baseline over `yolo26n.pt`
+- **Context:** Both nano models were benchmarked on RTX 3050 (`imgsz=640`, FP16, `batch=1`, 100 iters). `yolo11n.pt` ran at 14.92 ms mean (67.0 FPS equiv., 40.3 MB peak Torch VRAM) vs. `yolo26n.pt` at 16.18 ms mean (61.8 FPS equiv., 41.0 MB).
+- **Decision:** Start Phase 2 with `yolo11n.pt` and re-evaluate both (plus fine-tuned weights) on real football match footage for small-ball recall.
+- **Consequences:** Fast baseline with minimal VRAM; ball detection accuracy remains to be measured on football clips in Phase 2.

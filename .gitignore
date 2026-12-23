@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets / local config
+.env
+.env.*
+!.env.example
+
+# Models, data, media (large, never committed)
+models/*
+!models/.gitkeep
+data/
+uploads/
+runs/
+*.pt
+*.onnx
+*.engine
+*.mp4
+*.avi
+*.mkv
+
+# Benchmark outputs
+benchmarks/results/*
+!benchmarks/results/.gitkeep
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Node (Phase 5+)
+node_modules/
+.next/

@@ -1,0 +1,88 @@
+# FOOTBALL AI
+
+A football (soccer) analysis platform that runs entirely on your own machine: computer vision on match video, football data, tactical intelligence, and a local AI chatbot. It uses **no paid AI APIs**. All inference runs locally on an RTX 3050 (6 GB).
+
+> **Status:** Phase 1 (Environment & Foundation). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
+
+## What works today (Phase 1)
+- PyTorch 2.16 + CUDA 13.2 on the RTX 3050 (verified by `scripts/verify_env.py`)
+- Ultralytics YOLO nano inference on the GPU (`scripts/bench_yolo.py`)
+- Local LLM: Ollama + Qwen3 1.7B (Q4_K_M) (`scripts/bench_llm.py`)
+- FastAPI backend (localhost only):
+  - `GET  /health`: liveness
+  - `GET  /api/v1/system/diagnostics`: CPU, RAM, GPU utilization, VRAM, Ollama status, queue lengths
+  - `POST /api/v1/chat`: football chatbot via the local Qwen model
+
+## Requirements
+| Component | Version used | Notes |
+|---|---|---|
+| Windows 11 | 26200 | |
+| NVIDIA driver | 621.24 (CUDA 13.5) | No CUDA Toolkit needed |
+| Python | **3.13** (`py -3.13`) | The default `python` is 3.15, which has no PyTorch CUDA wheels. Always use the venv |
+| Ollama | 0.40.25 | Models stored in `F:\AI\ollama-models` |
+| Git | MinGit 2.56.1 | Per-user install |
+| FFmpeg | 9.1 | For later phases |
+
+## Setup (fresh machine)
+```powershell
+cd F:\FootballAI
+py -3.13 -m venv backend\.venv
+backend\.venv\Scripts\python.exe -m pip install --upgrade pip
+# 1) PyTorch with CUDA. MUST use the CUDA index, otherwise you get a CPU-only build
+backend\.venv\Scripts\python.exe -m pip install torch==2.16.0 torchvision --index-url https://download.pytorch.org/whl/cu132
+# 2) Backend + CV + dev tools
+cd backend; .\.venv\Scripts\python.exe -m pip install -e ".[cv,dev]"; cd ..
+# 3) Disable Ultralytics analytics (privacy)
+backend\.venv\Scripts\yolo.exe settings sync=False
+# 4) Ollama (user env vars, then install, then pull the model)
+[Environment]::SetEnvironmentVariable('OLLAMA_MODELS','F:\AI\ollama-models','User')
+[Environment]::SetEnvironmentVariable('OLLAMA_MAX_LOADED_MODELS','1','User')
+[Environment]::SetEnvironmentVariable('OLLAMA_NUM_PARALLEL','1','User')
+winget install --id Ollama.Ollama -e
+ollama pull qwen3:1.7b
+```
+
+## Run
+```powershell
+# Ollama must be running (Start menu "Ollama", or in a terminal: ollama serve)
+cd F:\FootballAI\backend
+copy ..\.env.example .env      # optional; defaults are safe
+.\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+```
+Then:
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/system/diagnostics | ConvertTo-Json -Depth 5
+$body = @{ messages = @(@{ role = 'user'; content = 'What is a false nine?' }) } | ConvertTo-Json -Depth 3
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/chat -Method Post -ContentType 'application/json' -Body $body
+```
+Interactive API docs: http://127.0.0.1:8000/docs
+
+## Verify / test
+```powershell
+cd F:\FootballAI
+backend\.venv\Scripts\python.exe scripts\verify_env.py      # CUDA / GPU check
+backend\.venv\Scripts\python.exe scripts\bench_yolo.py      # YOLO benchmark
+backend\.venv\Scripts\python.exe scripts\bench_llm.py       # Qwen benchmark (Ollama running)
+cd backend
+.\.venv\Scripts\python.exe -m pytest --cov=app              # unit tests
+$env:FAI_RUN_INTEGRATION="1"; .\.venv\Scripts\python.exe -m pytest -m integration   # live tests
+```
+More detail: [TESTING.md](TESTING.md).
+
+## Troubleshooting
+| Symptom | Fix |
+|---|---|
+| `torch.cuda.is_available()` is False | A CPU wheel was installed. Reinstall with `--index-url .../cu132` |
+| `/api/v1/chat` returns 503 | Ollama is not running: start the Ollama app or run `ollama serve` |
+| `/api/v1/chat` returns 502 "model not found" | Run `ollama pull qwen3:1.7b` |
+| `/api/v1/chat` returns 429 | The LLM is busy (1 request at a time + small queue). Retry |
+| 400 "Invalid host header" | Use `127.0.0.1`/`localhost`, or add the host to `FAI_ALLOWED_HOSTS` |
+| Ollama tray app logs "Unable to init instance" | Run `ollama serve` in a terminal instead (seen in the agent session) |
+| CUDA out of memory | Close GPU-heavy apps. Unload Qwen: `ollama stop qwen3:1.7b` |
+
+## Documentation
+[ARCHITECTURE.md](ARCHITECTURE.md) · [ROADMAP.md](ROADMAP.md) · [TASKS.md](TASKS.md) · [CHANGELOG.md](CHANGELOG.md) · [TESTING.md](TESTING.md) · [HARDWARE_PROFILE.md](HARDWARE_PROFILE.md) · [DECISIONS.md](DECISIONS.md)
+
+## Licenses of key components
+Ultralytics YOLO: **AGPL-3.0** (see DECISIONS.md D-003) · Qwen3: Apache-2.0 · Ollama: MIT · PyTorch: BSD-3 · FastAPI: MIT · OpenCV: Apache-2.0
