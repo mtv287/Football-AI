@@ -18,6 +18,7 @@ MAX_CHAT_CHARS = 20_000
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _KEY_CHARSET_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z", re.ASCII)
 _SOURCE_NAME_RE = re.compile(r"^[a-z0-9_]{1,64}\Z", re.ASCII)
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}\Z", re.ASCII)
 
 
 class Settings(BaseSettings):
@@ -32,6 +33,7 @@ class Settings(BaseSettings):
 
     # API server (bind locally only; never expose dev APIs publicly)
     api_host: str = "127.0.0.1"
+    api_allow_remote: bool = False
     api_port: int = Field(default=8000, ge=1, le=65535)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     enable_docs: bool = True
@@ -109,6 +111,22 @@ class Settings(BaseSettings):
     football_auto_sync_interval_s: float = Field(default=21_600.0, ge=300.0, allow_inf_nan=False)
     football_auto_sync_sources: list[str] = Field(default_factory=lambda: ["openfootball"])
 
+    # Football Intelligence & RAG (Phase 4)
+    embedding_backend: Literal["none", "trigram", "onnx_cpu"] = "trigram"
+    embedding_onnx_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_onnx_local_only: bool = True
+    embedding_trigram_dims: int = Field(default=256, ge=64, le=1024)
+    rag_top_k: int = Field(default=6, ge=1, le=20)
+    rag_min_score: float = Field(default=0.01, ge=0.0, le=1.0, allow_inf_nan=False)
+    rag_chat_temperature: float = Field(default=0.1, ge=0.0, le=1.0, allow_inf_nan=False)
+    rag_report_temperature: float = Field(default=0.15, ge=0.0, le=1.0, allow_inf_nan=False)
+    rag_max_evidence_tokens: int = Field(default=750, ge=128, le=4096)
+    rag_max_history_turns: int = Field(default=4, ge=0, le=20)
+    cv_ball_min_ratio_for_ball_analytics: float = Field(
+        default=0.15, gt=0.0, le=1.0, allow_inf_nan=False
+    )
+    rag_auto_index_on_sync: bool = True
+
     @property
     def resolved_db_path(self) -> Path:
         return self.db_path if self.db_path is not None else self.data_dir / "football_ai.db"
@@ -116,6 +134,25 @@ class Settings(BaseSettings):
     @property
     def heatmaps_dir(self) -> Path:
         return self.data_dir / "heatmaps"
+
+    @property
+    def embeddings_cache_dir(self) -> Path:
+        return self.models_dir / "embeddings"
+
+    @field_validator("embedding_onnx_model")
+    @classmethod
+    def _validate_embedding_model(cls, value: str) -> str:
+        cleaned = value.strip()
+        segments = cleaned.split("/")
+        if (
+            not _MODEL_ID_RE.match(cleaned)
+            or ".." in cleaned
+            or cleaned.startswith("/")
+            or cleaned.endswith("/")
+            or any(seg in ("", ".") for seg in segments)
+        ):
+            raise ValueError("embedding_onnx_model must be a safe model identifier")
+        return cleaned
 
     @field_validator("cv_default_model")
     @classmethod
@@ -175,12 +212,25 @@ class Settings(BaseSettings):
         return value.rstrip("/")
 
     @model_validator(mode="after")
-    def _ollama_must_be_local(self) -> Settings:
+    def _validate_runtime_invariants(self) -> Settings:
         host = urlsplit(self.ollama_base_url).hostname
         if not self.ollama_allow_remote and host not in LOOPBACK_HOSTS:
             raise ValueError(
                 f"ollama_base_url host '{host}' is not loopback; "
                 "set FAI_OLLAMA_ALLOW_REMOTE=true to allow it explicitly"
+            )
+        if not self.api_allow_remote and self.api_host not in LOOPBACK_HOSTS:
+            raise ValueError(
+                f"api_host '{self.api_host}' is not loopback; "
+                "set FAI_API_ALLOW_REMOTE=true to allow non-local binding explicitly"
+            )
+        if self.ollama_num_predict >= self.ollama_num_ctx:
+            raise ValueError("ollama_num_predict must be strictly less than ollama_num_ctx")
+        max_safe_evidence = max(128, self.ollama_num_ctx - self.ollama_num_predict - 256)
+        if self.rag_max_evidence_tokens > max_safe_evidence:
+            raise ValueError(
+                f"rag_max_evidence_tokens ({self.rag_max_evidence_tokens}) exceeds safe "
+                f"prompt headroom ({max_safe_evidence}) for num_ctx={self.ollama_num_ctx}"
             )
         return self
 

@@ -2,9 +2,9 @@
 
 A football (soccer) analysis platform that runs entirely on your own machine: computer vision on match video, football data, tactical intelligence, and a local AI chatbot. It uses **no paid AI APIs**. All inference runs locally on an RTX 3050 (6 GB).
 
-> **Status:** Phase 3 Complete (Football Data Engine). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
+> **Status:** Phase 4 Complete (Football Intelligence Engine). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
 
-## What works today (Phases 1–3)
+## What works today (Phases 1–4)
 - PyTorch 2.16 + CUDA 13.2 on the RTX 3050 (`scripts/verify_env.py`)
 - Local LLM: Ollama + Qwen3 1.7B Q4_K_M (`scripts/bench_llm.py`)
 - Computer Vision pipeline (`scripts/bench_cv_pipeline.py`):
@@ -18,14 +18,25 @@ A football (soccer) analysis platform that runs entirely on your own machine: co
   - Pluggable keyless collectors: **OpenFootball** (CC0), **StatsBomb Open Data** (with attribution + bounded lineups), **TheSportsDB Free Tier** (`key=123`)
   - Optional **football-data.org v4** collector activated by setting `FAI_FOOTBALL_DATA_API_KEY` in `backend/.env`
   - Hardened outbound HTTP (HTTPS host allowlists, `Accept-Encoding: identity`, byte cap, sliding-window rate limits, `429`/`503` backoff, secret redaction) and strict per-record provenance (`source_name`, `source_url`, `retrieved_at`)
+- Football Intelligence Engine (`backend/app/intelligence/`, SQLite WAL + external-content FTS5 + local CPU vectors behind Protocols):
+  - Deterministic football statistics (`computed`): derived league tables, team form/streaks/home-away/HT-FT splits, same-source H2H, scope-isolated NULL-safe player summaries
+  - Honest CV tactical analytics (`measured` + `estimated` in `image_normalized` coordinates) with ball-recall quality gating (`>= 15%`), explicit unavailable-metric disclosures, and user-confirmed job-to-match linking
+  - Two-tier CPU-only embeddings (Tier 0 zero-download NumPy trigram default; Tier 1 optional `[intel]` CPU ONNX via `fastembed`, zero `torch` / zero VRAM) + SQL-first hybrid FTS5/Vector RRF retrieval
+  - Grounded local Qwen3 1.7B chatbot with NFKC prompt-injection sanitization, isolated `<evidence_...>` user context, deterministic pre-LLM abstention, and post-LLM citation/CV claim validation
+  - Two-layer persisted match/CV reports (deterministic JSON + optional `llm_generated` tactical narrative)
 - FastAPI backend (localhost only):
-  - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/chat`
+  - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/chat` (optional `grounding=true`)
   - `POST /api/v1/videos` · `GET /api/v1/videos` · `GET /api/v1/videos/{video_id}`
   - `POST /api/v1/videos/{video_id}/jobs` · `GET /api/v1/jobs` · `GET /api/v1/jobs/{job_id}`
   - `GET  /api/v1/jobs/{job_id}/results` · `GET /api/v1/jobs/{job_id}/heatmaps/{scope}?format=json|png`
   - `GET  /api/v1/football/sources` · `POST /api/v1/football/sync` · `GET /api/v1/football/sync/runs[/{run_id}]`
   - `GET  /api/v1/football/leagues[/{league_id}/standings]` · `GET /api/v1/football/teams[/{team_id}]`
   - `GET  /api/v1/football/players[/{player_id}/stats]` · `GET /api/v1/football/matches[/{match_id}]`
+  - `PUT/GET/DELETE /api/v1/intelligence/jobs/{job_id}/match-link` · `GET /api/v1/intelligence/jobs/{job_id}/tactical-summary`
+  - `GET  /api/v1/intelligence/leagues/{league_id}/standings/computed` · `GET /api/v1/intelligence/teams/{team_id}/analytics`
+  - `GET  /api/v1/intelligence/teams/head-to-head` · `GET /api/v1/intelligence/players/{player_id}/summary`
+  - `POST /api/v1/intelligence/index/rebuild` · `GET /api/v1/intelligence/search` · `POST /api/v1/intelligence/chat`
+  - `POST/GET /api/v1/intelligence/reports[/{report_id}[/narrative]]`
 
 ## Requirements
 | Component | Version used | Notes |

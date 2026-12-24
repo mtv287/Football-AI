@@ -251,3 +251,25 @@ async def test_unload_returns_false_when_ollama_unreachable() -> None:
     ok = await client.unload()
     await client.aclose()
     assert ok is False
+
+
+async def test_chat_supports_per_call_temperature_and_option_overrides() -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json=CHAT_OK)
+
+    client = make_client(handler)
+    await client.chat(
+        [{"role": "user", "content": "hi"}],
+        temperature=0.1,
+        num_ctx=3072,
+        num_predict=300,
+    )
+    await client.aclose()
+    opts = seen["body"]["options"]
+    assert opts["temperature"] == pytest.approx(0.1)
+    assert opts["num_ctx"] == 3072
+    assert opts["num_predict"] == 300
+    assert seen["body"]["think"] is False

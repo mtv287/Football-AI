@@ -6,6 +6,7 @@ import asyncio
 import logging
 import sys
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -125,6 +126,7 @@ class JobManager:
         runner: CVRunner,
         settings: Settings,
         llm_limiter: ConcurrencyLimiter | None = None,
+        on_job_complete: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._repo = repo
         self._gpu_limiter = gpu_limiter
@@ -132,6 +134,7 @@ class JobManager:
         self._ollama = ollama
         self._runner = runner
         self._settings = settings
+        self._on_job_complete = on_job_complete
         self._tasks: set[asyncio.Task[None]] = set()
         self._inflight = 0
 
@@ -192,6 +195,17 @@ class JobManager:
                 if unload_ollama:
                     await self._unload_ollama_safely()
                 await self._runner.run(job_id, timeout_s=self._settings.cv_job_timeout_s)
+            # Refresh CV RAG doc outside the GPU slot so indexing never delays queued GPU jobs.
+            if self._on_job_complete is not None:
+                try:
+                    await self._on_job_complete(job_id)
+                except Exception as idx_exc:
+                    logger.warning(
+                        "Post-CV RAG refresh skipped for %s (%s): %s",
+                        job_id,
+                        type(idx_exc).__name__,
+                        _clean_log_line(str(idx_exc)),
+                    )
         except asyncio.CancelledError:
             await asyncio.to_thread(
                 self._repo.finish_job,

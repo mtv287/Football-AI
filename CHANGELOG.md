@@ -2,6 +2,23 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [0.4.0] - 2026-12-24 (Phase 4 — Football Intelligence Engine)
+### Added
+- **SQLite WAL + External-Content FTS5 + Local Vector Storage (`backend/app/storage/`):**
+  - Atomic `BEGIN IMMEDIATE` `PRAGMA user_version` schema migrations (`SCHEMA_VERSION=2`) in `db.py` with `video_match_links`, `match_reports` (cross-column JSON/report-type/narrative CHECK invariants), `rag_docs` (including `away_team_id`), trigger-maintained external-content `rag_docs_fts`, parent-delete orphan cleanup triggers, `rag_embeddings` (BLOB-length & norm CHECK constraints), and composite indexes.
+  - PG-portable `IntelligenceRepository` & `KnowledgeIndex` Protocols (`intelligence_models.py`, `intelligence_repo.py`) with two-phase float64 cosine vector search, similarity floors, strict `allow_nan=False` JSON writes, chunked WAL transactions, and `ANALYZE`/`PRAGMA optimize`.
+- **Football Statistics & Honest CV Tactical Analytics (`backend/app/intelligence/`):**
+  - `football_stats.py`: deterministic `computed` league standings (knockout-stage exclusion, truncation tracking, symmetric upstream diff), team form/streaks/home-away/HT-FT splits, same-source head-to-head, and scope-isolated NULL-safe player summaries with paired per-90 rates.
+  - `cv_analytics.py`: chunk-streamed `measured` detection/fragmentation telemetry + `estimated` `image_normalized` spatial centroids/spread/separation, observed-frame cut spikes, aspect-adjusted ball proximity gated on `ball_detection_ratio >= 0.15`, and explicit unavailable-metric disclosures.
+- **CPU-Only Embeddings, Hybrid RAG, Grounded Chat & Match Reports (`backend/app/intelligence/`):**
+  - `embeddings.py`: `EmbeddingProvider` Protocol with Tier 0 pure-NumPy trigram hashing default (`trigram`), `none`, and Tier 1 optional CPU ONNX (`fastembed`, `[intel]` extra, thread-locked, offline-default, zero `torch`).
+  - `rag_indexer.py` & `rag.py`: thread-safe delta `KnowledgeIndexer` (in-memory standings, unchanged-CV skip, batched embeddings, O(1) CV & report indexing, never indexes `llm_generated` prose), NFKC prompt-injection sanitizer, and two-stage SQL-first + FTS5/Vector RRF `HybridRetriever`.
+  - `grounding.py` & `reports.py`: conservative `num_ctx` token budgeter, randomized `<evidence_...>` user-context isolation, NFKC pre-LLM abstention (missing evidence & forbidden CV metrics), post-LLM citation/CV claim validation, per-call `OllamaClient` `temperature` support, and two-layer persisted match/CV reports (deterministic JSON + opt-in narrative that never overwrites ready narratives on transient LLM failure).
+- **REST API & Security Hardening (`backend/app/api/intelligence.py`, `chat.py`, `system.py`, `main.py`):**
+  - Added `/api/v1/intelligence/*` endpoints (match links, computed standings, team analytics, H2H, player summary, CV tactical summary, RAG rebuild/search, grounded `/chat`, reports & narratives), backward-compatible `grounding=true` opt-in on `/api/v1/chat`, intelligence telemetry in `/api/v1/system/diagnostics`, ASGI streaming body-size middleware (closing `Transfer-Encoding: chunked` 413 bypass), loopback `api_host` guard, and `PUT`/`DELETE` CORS + allowlisted `Sec-Fetch-Site` CSRF defense.
+- **Tests (`tests/unit/test_intelligence_*.py`, `tests/integration/test_intelligence_live.py`):**
+  - Unit tests, 33-case golden RAG/abstention/prompt-injection evaluation suite, and live end-to-end integration test (OpenFootball + RTX 3050 GPU CV + Qwen3 1.7B).
+
 ## [0.3.0] - 2026-12-24 (Phase 3 — Football Data)
 ### Added
 - **SQLite WAL Football Data Repository (`backend/app/storage/`):**

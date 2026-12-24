@@ -5,7 +5,7 @@
 | 1 | Environment & foundation: CUDA, YOLO, Ollama/Qwen, FastAPI, health, diagnostics, chat, tests | **Completed (2026-12-23)** |
 | 2 | Computer vision: detection pipeline, players/ball, ByteTrack, team classification, video upload, results storage, heatmaps | **Completed (2026-12-24)** |
 | 3 | Football data: SQLite WAL behind `FootballDataRepository` Protocol, pluggable keyless collectors (OpenFootball, StatsBomb Open Data, TheSportsDB free tier) + optional `football-data.org` v4, normalizers with provenance, async sync manager, REST APIs | **Completed (2026-12-24)** |
-| 4 | Football intelligence: PostgreSQL + pgvector migration (behind Protocols), statistics engine, CV integration, tactical/player/team analysis, RAG, chatbot grounding, match reports | Not started |
+| 4 | Football intelligence: SQLite WAL + external-content FTS5 + CPU local vectors (`D-017`/`D-018`), football statistics engine, honest CV tactical analytics, job-to-match links, SQL-first hybrid RAG, grounded chatbot with abstention/citations, two-layer match reports | **Completed (2026-12-24)** |
 | 5 | Web & desktop: Next.js dashboard, upload, match/player pages, chat UI, Tauri app | Not started |
 | 6 | Live analysis: stream ingestion, real-time sampling, incremental stats, live dashboard | Not started |
 | 7 | Optimization & release: performance, queue, security review, multi-user tests, packaging | Not started |
@@ -39,6 +39,14 @@
 - [x] Football Data REST APIs (`/api/v1/football/sources`, `/sync`, `/sync/runs`, `/leagues`, `/leagues/{id}/standings`, `/teams`, `/teams/{id}`, `/players`, `/players/{id}/stats`, `/matches`, `/matches/{id}`)
 - [x] Automated tests pass (148 unit + 3 live keyless football integration = 151 passed, 86% branch coverage, `ruff` clean)
 
-## Phase 4 entry notes
-- Swap `SQLiteAnalysisRepository` and `SQLiteFootballDataRepository` with PostgreSQL + `pgvector` behind their existing Protocols (see `DECISIONS.md` D-012 & D-014 for type/index migration notes: `TEXT` deterministic entity IDs stay `TEXT`, `data_sync_runs.id` → `UUID`, `*_json` → `JSONB`, timestamps → `TIMESTAMPTZ`, `pg_trgm` GIN indexes for name search, `pgvector` embeddings for RAG).
-- Ground local Qwen3 chat in structured football DB + CV stats via RAG, tagging derived metrics `estimated` / `computed` and LLM prose `llm_generated`.
+## Phase 4 acceptance criteria (verified live with OpenFootball + GPU CV + Qwen3 1.7B)
+- [x] SQLite WAL + atomic `PRAGMA user_version` migrations (`SCHEMA_VERSION=2`), external-content trigger-maintained FTS5 (`rag_docs_fts`), `rag_embeddings` with `CHECK` constraints, `video_match_links`, and `match_reports` behind PG-portable `IntelligenceRepository` & `KnowledgeIndex` Protocols (`D-017`)
+- [x] Deterministic football statistics engine (`computed`): derived league standings (knockout-excluded + upstream diff), team form/streaks/home-away/HT-FT splits, same-source H2H, scope-isolated NULL-safe player summaries
+- [x] Honest CV tactical analytics (`measured` + `estimated`, `image_normalized`): chunk-streamed detection aggregation, per-frame team detection share & spatial centroids/spread, inter-team separation, observed-frame cut spikes, aspect-adjusted ball proximity gated on `ball_detection_ratio >= 0.15`, and explicit unavailable-metric disclosures
+- [x] CPU-only two-tier local embeddings (`D-018`, zero VRAM / zero `torch`): Tier 0 default pure-NumPy trigram hashing + FTS5 BM25 + SQL-first RRF; Tier 1 optional CPU ONNX (`fastembed`, `[intel]` extra)
+- [x] Hardened grounded RAG chatbot (`POST /api/v1/intelligence/chat` + backward-compatible `grounding=true` on `POST /api/v1/chat`): NFKC prompt-injection sanitizer, randomized `<evidence_...>` user-context isolation, conservative `num_ctx` token budgeter, deterministic pre-LLM abstention (missing evidence & forbidden CV metrics), and post-LLM citation/CV claim validation
+- [x] Two-layer match/CV reports (`match`, `cv_clip`, `combined`): instant deterministic structured JSON + SHA-256 fingerprint + opt-in low-temperature `llm_generated` narrative (never clobbers ready narratives on transient LLM outage)
+- [x] Automated tests pass (unit + 33-case golden RAG/abstention/injection eval suite + live OpenFootball/GPU-CV/Qwen3 integration, ≥85% branch coverage, `ruff` clean, zero `torch` in FastAPI)
+
+## Phase 5 entry notes
+- Build Next.js (App Router, TypeScript) web dashboard + Tauri desktop shell targeting the Phase 1–4 localhost REST APIs (`127.0.0.1:8000`), surfacing video upload/heatmaps, football tables/matches/players, job-to-match linking, grounded RAG chat with inline citations, and match reports.

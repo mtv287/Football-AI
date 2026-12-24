@@ -33,8 +33,18 @@
 - [x] Expose Football Data REST API (`api/football.py`: sources, sync/runs, paginated leagues/standings/teams/players/stats/matches) and wire `queues.football_sync` into system diagnostics
 - [x] Complete parallel `python-reviewer`, `database-reviewer`, and `security-reviewer` reviews; fix all HIGH & actionable MEDIUM findings and re-verify (148 unit + 3 live football integration passed, 86% coverage, `ruff` clean)
 
+## Phase 4 — Football Intelligence Engine (Completed)
+- [x] Evaluate storage & vector options for 16 GB RAM / RTX 3050 6 GB Windows machine (`architect` review → `D-017` SQLite WAL + external-content FTS5 + local CPU vectors behind Protocols; `D-018` CPU-only two-tier embeddings avoiding Ollama VRAM thrashing)
+- [x] Add atomic `PRAGMA user_version` migrations (`db.py`, `SCHEMA_VERSION=2`), `video_match_links`, `match_reports`, `rag_docs` (with `away_team_id`), trigger-maintained `rag_docs_fts`, parent-delete cleanup triggers, and `rag_embeddings` behind `IntelligenceRepository` & `KnowledgeIndex` Protocols
+- [x] Build deterministic Football Statistics Engine (`intelligence/football_stats.py`: knockout-safe computed standings, team analytics/form/HT-FT, same-source H2H, scope-isolated NULL-safe player summaries)
+- [x] Build honest streaming CV Tactical Analytics (`intelligence/cv_analytics.py`: `measured` telemetry, `estimated` `image_normalized` spatial/separation/cut-spike metrics, aspect-adjusted ball proximity gated on `ball_detection_ratio >= 0.15`, explicit unavailable-metric disclosures)
+- [x] Build CPU-only `EmbeddingProvider` Protocol (`intelligence/embeddings.py`: Tier 0 pure-NumPy trigram default, `none`, optional Tier 1 CPU ONNX `[intel]` extra via `fastembed`, zero `torch`)
+- [x] Build thread-safe delta `KnowledgeIndexer` (`rag_indexer.py`) and SQL-first + FTS5/Vector RRF `HybridRetriever` (`rag.py`) with NFKC prompt-injection sanitization and similarity floors
+- [x] Build `GroundedChatService` (`grounding.py`: conservative `num_ctx` token budgeter, randomized `<evidence_...>` user-context isolation, pre-LLM abstention, post-LLM citation & CV claim checks) and two-layer `MatchReportService` (`reports.py`)
+- [x] Expose `/api/v1/intelligence/*` REST APIs, backward-compatible `grounding=true` opt-in on `/api/v1/chat`, streaming ASGI body-size middleware (chunked 413 guard), expanded CORS (`PUT`/`DELETE`), and `/api/v1/system/diagnostics` intelligence status
+- [x] Run parallel `python-reviewer`, `database-reviewer`, and `security-reviewer` reviews; fix all CRITICAL, HIGH, and actionable MEDIUM findings and verify unit + 33-case golden eval suite + live OpenFootball/GPU-CV/Qwen3 integration
+
 ## Later Phases (Backlog)
-- [ ] Phase 4: PostgreSQL + `pgvector` migration (behind `AnalysisRepository` & `FootballDataRepository`) + Football Intelligence Engine (stats, tactical analysis, RAG, grounded chatbot, match reports)
 - [ ] Phase 5: Web (React/Next.js/TypeScript) & Desktop (Tauri)
 - [ ] Phase 6: Live stream ingestion & real-time sampled analysis
-- [ ] Phase 7: Optimization, security hardening, packaging & release
+- [ ] Phase 7: Optimization, optional PostgreSQL + `pgvector` server profile, security hardening, packaging & release

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from app.services.gpu_monitor import read_gpu_stats
 from app.services.ollama_client import OllamaError
 from app.services.system_monitor import read_system_stats
+from app.storage.db import get_schema_version
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
@@ -61,17 +62,32 @@ async def _ollama_status(request: Request) -> dict[str, Any]:
     }
 
 
+def _intelligence_status(request: Request) -> dict[str, Any]:
+    state = request.app.state
+    db_path = state.settings.resolved_db_path
+    embedder = state.embedder
+    idx = state.knowledge_index
+    return {
+        "schema_version": get_schema_version(db_path),
+        "rag_documents": idx.count_documents(),
+        "rag_embeddings": idx.count_embeddings(model_id=embedder.model_id),
+        "embedding": embedder.status_detail(),
+    }
+
+
 @router.get("/diagnostics")
 async def diagnostics(request: Request) -> dict[str, Any]:
-    system, gpu, ollama = await asyncio.gather(
+    system, gpu, ollama, intel = await asyncio.gather(
         asyncio.to_thread(read_system_stats),
         asyncio.to_thread(read_gpu_stats),
         _ollama_status(request),
+        asyncio.to_thread(_intelligence_status, request),
     )
     return {
         "system": asdict(system),
         "gpu": asdict(gpu),
         "ollama": ollama,
+        "intelligence": intel,
         "queues": {
             "llm": request.app.state.llm_limiter.snapshot(),
             "gpu": request.app.state.gpu_limiter.snapshot(),

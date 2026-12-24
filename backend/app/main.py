@@ -12,6 +12,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,17 +20,22 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import chat, football, health, system, videos
+from app.api import chat, football, health, intelligence, system, videos
 from app.config import Settings, get_settings
 from app.cv.jobs import JobManager, SubprocessCVRunner
 from app.cv.protocols import CVRunner
 from app.football.collectors.base import FootballCollector
 from app.football.sync import FootballSyncManager, build_default_collectors
+from app.intelligence.embeddings import build_embedding_provider
+from app.intelligence.grounding import GroundedChatService
+from app.intelligence.rag import HybridRetriever, KnowledgeIndexer
+from app.intelligence.reports import MatchReportService
 from app.logging_config import setup_logging
 from app.services.limiter import ConcurrencyLimiter
 from app.services.ollama_client import LLMClient, OllamaClient
 from app.storage.db import init_db
 from app.storage.football_repo import SQLiteFootballDataRepository
+from app.storage.intelligence_repo import SQLiteIntelligenceRepository, SQLiteKnowledgeIndex
 from app.storage.repository import SQLiteAnalysisRepository
 from app.video.probe import FFprobeProber, VideoProber
 
@@ -43,7 +49,91 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
 }
+_SAFE_FETCH_SITES = frozenset({"same-origin", "none"})
+
+
+class _StreamingBodyLimitMiddleware:
+    """Enforce request body byte limits on both Content-Length and Transfer-Encoding: chunked."""
+
+    def __init__(self, app: Any, settings: Settings) -> None:
+        self._app = app
+        self._settings = settings
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self._app(scope, receive, send)
+            return
+
+        method = str(scope.get("method", "GET")).upper()
+        path = str(scope.get("path", ""))
+        limit = (
+            self._settings.video_max_upload_bytes + UPLOAD_ENVELOPE_OVERHEAD
+            if method == "POST" and path == UPLOAD_PATH
+            else self._settings.max_body_bytes
+        )
+
+        # Reject invalid/oversized Content-Length or dual Content-Length + Transfer-Encoding.
+        headers = scope.get("headers") or []
+        cl_values = [v.decode("latin-1") for k, v in headers if k.lower() == b"content-length"]
+        te_present = any(k.lower() == b"transfer-encoding" for k, _ in headers)
+        if cl_values and te_present:
+            resp = JSONResponse(
+                {"detail": "conflicting Content-Length and Transfer-Encoding"},
+                status_code=400,
+                headers=SECURITY_HEADERS,
+            )
+            await resp(scope, receive, send)
+            return
+        for declared in cl_values:
+            if not (declared.isascii() and declared.isdigit()) or int(declared) > limit:
+                resp = JSONResponse(
+                    {"detail": "request body too large"},
+                    status_code=413,
+                    headers=SECURITY_HEADERS,
+                )
+                await resp(scope, receive, send)
+                return
+
+        is_upload = method == "POST" and path == UPLOAD_PATH
+        if is_upload or method in ("GET", "HEAD", "OPTIONS"):
+            await self._app(scope, receive, send)
+            return
+
+        # For small JSON/control routes (<= max_body_bytes), bound streamed chunked reads upfront.
+        chunks: list[bytes] = []
+        received = 0
+        while True:
+            message = await receive()
+            if message.get("type") == "http.disconnect":
+                return
+            body = message.get("body") or b""
+            if body:
+                received += len(body)
+                if received > limit:
+                    resp = JSONResponse(
+                        {"detail": "request body too large"},
+                        status_code=413,
+                        headers=SECURITY_HEADERS,
+                    )
+                    await resp(scope, receive, send)
+                    return
+                chunks.append(body)
+            if not message.get("more_body", False):
+                break
+
+        payload = b"".join(chunks)
+        sent_body = False
+
+        async def _replay_receive() -> dict[str, Any]:
+            nonlocal sent_body
+            if not sent_body:
+                sent_body = True
+                return {"type": "http.request", "body": payload, "more_body": False}
+            return await receive()
+
+        await self._app(scope, _replay_receive, send)
 
 
 def _build_ollama_client(settings: Settings) -> OllamaClient:
@@ -59,12 +149,6 @@ def _build_ollama_client(settings: Settings) -> OllamaClient:
     )
 
 
-def _body_limit_for(request: Request, settings: Settings) -> int:
-    if request.method == "POST" and request.url.path == UPLOAD_PATH:
-        return settings.video_max_upload_bytes + UPLOAD_ENVELOPE_OVERHEAD
-    return settings.max_body_bytes
-
-
 def _is_blocked_cross_site_post(request: Request, settings: Settings) -> bool:
     """Block browser cross-site or unapproved same-site state-changing requests to localhost."""
     if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
@@ -76,10 +160,12 @@ def _is_blocked_cross_site_post(request: Request, settings: Settings) -> bool:
     origin = origins[0] if origins else None
     if origin is not None and origin not in allowed_origins:
         return True
-    sec_fetch_site = request.headers.get("sec-fetch-site")
-    return sec_fetch_site in ("cross-site", "same-site") and (
+    fetch_sites = request.headers.getlist("sec-fetch-site")
+    if any(site.strip().lower() not in _SAFE_FETCH_SITES for site in fetch_sites) and (
         origin is None or origin not in allowed_origins
-    )
+    ):
+        return True
+    return False
 
 
 def _add_middleware(app: FastAPI, settings: Settings) -> None:
@@ -90,18 +176,8 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
         started = time.perf_counter()
         if _is_blocked_cross_site_post(request, settings):
             return JSONResponse(
-                {"detail": "cross-site POST blocked"},
+                {"detail": "cross-site request blocked"},
                 status_code=403,
-                headers=SECURITY_HEADERS,
-            )
-        declared = request.headers.get("content-length")
-        limit = _body_limit_for(request, settings)
-        if declared is not None and (
-            not (declared.isascii() and declared.isdigit()) or int(declared) > limit
-        ):
-            return JSONResponse(
-                {"detail": "request body too large"},
-                status_code=413,
                 headers=SECURITY_HEADERS,
             )
         status = 500
@@ -117,10 +193,11 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
                 status, (time.perf_counter() - started) * 1000,
             )
 
+    app.add_middleware(_StreamingBodyLimitMiddleware, settings=settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Content-Type"],
     )
     # Outermost: rejects requests whose Host header is not local (DNS-rebinding defense).
@@ -158,6 +235,7 @@ def create_app(
                 settings.max_concurrent_football_syncs,
                 settings.football_sync_max_waiting,
             )
+            app.state.rag_index_limiter = ConcurrencyLimiter("rag_index", 1, 1)
 
             db_path = settings.resolved_db_path
             await asyncio.to_thread(init_db, db_path)
@@ -179,6 +257,56 @@ def create_app(
 
             app.state.repo = repo
             app.state.football_repo = football_repo
+            intelligence_repo = SQLiteIntelligenceRepository(db_path)
+            knowledge_index = SQLiteKnowledgeIndex(db_path)
+            embedder = build_embedding_provider(settings)
+            knowledge_indexer = KnowledgeIndexer(
+                football_repo=football_repo,
+                cv_repo=repo,
+                intel_repo=intelligence_repo,
+                index=knowledge_index,
+                embedder=embedder,
+                ball_min_ratio=settings.cv_ball_min_ratio_for_ball_analytics,
+            )
+            retriever = HybridRetriever(
+                football_repo=football_repo,
+                cv_repo=repo,
+                intel_repo=intelligence_repo,
+                index=knowledge_index,
+                embedder=embedder,
+                ball_min_ratio=settings.cv_ball_min_ratio_for_ball_analytics,
+            )
+            grounded_chat = GroundedChatService(
+                retriever=retriever,
+                ollama=app.state.ollama,
+                llm_limiter=app.state.llm_limiter,
+                settings=settings,
+            )
+            report_service = MatchReportService(
+                football_repo=football_repo,
+                cv_repo=repo,
+                intel_repo=intelligence_repo,
+                indexer=knowledge_indexer,
+                ollama=app.state.ollama,
+                llm_limiter=app.state.llm_limiter,
+                settings=settings,
+            )
+            app.state.intelligence_repo = intelligence_repo
+            app.state.knowledge_index = knowledge_index
+            app.state.embedder = embedder
+            app.state.knowledge_indexer = knowledge_indexer
+            app.state.retriever = retriever
+            app.state.grounded_chat = grounded_chat
+            app.state.report_service = report_service
+
+            async def _refresh_index_after_sync() -> None:
+                if settings.rag_auto_index_on_sync:
+                    await asyncio.to_thread(knowledge_indexer.rebuild_all)
+
+            async def _refresh_index_after_cv(completed_job_id: str) -> None:
+                if settings.rag_auto_index_on_sync:
+                    await asyncio.to_thread(knowledge_indexer.index_cv_job, completed_job_id)
+
             collectors = (
                 football_collectors
                 if football_collectors is not None
@@ -189,6 +317,7 @@ def create_app(
                 collectors=collectors,
                 limiter=app.state.football_sync_limiter,
                 settings=settings,
+                on_sync_complete=_refresh_index_after_sync,
             )
             app.state.football_sync = football_sync
             app.state.video_prober = (
@@ -207,6 +336,7 @@ def create_app(
                 ollama=app.state.ollama,
                 runner=runner,
                 settings=settings,
+                on_job_complete=_refresh_index_after_cv,
             )
             app.state.job_manager = job_manager
             football_sync.start_auto_sync()
@@ -238,4 +368,5 @@ def create_app(
     app.include_router(chat.router)
     app.include_router(videos.router)
     app.include_router(football.router)
+    app.include_router(intelligence.router)
     return app

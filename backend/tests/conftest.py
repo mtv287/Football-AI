@@ -24,16 +24,28 @@ class FakeOllamaClient:
     def __init__(self) -> None:
         self.mode: str = "ok"  # ok | unavailable | bad_response
         self.calls: list[list[dict[str, str]]] = []
+        self.call_options: list[dict[str, Any]] = []
+        self.reply_text: str = "Messi plays as a forward."
         self.closed = False
 
-    async def chat(self, messages: list[dict[str, str]]) -> ChatResult:
+    async def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
+    ) -> ChatResult:
         self.calls.append(messages)
+        self.call_options.append(
+            {"temperature": temperature, "num_ctx": num_ctx, "num_predict": num_predict}
+        )
         if self.mode == "unavailable":
             raise OllamaUnavailableError("connection refused")
         if self.mode == "bad_response":
             raise OllamaResponseError("model 'x' not found", status_code=404)
         return ChatResult(
-            content="Messi plays as a forward.",
+            content=self.reply_text,
             model="qwen3:1.7b",
             prompt_tokens=12,
             completion_tokens=6,

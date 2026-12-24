@@ -101,3 +101,20 @@ def test_cv_settings_validate_model_and_imgsz() -> None:
         Settings(_env_file=None, cv_default_model="weights.onnx")
     with pytest.raises(ValidationError):
         Settings(_env_file=None, cv_default_imgsz=650)  # not a multiple of 32
+
+
+def test_intelligence_and_rag_settings_defaults_and_validation() -> None:
+    s = Settings(_env_file=None)
+    assert s.embedding_backend == "trigram"
+    assert s.embedding_onnx_model == "BAAI/bge-small-en-v1.5"
+    assert s.embedding_onnx_local_only is True
+    assert s.rag_top_k == 6
+    assert 0.0 <= s.rag_chat_temperature <= 1.0
+    assert s.cv_ball_min_ratio_for_ball_analytics == pytest.approx(0.15)
+    assert s.embeddings_cache_dir == s.models_dir / "embeddings"
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, embedding_backend="ollama")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, embedding_onnx_model="../bad-model")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, rag_chat_temperature=float("nan"))

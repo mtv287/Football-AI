@@ -12,6 +12,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+SCHEMA_VERSION = 2
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS videos (
     id TEXT PRIMARY KEY,
@@ -304,6 +306,205 @@ CREATE INDEX IF NOT EXISTS idx_sync_runs_active
     ON data_sync_runs(status) WHERE status IN ('queued', 'running');
 """
 
+INTELLIGENCE_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS video_match_links (
+        job_id TEXT PRIMARY KEY REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+        match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        team_0_match_side TEXT CHECK (
+            team_0_match_side IS NULL OR team_0_match_side IN ('home', 'away')
+        ),
+        team_1_match_side TEXT CHECK (
+            team_1_match_side IS NULL OR team_1_match_side IN ('home', 'away')
+        ),
+        clip_start_match_min REAL CHECK (
+            clip_start_match_min IS NULL
+            OR (clip_start_match_min >= 0.0 AND clip_start_match_min <= 150.0)
+        ),
+        notes TEXT,
+        mapping_source TEXT NOT NULL DEFAULT 'user_confirmed'
+            CHECK (mapping_source IN ('user_confirmed', 'auto_suggested')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK (
+            team_0_match_side IS NULL
+            OR team_1_match_side IS NULL
+            OR team_0_match_side <> team_1_match_side
+        )
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS match_reports (
+        id TEXT PRIMARY KEY,
+        match_id TEXT REFERENCES matches(id) ON DELETE CASCADE,
+        job_id TEXT REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+        report_type TEXT NOT NULL CHECK (report_type IN ('match', 'cv_clip', 'combined')),
+        schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version >= 1),
+        structured_json TEXT NOT NULL
+            CHECK (json_valid(structured_json) AND json_type(structured_json) = 'object'),
+        citations_json TEXT NOT NULL DEFAULT '[]'
+            CHECK (json_valid(citations_json) AND json_type(citations_json) = 'array'),
+        narrative_text TEXT,
+        narrative_model TEXT,
+        narrative_status TEXT NOT NULL DEFAULT 'none'
+            CHECK (narrative_status IN ('none', 'ready', 'failed', 'skipped_unavailable')),
+        source_fingerprint TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK (match_id IS NOT NULL OR job_id IS NOT NULL),
+        CHECK (
+            (report_type = 'match' AND match_id IS NOT NULL)
+            OR (report_type = 'cv_clip' AND job_id IS NOT NULL)
+            OR (report_type = 'combined' AND match_id IS NOT NULL AND job_id IS NOT NULL)
+        ),
+        CHECK (narrative_status <> 'ready' OR narrative_text IS NOT NULL)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rag_docs (
+        id INTEGER PRIMARY KEY,
+        doc_id TEXT UNIQUE NOT NULL,
+        entity_type TEXT NOT NULL CHECK (
+            entity_type IN (
+                'league', 'team', 'player', 'match', 'standing',
+                'player_stat', 'cv_job', 'match_report'
+            )
+        ),
+        entity_id TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        league_id TEXT,
+        team_id TEXT,
+        away_team_id TEXT,
+        match_id TEXT,
+        job_id TEXT,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        data_tag TEXT NOT NULL CHECK (
+            data_tag IN ('measured', 'computed', 'estimated', 'llm_generated')
+        ),
+        source_url TEXT,
+        retrieved_at TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS rag_docs_fts USING fts5(
+        title,
+        content,
+        content='rag_docs',
+        content_rowid='id',
+        tokenize='unicode61 remove_diacritics 2'
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_rag_docs_ai AFTER INSERT ON rag_docs BEGIN
+        INSERT INTO rag_docs_fts(rowid, title, content)
+        VALUES (new.id, new.title, new.content);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_rag_docs_ad AFTER DELETE ON rag_docs BEGIN
+        INSERT INTO rag_docs_fts(rag_docs_fts, rowid, title, content)
+        VALUES ('delete', old.id, old.title, old.content);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_rag_docs_au AFTER UPDATE OF title, content ON rag_docs BEGIN
+        INSERT INTO rag_docs_fts(rag_docs_fts, rowid, title, content)
+        VALUES ('delete', old.id, old.title, old.content);
+        INSERT INTO rag_docs_fts(rowid, title, content)
+        VALUES (new.id, new.title, new.content);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_matches_ad_rag AFTER DELETE ON matches BEGIN
+        DELETE FROM rag_docs WHERE entity_type = 'match' AND entity_id = old.id;
+        UPDATE rag_docs SET match_id = NULL WHERE entity_type = 'cv_job' AND match_id = old.id;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_reports_ad_rag AFTER DELETE ON match_reports BEGIN
+        DELETE FROM rag_docs WHERE entity_type = 'match_report' AND entity_id = old.id;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_jobs_ad_rag AFTER DELETE ON analysis_jobs BEGIN
+        DELETE FROM rag_docs WHERE entity_type = 'cv_job' AND entity_id = old.id;
+    END
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rag_embeddings (
+        doc_id TEXT NOT NULL REFERENCES rag_docs(doc_id) ON DELETE CASCADE,
+        model_id TEXT NOT NULL,
+        dims INTEGER NOT NULL CHECK (dims > 0),
+        content_hash TEXT NOT NULL,
+        vector_blob BLOB NOT NULL CHECK (
+            typeof(vector_blob) = 'blob' AND length(vector_blob) = dims * 4
+        ),
+        vector_norm REAL NOT NULL CHECK (
+            typeof(vector_norm) IN ('real', 'integer')
+            AND vector_norm >= 0.0
+            AND vector_norm < 9e999
+        ),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (doc_id, model_id)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_video_match_links_match
+        ON video_match_links(match_id, created_at DESC, job_id ASC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_reports_match
+        ON match_reports(match_id, created_at DESC, id ASC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_reports_job
+        ON match_reports(job_id, created_at DESC, id ASC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_reports_created
+        ON match_reports(created_at DESC, id ASC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_reports_type_created
+        ON match_reports(report_type, created_at DESC, id ASC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_docs_entity
+        ON rag_docs(entity_type, entity_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_docs_source
+        ON rag_docs(source_name)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_docs_scope_match
+        ON rag_docs(match_id) WHERE match_id IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_docs_scope_team
+        ON rag_docs(team_id) WHERE team_id IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_docs_scope_away_team
+        ON rag_docs(away_team_id) WHERE away_team_id IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_docs_scope_league
+        ON rag_docs(league_id) WHERE league_id IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_docs_scope_job
+        ON rag_docs(job_id) WHERE job_id IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_rag_embeddings_model
+        ON rag_embeddings(model_id, doc_id)
+    """,
+)
+
 
 def _configure_connection(conn: sqlite3.Connection) -> None:
     conn.row_factory = sqlite3.Row
@@ -311,6 +512,7 @@ def _configure_connection(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA journal_size_limit = 67108864")
 
 
 @contextmanager
@@ -345,17 +547,58 @@ def open_connection(db_path: Path, *, readonly: bool = False) -> Iterator[sqlite
         conn.close()
 
 
+def _exec_ddl_script_atomically(conn: sqlite3.Connection, script: str) -> None:
+    """Execute semicolon-separated DDL statements inside an already-open transaction."""
+    for raw in script.split(";"):
+        stmt = raw.strip()
+        if stmt:
+            conn.execute(stmt)
+
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
+    """Atomically migrate schema under ``BEGIN IMMEDIATE`` using ``PRAGMA user_version``."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute("PRAGMA user_version").fetchone()
+        current = int(row[0]) if row is not None else 0
+        if current > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema version {current} is newer than supported {SCHEMA_VERSION}"
+            )
+        if current < 1:
+            _exec_ddl_script_atomically(conn, SCHEMA_SQL)
+            _exec_ddl_script_atomically(conn, FOOTBALL_SCHEMA_SQL)
+            conn.execute("PRAGMA user_version = 1")
+        if current < 2:
+            for stmt in INTELLIGENCE_SCHEMA_STATEMENTS:
+                conn.execute(stmt)
+            conn.execute("PRAGMA user_version = 2")
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+        raise
+
+
+def get_schema_version(db_path: Path) -> int:
+    """Return the current SQLite ``PRAGMA user_version`` for diagnostics."""
+    with open_connection(db_path, readonly=True) as conn:
+        row = conn.execute("PRAGMA user_version").fetchone()
+    return int(row[0]) if row is not None else 0
+
+
 def init_db(db_path: Path) -> None:
-    """Enable WAL mode and create database tables and indexes idempotently."""
+    """Enable WAL mode and run atomic, idempotent schema migrations."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=15.0, isolation_level=None)
     try:
-        conn.execute("PRAGMA busy_timeout = 15000")
+        _configure_connection(conn)
         mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()
         if mode is None or str(mode[0]).lower() != "wal":
             raise RuntimeError(f"Failed to enable SQLite WAL mode (got {mode!r})")
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.executescript(SCHEMA_SQL)
-        conn.executescript(FOOTBALL_SCHEMA_SQL)
+        _apply_migrations(conn)
     finally:
         conn.close()

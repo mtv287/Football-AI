@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -66,11 +67,13 @@ class FootballSyncManager:
         collectors: dict[str, FootballCollector],
         limiter: ConcurrencyLimiter,
         settings: Settings,
+        on_sync_complete: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._repo = repo
         self._collectors = dict(collectors)
         self._limiter = limiter
         self._settings = settings
+        self._on_sync_complete = on_sync_complete
         self._tasks: set[asyncio.Task[None]] = set()
         self._auto_task: asyncio.Task[None] | None = None
         self._inflight = 0
@@ -148,6 +151,7 @@ class FootballSyncManager:
     async def _execute(
         self, run_id: str, collector: FootballCollector, params: dict[str, Any]
     ) -> None:
+        synced_ok = False
         try:
             async with self._limiter.slot():
                 started = await asyncio.to_thread(
@@ -168,11 +172,22 @@ class FootballSyncManager:
                     )
                 )
                 if summary is not None:
+                    synced_ok = True
                     logger.info(
                         "Football sync %s (%s) succeeded: %d records",
                         run_id,
                         collector.name,
                         sum(summary.values()),
+                    )
+            # Refresh RAG outside the sync limiter slot so indexing never blocks queued syncs.
+            if synced_ok and self._on_sync_complete is not None:
+                try:
+                    await self._on_sync_complete()
+                except Exception as idx_exc:
+                    logger.warning(
+                        "Post-sync RAG refresh skipped (%s): %s",
+                        type(idx_exc).__name__,
+                        sanitize_text(str(idx_exc), self._secrets),
                     )
         except asyncio.CancelledError:
             await asyncio.shield(self._mark_cancelled(run_id))

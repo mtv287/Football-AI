@@ -8,6 +8,7 @@ layer can translate them into 503 / 502 responses.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -48,7 +49,14 @@ class ChatResult:
 class LLMClient(Protocol):
     """Interface the API layer depends on (real OllamaClient or a test fake)."""
 
-    async def chat(self, messages: list[dict[str, str]]) -> ChatResult: ...
+    async def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
+    ) -> ChatResult: ...
     async def version(self) -> str: ...
     async def list_running(self) -> list[dict[str, Any]]: ...
     async def unload(self) -> bool: ...
@@ -119,14 +127,30 @@ class OllamaClient:
             raise OllamaResponseError("Ollama returned an unexpected payload")
         return data
 
-    async def chat(self, messages: list[dict[str, str]]) -> ChatResult:
+    async def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
+    ) -> ChatResult:
+        eff_ctx = num_ctx if num_ctx is not None else self._num_ctx
+        eff_pred = num_predict if num_predict is not None else self._num_predict
+        if eff_ctx <= 0 or eff_pred <= 0:
+            raise ValueError("num_ctx and num_predict must be positive integers")
+        options: dict[str, Any] = {"num_ctx": eff_ctx, "num_predict": eff_pred}
+        if temperature is not None:
+            if not math.isfinite(temperature) or temperature < 0.0:
+                raise ValueError("temperature must be a finite non-negative float")
+            options["temperature"] = temperature
         payload = {
             "model": self.model,
             "messages": messages,
             "stream": False,
             "think": self._think,
             "keep_alive": self._keep_alive,
-            "options": {"num_ctx": self._num_ctx, "num_predict": self._num_predict},
+            "options": options,
         }
         data = await self._request("POST", "/api/chat", json=payload)
         message = data.get("message")
