@@ -25,15 +25,16 @@
 - [x] Run live end-to-end GPU test & full benchmark (`scripts/bench_cv_pipeline.py`) on `data/football1.mp4` + visually verify rendered heatmap PNGs
 - [x] Complete parallel `python-reviewer`, `database-reviewer`, and `security-reviewer` reviews; fix all HIGH & MEDIUM findings and re-verify (119 passed, 87% coverage, `ruff` clean)
 
-## Phase 3 — Football Data (Pending / Next)
-- [ ] Decide PostgreSQL + pgvector local setup (native Windows vs. Docker) and design normalized football schema
-- [ ] Implement PostgreSQL `AnalysisRepository` + football data repository (leagues, teams, players, matches, standings, statistics)
-- [ ] Research & integrate permitted free football data APIs/datasets with mandatory `source` and `retrieved_at` provenance
-- [ ] Build data normalizers, scheduled/manual refresh jobs with rate-limit backoff, and Football Data REST APIs
-- [ ] Add unit & integration tests (mocked HTTP + live DB schema tests) and review
+## Phase 3 — Football Data (Completed)
+- [x] Keep SQLite WAL behind `FootballDataRepository` Protocol (`football_models.py`, `football_writers.py`, `football_repo.py`) and add normalized football schema (`leagues`, `teams`, `league_teams`, `players`, `matches`, `standings`, `player_stats`, `data_sync_runs`) with FKs, `CHECK`/`json_valid` constraints, and aligned composite indexes
+- [x] Build hardened outbound HTTP client (`football/http.py`: HTTPS port-443 host allowlist, `Accept-Encoding: identity`, streaming size cap, wall-clock timeout, sliding-window rate limiter, `429`/`503` backoff, strict JSON, secret redaction) and pure normalizers (`football/normalize.py`)
+- [x] Build 4 pluggable collectors (`football/collectors/`): OpenFootball (CC0), StatsBomb Open Data (with attribution), TheSportsDB free tier (`key=123`), and optional `football-data.org` v4 reading `FAI_FOOTBALL_DATA_API_KEY` (`SecretStr`) from `backend/.env`
+- [x] Build async `FootballSyncManager` (`football/sync.py`) behind independent `football_sync` limiter with atomic sync-run + bundle completion, stale-run recovery, and opt-in periodic refresh (off by default)
+- [x] Expose Football Data REST API (`api/football.py`: sources, sync/runs, paginated leagues/standings/teams/players/stats/matches) and wire `queues.football_sync` into system diagnostics
+- [x] Complete parallel `python-reviewer`, `database-reviewer`, and `security-reviewer` reviews; fix all HIGH & actionable MEDIUM findings and re-verify (148 unit + 3 live football integration passed, 86% coverage, `ruff` clean)
 
 ## Later Phases (Backlog)
-- [ ] Phase 4: Football Intelligence Engine (stats, tactical analysis, RAG, grounded chatbot, match reports)
+- [ ] Phase 4: PostgreSQL + `pgvector` migration (behind `AnalysisRepository` & `FootballDataRepository`) + Football Intelligence Engine (stats, tactical analysis, RAG, grounded chatbot, match reports)
 - [ ] Phase 5: Web (React/Next.js/TypeScript) & Desktop (Tauri)
 - [ ] Phase 6: Live stream ingestion & real-time sampled analysis
 - [ ] Phase 7: Optimization, security hardening, packaging & release

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Hard upper bounds shared with request schemas.
@@ -15,6 +16,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MAX_CHAT_MESSAGES = 50
 MAX_CHAT_CHARS = 20_000
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_KEY_CHARSET_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z", re.ASCII)
+_SOURCE_NAME_RE = re.compile(r"^[a-z0-9_]{1,64}\Z", re.ASCII)
 
 
 class Settings(BaseSettings):
@@ -22,7 +25,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix="FAI_",
-        env_file=".env",
+        env_file=(REPO_ROOT / "backend" / ".env", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -92,6 +95,20 @@ class Settings(BaseSettings):
     cv_heatmap_grid_h: int = Field(default=18, ge=8, le=128)
     cv_unload_ollama_default: bool = True
 
+    # Football Data Engine (Phase 3)
+    football_data_api_key: SecretStr | None = None
+    thesportsdb_api_key: SecretStr = Field(default_factory=lambda: SecretStr("123"))
+    football_http_timeout_s: float = Field(default=20.0, gt=0, le=120.0, allow_inf_nan=False)
+    football_http_max_bytes: int = Field(
+        default=10 * 1024 * 1024, gt=0, le=50 * 1024 * 1024
+    )
+    football_sync_timeout_s: float = Field(default=180.0, ge=5.0, le=600.0, allow_inf_nan=False)
+    max_concurrent_football_syncs: int = Field(default=1, gt=0, le=8)
+    football_sync_max_waiting: int = Field(default=4, ge=0, le=64)
+    football_auto_sync_enabled: bool = False
+    football_auto_sync_interval_s: float = Field(default=21_600.0, ge=300.0, allow_inf_nan=False)
+    football_auto_sync_sources: list[str] = Field(default_factory=lambda: ["openfootball"])
+
     @property
     def resolved_db_path(self) -> Path:
         return self.db_path if self.db_path is not None else self.data_dir / "football_ai.db"
@@ -114,18 +131,37 @@ class Settings(BaseSettings):
             raise ValueError("cv_default_imgsz must be a multiple of 32")
         return value
 
+    @field_validator("thesportsdb_api_key")
+    @classmethod
+    def _validate_thesportsdb_key(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value().strip()
+        if not _KEY_CHARSET_RE.match(raw):
+            raise ValueError("thesportsdb_api_key must contain only ASCII [A-Za-z0-9_-] (1..64)")
+        return SecretStr(raw)
+
+    @field_validator("football_auto_sync_sources")
+    @classmethod
+    def _validate_auto_sync_sources(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            name = item.strip().lower()
+            if not _SOURCE_NAME_RE.match(name):
+                raise ValueError(f"invalid auto-sync source name '{item}'")
+            cleaned.append(name)
+        return cleaned
+
     @field_validator("allowed_hosts")
     @classmethod
     def _no_wildcard_hosts(cls, value: list[str]) -> list[str]:
-        if "*" in value:
-            raise ValueError("wildcard allowed_hosts '*' is not allowed")
+        if any("*" in host for host in value):
+            raise ValueError("wildcard allowed_hosts pattern is not allowed")
         return value
 
     @field_validator("cors_origins")
     @classmethod
     def _no_wildcard_cors(cls, value: list[str]) -> list[str]:
-        if "*" in value:
-            raise ValueError("wildcard CORS origin '*' is not allowed")
+        if any("*" in origin or origin.strip().lower() == "null" for origin in value):
+            raise ValueError("wildcard or 'null' CORS origin is not allowed")
         return value
 
     @field_validator("ollama_base_url")

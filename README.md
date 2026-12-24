@@ -2,9 +2,9 @@
 
 A football (soccer) analysis platform that runs entirely on your own machine: computer vision on match video, football data, tactical intelligence, and a local AI chatbot. It uses **no paid AI APIs**. All inference runs locally on an RTX 3050 (6 GB).
 
-> **Status:** Phase 2 Complete (Computer Vision & Video Processing). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
+> **Status:** Phase 3 Complete (Football Data Engine). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
 
-## What works today (Phases 1–2)
+## What works today (Phases 1–3)
 - PyTorch 2.16 + CUDA 13.2 on the RTX 3050 (`scripts/verify_env.py`)
 - Local LLM: Ollama + Qwen3 1.7B Q4_K_M (`scripts/bench_llm.py`)
 - Computer Vision pipeline (`scripts/bench_cv_pipeline.py`):
@@ -14,11 +14,18 @@ A football (soccer) analysis platform that runs entirely on your own machine: co
   - Jersey-color team classification (HSV pitch-green mask + CIELAB KMeans)
   - Normalized 2D density heatmaps (`all_players`, `team_0`, `team_1`, `ball`) as JSON & PNG
   - Isolated CV worker subprocess (zero `torch` in FastAPI, 100% CUDA VRAM freed on exit) + SQLite WAL persistence
+- Football Data Engine (`backend/app/football/`, SQLite WAL behind `FootballDataRepository` Protocol):
+  - Pluggable keyless collectors: **OpenFootball** (CC0), **StatsBomb Open Data** (with attribution + bounded lineups), **TheSportsDB Free Tier** (`key=123`)
+  - Optional **football-data.org v4** collector activated by setting `FAI_FOOTBALL_DATA_API_KEY` in `backend/.env`
+  - Hardened outbound HTTP (HTTPS host allowlists, `Accept-Encoding: identity`, byte cap, sliding-window rate limits, `429`/`503` backoff, secret redaction) and strict per-record provenance (`source_name`, `source_url`, `retrieved_at`)
 - FastAPI backend (localhost only):
   - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/chat`
   - `POST /api/v1/videos` · `GET /api/v1/videos` · `GET /api/v1/videos/{video_id}`
   - `POST /api/v1/videos/{video_id}/jobs` · `GET /api/v1/jobs` · `GET /api/v1/jobs/{job_id}`
   - `GET  /api/v1/jobs/{job_id}/results` · `GET /api/v1/jobs/{job_id}/heatmaps/{scope}?format=json|png`
+  - `GET  /api/v1/football/sources` · `POST /api/v1/football/sync` · `GET /api/v1/football/sync/runs[/{run_id}]`
+  - `GET  /api/v1/football/leagues[/{league_id}/standings]` · `GET /api/v1/football/teams[/{team_id}]`
+  - `GET  /api/v1/football/players[/{player_id}/stats]` · `GET /api/v1/football/matches[/{match_id}]`
 
 ## Requirements
 | Component | Version used | Notes |
@@ -62,6 +69,10 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/system/diagnostics | ConvertTo-Json -Depth 5
 $body = @{ messages = @(@{ role = 'user'; content = 'What is a false nine?' }) } | ConvertTo-Json -Depth 3
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/chat -Method Post -ContentType 'application/json' -Body $body
+# Sync keyless OpenFootball Premier League 2025-26 data and list matches
+$sync = @{ source = 'openfootball'; params = @{ league_code = 'en.1'; season = '2025-26' } } | ConvertTo-Json -Depth 3
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/football/sync -Method Post -ContentType 'application/json' -Body $sync
+Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/football/matches?source=openfootball&limit=5'
 ```
 Interactive API docs: http://127.0.0.1:8000/docs
 

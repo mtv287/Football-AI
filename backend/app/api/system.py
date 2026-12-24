@@ -75,6 +75,7 @@ async def diagnostics(request: Request) -> dict[str, Any]:
         "queues": {
             "llm": request.app.state.llm_limiter.snapshot(),
             "gpu": request.app.state.gpu_limiter.snapshot(),
+            "football_sync": request.app.state.football_sync_limiter.snapshot(),
         },
         "runtime": _runtime_info(),
     }

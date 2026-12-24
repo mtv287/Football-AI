@@ -1,0 +1,421 @@
+"""Row mappers and prepared static-SQL upsert helpers for ``SQLiteFootballDataRepository``.
+
+Bundle deduplication and JSON serialization happen *before* acquiring SQLite's
+``BEGIN IMMEDIATE`` write lock so WAL contention with concurrent CV jobs stays minimal
+and Phase 4 PostgreSQL multi-row upserts never hit duplicate-key cardinality errors.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from typing import Any
+
+from app.storage.football_models import (
+    LeagueRecord,
+    MatchRecord,
+    MatchWithTeams,
+    PlayerRecord,
+    PlayerStatRecord,
+    StandingRecord,
+    StandingWithTeam,
+    SyncBundle,
+    SyncRunRecord,
+    TeamRecord,
+)
+
+
+@dataclass(frozen=True)
+class PreparedBundle:
+    """Pre-deduplicated, JSON-serialized rows ready for fast single-transaction persistence."""
+
+    league_rows: list[tuple[Any, ...]]
+    team_rows: list[tuple[Any, ...]]
+    link_rows: list[tuple[str, str]]
+    player_rows: list[tuple[Any, ...]]
+    match_rows: list[tuple[Any, ...]]
+    standing_rows: list[tuple[Any, ...]]
+    stat_rows: list[tuple[Any, ...]]
+    counts: dict[str, int]
+
+
+def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
+    """Deduplicate by conflict key (last wins) and serialize JSON outside the DB lock."""
+    leagues = list({lg.id: lg for lg in bundle.leagues}.values())
+    teams = list({t.id: t for t in bundle.teams}.values())
+    links = list(dict.fromkeys(bundle.league_team_links))
+    players = list({p.id: p for p in bundle.players}.values())
+    matches = list({m.id: m for m in bundle.matches}.values())
+    standings = list(
+        {(s.league_id, s.table_type, s.team_id): s for s in bundle.standings}.values()
+    )
+    stats = list(
+        {(st.league_id, st.player_id, st.stat_scope): st for st in bundle.player_stats}.values()
+    )
+    return PreparedBundle(
+        league_rows=[
+            (
+                lg.id, lg.source_name, lg.external_id, lg.code, lg.name, lg.canonical_name,
+                lg.country, lg.season, lg.gender, lg.source_url, lg.retrieved_at,
+                json.dumps(lg.metadata),
+            )
+            for lg in leagues
+        ],
+        team_rows=[
+            (
+                t.id, t.source_name, t.external_id, t.name, t.short_name, t.tla,
+                t.canonical_name, t.country, t.founded_year, t.venue, t.badge_url,
+                t.source_url, t.retrieved_at, json.dumps(t.metadata),
+            )
+            for t in teams
+        ],
+        link_rows=links,
+        player_rows=[
+            (
+                p.id, p.source_name, p.external_id, p.team_id, p.name, p.canonical_name,
+                p.position, p.nationality, p.date_of_birth, p.shirt_number,
+                p.source_url, p.retrieved_at, json.dumps(p.metadata),
+            )
+            for p in players
+        ],
+        match_rows=[
+            (
+                m.id, m.league_id, m.source_name, m.external_id, m.season, m.matchday, m.stage,
+                m.kickoff_utc, m.status, m.home_team_id, m.away_team_id, m.home_score,
+                m.away_score, m.ht_home_score, m.ht_away_score, m.venue, m.referee,
+                m.source_url, m.retrieved_at, json.dumps(m.metadata),
+            )
+            for m in matches
+        ],
+        standing_rows=[
+            (
+                s.league_id, s.team_id, s.table_type, s.position, s.played, s.won, s.drawn,
+                s.lost, s.goals_for, s.goals_against, s.goal_diff, s.points, s.form,
+                s.description, s.source_name, s.source_url, s.retrieved_at,
+            )
+            for s in standings
+        ],
+        stat_rows=[
+            (
+                st.league_id, st.player_id, st.team_id, st.stat_scope, st.appearances,
+                st.starts, st.minutes, st.goals, st.assists, st.penalties, st.yellow_cards,
+                st.red_cards, st.source_name, st.source_url, st.retrieved_at,
+                json.dumps(st.extra),
+            )
+            for st in stats
+        ],
+        counts={
+            "leagues": len(leagues),
+            "teams": len(teams),
+            "players": len(players),
+            "matches": len(matches),
+            "standings": len(standings),
+            "player_stats": len(stats),
+        },
+    )
+
+
+def row_to_league(row: sqlite3.Row) -> LeagueRecord:
+    return LeagueRecord(
+        id=row["id"],
+        source_name=row["source_name"],
+        external_id=row["external_id"],
+        code=row["code"],
+        name=row["name"],
+        canonical_name=row["canonical_name"],
+        country=row["country"],
+        season=row["season"],
+        gender=row["gender"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+        metadata=json.loads(row["metadata_json"]),
+    )
+
+
+def row_to_team(row: sqlite3.Row) -> TeamRecord:
+    return TeamRecord(
+        id=row["id"],
+        source_name=row["source_name"],
+        external_id=row["external_id"],
+        name=row["name"],
+        short_name=row["short_name"],
+        tla=row["tla"],
+        canonical_name=row["canonical_name"],
+        country=row["country"],
+        founded_year=row["founded_year"],
+        venue=row["venue"],
+        badge_url=row["badge_url"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+        metadata=json.loads(row["metadata_json"]),
+    )
+
+
+def row_to_player(row: sqlite3.Row) -> PlayerRecord:
+    return PlayerRecord(
+        id=row["id"],
+        source_name=row["source_name"],
+        external_id=row["external_id"],
+        team_id=row["team_id"],
+        name=row["name"],
+        canonical_name=row["canonical_name"],
+        position=row["position"],
+        nationality=row["nationality"],
+        date_of_birth=row["date_of_birth"],
+        shirt_number=row["shirt_number"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+        metadata=json.loads(row["metadata_json"]),
+    )
+
+
+def row_to_match_with_teams(row: sqlite3.Row) -> MatchWithTeams:
+    match = MatchRecord(
+        id=row["id"],
+        league_id=row["league_id"],
+        source_name=row["source_name"],
+        external_id=row["external_id"],
+        season=row["season"],
+        matchday=row["matchday"],
+        stage=row["stage"],
+        kickoff_utc=row["kickoff_utc"],
+        status=row["status"],
+        home_team_id=row["home_team_id"],
+        away_team_id=row["away_team_id"],
+        home_score=row["home_score"],
+        away_score=row["away_score"],
+        ht_home_score=row["ht_home_score"],
+        ht_away_score=row["ht_away_score"],
+        venue=row["venue"],
+        referee=row["referee"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+        metadata=json.loads(row["metadata_json"]),
+    )
+    return MatchWithTeams(
+        match=match,
+        league_name=row["league_name"],
+        home_team_name=row["home_team_name"],
+        away_team_name=row["away_team_name"],
+    )
+
+
+def row_to_standing_with_team(row: sqlite3.Row) -> StandingWithTeam:
+    standing = StandingRecord(
+        league_id=row["league_id"],
+        team_id=row["team_id"],
+        table_type=row["table_type"],
+        position=row["position"],
+        played=row["played"],
+        won=row["won"],
+        drawn=row["drawn"],
+        lost=row["lost"],
+        goals_for=row["goals_for"],
+        goals_against=row["goals_against"],
+        goal_diff=row["goal_diff"],
+        points=row["points"],
+        form=row["form"],
+        description=row["description"],
+        source_name=row["source_name"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+    )
+    return StandingWithTeam(
+        standing=standing,
+        team_name=row["team_name"],
+        team_tla=row["team_tla"],
+        team_badge_url=row["team_badge_url"],
+    )
+
+
+def row_to_player_stat(row: sqlite3.Row) -> PlayerStatRecord:
+    return PlayerStatRecord(
+        league_id=row["league_id"],
+        player_id=row["player_id"],
+        team_id=row["team_id"],
+        stat_scope=row["stat_scope"],
+        appearances=row["appearances"],
+        starts=row["starts"],
+        minutes=row["minutes"],
+        goals=row["goals"],
+        assists=row["assists"],
+        penalties=row["penalties"],
+        yellow_cards=row["yellow_cards"],
+        red_cards=row["red_cards"],
+        source_name=row["source_name"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+        extra=json.loads(row["extra_json"]),
+    )
+
+
+def row_to_sync_run(row: sqlite3.Row) -> SyncRunRecord:
+    return SyncRunRecord(
+        id=row["id"],
+        source_name=row["source_name"],
+        status=row["status"],
+        params=json.loads(row["params_json"]),
+        records_upserted=row["records_upserted"],
+        summary=json.loads(row["summary_json"]),
+        source_urls=json.loads(row["source_urls_json"]),
+        error_code=row["error_code"],
+        error_message=row["error_message"],
+        created_at=row["created_at"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+    )
+
+
+def persist_prepared_on(conn: sqlite3.Connection, prepared: PreparedBundle) -> dict[str, int]:
+    """Upsert all pre-deduplicated records inside the caller's open transaction."""
+    if prepared.league_rows:
+        conn.executemany(
+            """
+            INSERT INTO leagues (
+                id, source_name, external_id, code, name, canonical_name, country,
+                season, gender, source_url, retrieved_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_name, external_id) DO UPDATE SET
+                code = COALESCE(excluded.code, leagues.code),
+                name = excluded.name,
+                canonical_name = excluded.canonical_name,
+                country = COALESCE(excluded.country, leagues.country),
+                season = excluded.season,
+                gender = COALESCE(excluded.gender, leagues.gender),
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                metadata_json = excluded.metadata_json
+            """,
+            prepared.league_rows,
+        )
+    if prepared.team_rows:
+        conn.executemany(
+            """
+            INSERT INTO teams (
+                id, source_name, external_id, name, short_name, tla, canonical_name,
+                country, founded_year, venue, badge_url, source_url, retrieved_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_name, external_id) DO UPDATE SET
+                name = excluded.name,
+                short_name = COALESCE(excluded.short_name, teams.short_name),
+                tla = COALESCE(excluded.tla, teams.tla),
+                canonical_name = excluded.canonical_name,
+                country = COALESCE(excluded.country, teams.country),
+                founded_year = COALESCE(excluded.founded_year, teams.founded_year),
+                venue = COALESCE(excluded.venue, teams.venue),
+                badge_url = COALESCE(excluded.badge_url, teams.badge_url),
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                metadata_json = excluded.metadata_json
+            """,
+            prepared.team_rows,
+        )
+    if prepared.link_rows:
+        conn.executemany(
+            """
+            INSERT INTO league_teams (league_id, team_id) VALUES (?, ?)
+            ON CONFLICT(league_id, team_id) DO NOTHING
+            """,
+            prepared.link_rows,
+        )
+    if prepared.player_rows:
+        conn.executemany(
+            """
+            INSERT INTO players (
+                id, source_name, external_id, team_id, name, canonical_name, position,
+                nationality, date_of_birth, shirt_number, source_url, retrieved_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_name, external_id) DO UPDATE SET
+                team_id = COALESCE(excluded.team_id, players.team_id),
+                name = excluded.name,
+                canonical_name = excluded.canonical_name,
+                position = COALESCE(excluded.position, players.position),
+                nationality = COALESCE(excluded.nationality, players.nationality),
+                date_of_birth = COALESCE(excluded.date_of_birth, players.date_of_birth),
+                shirt_number = COALESCE(excluded.shirt_number, players.shirt_number),
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                metadata_json = excluded.metadata_json
+            """,
+            prepared.player_rows,
+        )
+    if prepared.match_rows:
+        conn.executemany(
+            """
+            INSERT INTO matches (
+                id, league_id, source_name, external_id, season, matchday, stage, kickoff_utc,
+                status, home_team_id, away_team_id, home_score, away_score, ht_home_score,
+                ht_away_score, venue, referee, source_url, retrieved_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_name, external_id) DO UPDATE SET
+                league_id = excluded.league_id,
+                season = excluded.season,
+                matchday = COALESCE(excluded.matchday, matches.matchday),
+                stage = COALESCE(excluded.stage, matches.stage),
+                kickoff_utc = COALESCE(excluded.kickoff_utc, matches.kickoff_utc),
+                status = excluded.status,
+                home_score = COALESCE(excluded.home_score, matches.home_score),
+                away_score = COALESCE(excluded.away_score, matches.away_score),
+                ht_home_score = COALESCE(excluded.ht_home_score, matches.ht_home_score),
+                ht_away_score = COALESCE(excluded.ht_away_score, matches.ht_away_score),
+                venue = COALESCE(excluded.venue, matches.venue),
+                referee = COALESCE(excluded.referee, matches.referee),
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                metadata_json = excluded.metadata_json
+            """,
+            prepared.match_rows,
+        )
+    if prepared.standing_rows:
+        conn.executemany(
+            """
+            INSERT INTO standings (
+                league_id, team_id, table_type, position, played, won, drawn, lost,
+                goals_for, goals_against, goal_diff, points, form, description,
+                source_name, source_url, retrieved_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(league_id, table_type, team_id) DO UPDATE SET
+                position = excluded.position,
+                played = excluded.played,
+                won = excluded.won,
+                drawn = excluded.drawn,
+                lost = excluded.lost,
+                goals_for = excluded.goals_for,
+                goals_against = excluded.goals_against,
+                goal_diff = excluded.goal_diff,
+                points = excluded.points,
+                form = excluded.form,
+                description = excluded.description,
+                source_name = excluded.source_name,
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at
+            """,
+            prepared.standing_rows,
+        )
+    if prepared.stat_rows:
+        conn.executemany(
+            """
+            INSERT INTO player_stats (
+                league_id, player_id, team_id, stat_scope, appearances, starts, minutes,
+                goals, assists, penalties, yellow_cards, red_cards,
+                source_name, source_url, retrieved_at, extra_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(league_id, player_id, stat_scope) DO UPDATE SET
+                team_id = COALESCE(excluded.team_id, player_stats.team_id),
+                appearances = excluded.appearances,
+                starts = excluded.starts,
+                minutes = excluded.minutes,
+                goals = excluded.goals,
+                assists = excluded.assists,
+                penalties = excluded.penalties,
+                yellow_cards = excluded.yellow_cards,
+                red_cards = excluded.red_cards,
+                source_name = excluded.source_name,
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                extra_json = excluded.extra_json
+            """,
+            prepared.stat_rows,
+        )
+    return dict(prepared.counts)

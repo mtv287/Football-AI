@@ -23,6 +23,11 @@ Target ≥ 80 %. Run: `.\.venv\Scripts\python.exe -m pytest --cov=app --cov-repo
 - **Video (`test_video.py`):** streaming upload + SHA-256 + magic-byte check + traversal guard, `ffprobe` parsing + decode-bomb/codec rejection + timeout, `grab()` chunked sampler on synthetic MP4.
 - **CV (`test_cv_team.py`, `test_cv_heatmap.py`, `test_cv_pipeline.py`, `test_cv_jobs.py`):** HSV grass masking, Lab red/blue & white/black & singleton referee outlier KMeans, density grids + PNG rendering, stubbed chunked pipeline, worker CLI validation, `JobManager` single-GPU serialization, Ollama unload, failure handling.
 - **Live CV Integration (`test_cv_live.py`):** full upload → `ffprobe` → isolated GPU worker (`yolo11n.pt` + ByteTrack) → team split → SQLite → heatmaps JSON & PNG on `data/football1.mp4`, asserting `torch` is never imported in FastAPI.
+- **Football Storage (`test_football_storage.py`):** SQLite WAL football tables, FKs/CHECKs/`json_valid`, idempotent upserts, atomic rollback & `complete_sync_run_with_bundle` CAS, LIKE wildcard escaping, Unicode folded search, `NULLS LAST` match ordering, `PRAGMA query_only=ON` read snapshots, `EXPLAIN QUERY PLAN` index verification, stale sync-run recovery.
+- **Football HTTP & Normalizers (`test_football_http.py`):** HTTPS port-443 host allowlist, `Accept-Encoding: identity`, streaming size cap, sliding-window rate limiter, `429` `Retry-After` backoff, secret redaction, strict JSON (`NaN`/`RecursionError`), UTC ISO-8601 kickoff offset conversion, HTTPS CDN `badge_url` sanitizer, coaching-role filter.
+- **Football Collectors & Sync (`test_football_collectors.py`, `test_football_sync.py`):** `httpx.MockTransport` fixtures for OpenFootball, StatsBomb Open Data (matches + lineups + player stats), TheSportsDB (key `123` + custom-key URL redaction + coach filtering), and `football-data.org` v4 (configured/unconfigured, 403 scorers fallback, malformed payloads); `FootballSyncManager` queue cap, serialization, cancellation, auto-sync & graceful shutdown.
+- **Football API (`test_football_api.py`):** `/api/v1/football/*` endpoints, 202 async sync, 404/422/429/503 mapping, impossible calendar date & huge-offset 422 guards, cross-site POST CSRF 403, `httpx`/`httpcore` logger silencing, secret non-leakage in sources & diagnostics.
+- **Live Football Integration (`test_football_live.py`):** live sync + SQLite WAL persistence + REST queries against OpenFootball (`2024-25/en.1.json`, 380 matches), StatsBomb Open Data (1. Bundesliga + lineups), and TheSportsDB free tier (`key=123` teams + standings).
 
 ## Results log
 | Date | Suite | Result |
@@ -31,3 +36,4 @@ Target ≥ 80 %. Run: `.\.venv\Scripts\python.exe -m pytest --cov=app --cov-repo
 | 2026-12-23 | unit + live integration (`FAI_RUN_INTEGRATION=1`) | 74 passed, 0 warnings, coverage 97 %, `ruff` clean |
 | 2026-12-24 | Phase 2 unit + live GPU CV (`tests/unit` + `test_cv_live.py`) | **119 passed, 0 warnings, coverage 87 %**, `ruff` clean (13.49 s) |
 | 2026-12-24 | `scripts/bench_cv_pipeline.py` on `data/football1.mp4` | 640 / 960 / 1280 verified (18.3–31.2 sampled fps, 40.3–51.8 MB peak Torch VRAM) |
+| 2026-12-24 | Phase 3 unit + live keyless football (`tests/unit` + `test_football_live.py`) | **151 passed (148 unit + 3 live), 0 warnings, coverage 86 %**, `ruff` clean |

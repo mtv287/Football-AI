@@ -19,14 +19,17 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import chat, health, system, videos
+from app.api import chat, football, health, system, videos
 from app.config import Settings, get_settings
 from app.cv.jobs import JobManager, SubprocessCVRunner
 from app.cv.protocols import CVRunner
+from app.football.collectors.base import FootballCollector
+from app.football.sync import FootballSyncManager, build_default_collectors
 from app.logging_config import setup_logging
 from app.services.limiter import ConcurrencyLimiter
 from app.services.ollama_client import LLMClient, OllamaClient
 from app.storage.db import init_db
+from app.storage.football_repo import SQLiteFootballDataRepository
 from app.storage.repository import SQLiteAnalysisRepository
 from app.video.probe import FFprobeProber, VideoProber
 
@@ -63,15 +66,20 @@ def _body_limit_for(request: Request, settings: Settings) -> int:
 
 
 def _is_blocked_cross_site_post(request: Request, settings: Settings) -> bool:
-    """Block browser cross-site simple POSTs (e.g. hostile <form> multipart upload to localhost)."""
-    if request.method != "POST":
+    """Block browser cross-site or unapproved same-site state-changing requests to localhost."""
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
         return False
     allowed_origins = set(settings.cors_origins)
-    origin = request.headers.get("origin")
+    origins = request.headers.getlist("origin")
+    if len(origins) > 1:
+        return True
+    origin = origins[0] if origins else None
     if origin is not None and origin not in allowed_origins:
         return True
     sec_fetch_site = request.headers.get("sec-fetch-site")
-    return sec_fetch_site == "cross-site" and (origin is None or origin not in allowed_origins)
+    return sec_fetch_site in ("cross-site", "same-site") and (
+        origin is None or origin not in allowed_origins
+    )
 
 
 def _add_middleware(app: FastAPI, settings: Settings) -> None:
@@ -81,13 +89,21 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
     ) -> Response:
         started = time.perf_counter()
         if _is_blocked_cross_site_post(request, settings):
-            return JSONResponse({"detail": "cross-site POST blocked"}, status_code=403)
+            return JSONResponse(
+                {"detail": "cross-site POST blocked"},
+                status_code=403,
+                headers=SECURITY_HEADERS,
+            )
         declared = request.headers.get("content-length")
         limit = _body_limit_for(request, settings)
         if declared is not None and (
             not (declared.isascii() and declared.isdigit()) or int(declared) > limit
         ):
-            return JSONResponse({"detail": "request body too large"}, status_code=413)
+            return JSONResponse(
+                {"detail": "request body too large"},
+                status_code=413,
+                headers=SECURITY_HEADERS,
+            )
         status = 500
         try:
             response = await call_next(request)
@@ -95,7 +111,7 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
             response.headers.update(SECURITY_HEADERS)
             return response
         finally:
-            safe_path = request.url.path.replace("\r", " ").replace("\n", " ")
+            safe_path = "".join(ch if ch.isprintable() else " " for ch in request.url.path)
             logger.info(
                 "%s %s -> %s (%.1f ms)", request.method, safe_path,
                 status, (time.perf_counter() - started) * 1000,
@@ -116,6 +132,7 @@ def create_app(
     ollama_client: LLMClient | None = None,
     video_prober: VideoProber | None = None,
     cv_runner: CVRunner | None = None,
+    football_collectors: dict[str, FootballCollector] | None = None,
 ) -> FastAPI:
     """Build the app. External clients/runners can be injected for isolated testing."""
     settings = settings if settings is not None else get_settings()
@@ -127,46 +144,82 @@ def create_app(
         app.state.ollama = (
             ollama_client if ollama_client is not None else _build_ollama_client(settings)
         )
-        app.state.llm_limiter = ConcurrencyLimiter(
-            "llm", settings.max_concurrent_llm, settings.llm_max_waiting
-        )
-        app.state.gpu_limiter = ConcurrencyLimiter(
-            "gpu", settings.max_concurrent_gpu_jobs, settings.gpu_max_waiting
-        )
-
-        db_path = settings.resolved_db_path
-        await asyncio.to_thread(init_db, db_path)
-        repo = SQLiteAnalysisRepository(db_path)
-        stale = await asyncio.to_thread(repo.mark_stale_jobs_failed, datetime.now(UTC).isoformat())
-        if stale:
-            logger.warning("Marked %d interrupted CV job(s) as failed on startup", stale)
-
-        app.state.repo = repo
-        app.state.video_prober = (
-            video_prober
-            if video_prober is not None
-            else FFprobeProber(
-                timeout_s=settings.video_probe_timeout_s,
-                max_duration_s=settings.video_max_duration_s,
-            )
-        )
-        runner = cv_runner if cv_runner is not None else SubprocessCVRunner(settings)
-        app.state.job_manager = JobManager(
-            repo=repo,
-            gpu_limiter=app.state.gpu_limiter,
-            llm_limiter=app.state.llm_limiter,
-            ollama=app.state.ollama,
-            runner=runner,
-            settings=settings,
-        )
-        logger.info(
-            "FOOTBALL AI backend %s starting (model=%s, ollama=%s, db=%s)",
-            __version__, settings.ollama_model, settings.ollama_base_url, db_path,
-        )
+        football_sync: FootballSyncManager | None = None
+        job_manager: JobManager | None = None
         try:
+            app.state.llm_limiter = ConcurrencyLimiter(
+                "llm", settings.max_concurrent_llm, settings.llm_max_waiting
+            )
+            app.state.gpu_limiter = ConcurrencyLimiter(
+                "gpu", settings.max_concurrent_gpu_jobs, settings.gpu_max_waiting
+            )
+            app.state.football_sync_limiter = ConcurrencyLimiter(
+                "football_sync",
+                settings.max_concurrent_football_syncs,
+                settings.football_sync_max_waiting,
+            )
+
+            db_path = settings.resolved_db_path
+            await asyncio.to_thread(init_db, db_path)
+            repo = SQLiteAnalysisRepository(db_path)
+            stale = await asyncio.to_thread(
+                repo.mark_stale_jobs_failed, datetime.now(UTC).isoformat()
+            )
+            if stale:
+                logger.warning("Marked %d interrupted CV job(s) as failed on startup", stale)
+
+            football_repo = SQLiteFootballDataRepository(db_path)
+            stale_syncs = await asyncio.to_thread(
+                football_repo.mark_stale_sync_runs_failed, datetime.now(UTC).isoformat()
+            )
+            if stale_syncs:
+                logger.warning(
+                    "Marked %d interrupted football sync run(s) as failed on startup", stale_syncs
+                )
+
+            app.state.repo = repo
+            app.state.football_repo = football_repo
+            collectors = (
+                football_collectors
+                if football_collectors is not None
+                else build_default_collectors(settings)
+            )
+            football_sync = FootballSyncManager(
+                repo=football_repo,
+                collectors=collectors,
+                limiter=app.state.football_sync_limiter,
+                settings=settings,
+            )
+            app.state.football_sync = football_sync
+            app.state.video_prober = (
+                video_prober
+                if video_prober is not None
+                else FFprobeProber(
+                    timeout_s=settings.video_probe_timeout_s,
+                    max_duration_s=settings.video_max_duration_s,
+                )
+            )
+            runner = cv_runner if cv_runner is not None else SubprocessCVRunner(settings)
+            job_manager = JobManager(
+                repo=repo,
+                gpu_limiter=app.state.gpu_limiter,
+                llm_limiter=app.state.llm_limiter,
+                ollama=app.state.ollama,
+                runner=runner,
+                settings=settings,
+            )
+            app.state.job_manager = job_manager
+            football_sync.start_auto_sync()
+            logger.info(
+                "FOOTBALL AI backend %s starting (model=%s, ollama=%s, db=%s)",
+                __version__, settings.ollama_model, settings.ollama_base_url, db_path,
+            )
             yield
         finally:
-            await app.state.job_manager.shutdown()
+            if football_sync is not None:
+                await football_sync.shutdown()
+            if job_manager is not None:
+                await job_manager.shutdown()
             await app.state.ollama.aclose()
             logger.info("FOOTBALL AI backend stopped")
 
@@ -184,4 +237,5 @@ def create_app(
     app.include_router(system.router)
     app.include_router(chat.router)
     app.include_router(videos.router)
+    app.include_router(football.router)
     return app

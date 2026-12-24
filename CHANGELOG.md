@@ -2,6 +2,21 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [0.3.0] - 2026-12-24 (Phase 3 — Football Data)
+### Added
+- **SQLite WAL Football Data Repository (`backend/app/storage/`):**
+  - Extended `db.py` with normalized tables (`leagues`, `teams`, `league_teams`, `players`, `matches`, `standings`, `player_stats`, `data_sync_runs`), domain `CHECK` + `json_valid` constraints, aligned composite indexes, `PRAGMA query_only = ON` read snapshots, and WAL verification.
+  - Added `football_models.py`, `football_writers.py`, and `football_repo.py` implementing `FootballDataRepository` Protocol + `SQLiteFootballDataRepository` (pre-deduplicated atomic sync-run + bundle commits, single-snapshot pagination, Unicode-folded search, `NULLS LAST` ordering, Phase 4 PostgreSQL-ready).
+- **Hardened HTTP & Pluggable Collectors (`backend/app/football/`):**
+  - `http.py`: `FootballHttpClient` (HTTPS port-443 host allowlist, `Accept-Encoding: identity`, 10 MB streaming cap, wall-clock timeout, sliding-window rate limiter, `429`/`503` backoff releasing connections before sleep, strict JSON parsing, secret redaction) and `logging_config.py` silencing of `httpx`/`httpcore`.
+  - `normalize.py`: Unicode diacritic folding, canonical names, UTC ISO-8601 kickoff parsing, bounded integers, HTTPS CDN `badge_url` sanitizer, coaching-role filter.
+  - `collectors/`: `FootballCollector` Protocol + keyless collectors for **OpenFootball** (CC0), **StatsBomb Open Data** (with attribution + bounded lineups), and **TheSportsDB Free Tier** (`key=123` + structural custom-key redaction), plus optional **football-data.org v4** reading `FAI_FOOTBALL_DATA_API_KEY` (`SecretStr`) from `backend/.env`.
+  - `sync.py`: `FootballSyncManager` behind independent `football_sync` concurrency limiter, stale-run recovery, opt-in periodic auto-sync (`false` by default), and clean shutdown.
+- **REST API (`backend/app/api/football.py`):**
+  - `GET /api/v1/football/sources`, `POST /api/v1/football/sync` (`202`), `GET /api/v1/football/sync/runs[/{run_id}]`, `GET /api/v1/football/leagues[/{league_id}/standings]`, `GET /api/v1/football/teams[/{team_id}]`, `GET /api/v1/football/players[/{player_id}/stats]`, `GET /api/v1/football/matches[/{match_id}]`; added `queues.football_sync` to `/api/v1/system/diagnostics`.
+- **Tests (`tests/unit/test_football_*.py`, `tests/integration/test_football_live.py`):**
+  - 148 unit tests (86% branch coverage) + 3 live keyless source integration tests, `ruff` clean.
+
 ## [0.2.0] - 2026-12-24 (Phase 2 — Computer Vision)
 ### Added
 - **Video Processing Engine (`backend/app/video/`):**

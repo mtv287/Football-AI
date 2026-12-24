@@ -4,8 +4,8 @@
 |---|---|---|
 | 1 | Environment & foundation: CUDA, YOLO, Ollama/Qwen, FastAPI, health, diagnostics, chat, tests | **Completed (2026-12-23)** |
 | 2 | Computer vision: detection pipeline, players/ball, ByteTrack, team classification, video upload, results storage, heatmaps | **Completed (2026-12-24)** |
-| 3 | Football data: DB design (PostgreSQL + pgvector), permitted free sources, collectors, normalization with source + timestamp, update jobs, APIs | Not started |
-| 4 | Football intelligence: statistics engine, CV integration, tactical/player/team analysis, RAG, chatbot grounding, match reports | Not started |
+| 3 | Football data: SQLite WAL behind `FootballDataRepository` Protocol, pluggable keyless collectors (OpenFootball, StatsBomb Open Data, TheSportsDB free tier) + optional `football-data.org` v4, normalizers with provenance, async sync manager, REST APIs | **Completed (2026-12-24)** |
+| 4 | Football intelligence: PostgreSQL + pgvector migration (behind Protocols), statistics engine, CV integration, tactical/player/team analysis, RAG, chatbot grounding, match reports | Not started |
 | 5 | Web & desktop: Next.js dashboard, upload, match/player pages, chat UI, Tauri app | Not started |
 | 6 | Live analysis: stream ingestion, real-time sampling, incremental stats, live dashboard | Not started |
 | 7 | Optimization & release: performance, queue, security review, multi-user tests, packaging | Not started |
@@ -30,7 +30,15 @@
 - [x] Isolated CV worker subprocess behind single-GPU limiter + optional Ollama unload (`keep_alive=0`); FastAPI never imports `torch`
 - [x] Automated tests pass (119 passed: 118 unit + 1 live GPU integration on `football1.mp4`, 87% coverage, `ruff` clean)
 
-## Phase 3 entry notes
-- Replace or extend `SQLiteAnalysisRepository` with PostgreSQL + `pgvector` behind `AnalysisRepository` Protocol (explicit column lists already in place; note PG type translations in `DECISIONS.md`).
-- Integrate only permitted free football data sources with strict source URL + retrieval timestamp provenance.
-- Never invent football statistics; store raw normalized entities (leagues, teams, players, fixtures, results, standings, stats).
+## Phase 3 acceptance criteria (verified live against keyless sources)
+- [x] Normalized football schema in SQLite WAL behind `FootballDataRepository` Protocol (`leagues`, `teams`, `league_teams`, `players`, `matches`, `standings`, `player_stats`, `data_sync_runs`) with FKs, `CHECK`/`json_valid` constraints, aligned composite indexes, `NULLS LAST`, and single-snapshot pagination
+- [x] Pluggable `FootballCollector` Protocol + 3 keyless open collectors (OpenFootball CC0, StatsBomb Open Data with attribution, TheSportsDB free tier `key=123`) + optional `football-data.org` v4 collector reading `FAI_FOOTBALL_DATA_API_KEY` from `backend/.env` (`SecretStr`)
+- [x] Hardened outbound HTTP client (HTTPS port-443 host allowlist, `Accept-Encoding: identity`, streaming size cap, wall-clock timeout, sliding-window rate limiter, `429`/`503` backoff, strict JSON, secret redaction, silenced `httpx`/`httpcore` loggers)
+- [x] Strict provenance (`source_name`, `source_url`, `retrieved_at`) on every persisted entity; upstream-only standings (zero invented stats)
+- [x] Async `FootballSyncManager` behind independent `football_sync` limiter (zero GPU impact) with atomic sync-run + bundle commit, stale-run recovery, opt-in auto-sync (off by default), and clean shutdown
+- [x] Football Data REST APIs (`/api/v1/football/sources`, `/sync`, `/sync/runs`, `/leagues`, `/leagues/{id}/standings`, `/teams`, `/teams/{id}`, `/players`, `/players/{id}/stats`, `/matches`, `/matches/{id}`)
+- [x] Automated tests pass (148 unit + 3 live keyless football integration = 151 passed, 86% branch coverage, `ruff` clean)
+
+## Phase 4 entry notes
+- Swap `SQLiteAnalysisRepository` and `SQLiteFootballDataRepository` with PostgreSQL + `pgvector` behind their existing Protocols (see `DECISIONS.md` D-012 & D-014 for type/index migration notes: `TEXT` deterministic entity IDs stay `TEXT`, `data_sync_runs.id` → `UUID`, `*_json` → `JSONB`, timestamps → `TIMESTAMPTZ`, `pg_trgm` GIN indexes for name search, `pgvector` embeddings for RAG).
+- Ground local Qwen3 chat in structured football DB + CV stats via RAG, tagging derived metrics `estimated` / `computed` and LLM prose `llm_generated`.

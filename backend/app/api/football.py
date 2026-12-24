@@ -1,0 +1,628 @@
+"""REST API for Football Data sources, sync jobs, leagues, teams, players, standings & matches."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Path, Query, Request
+from pydantic import BaseModel, Field
+
+from app.football.collectors.base import SourceMetadata
+from app.football.http import (
+    InvalidSourceConfigError,
+    SourceNotConfiguredError,
+    SourceUnavailableError,
+)
+from app.football.sync import UnknownSourceError
+from app.services.limiter import QueueFullError
+from app.storage.football_models import (
+    LeagueRecord,
+    MatchWithTeams,
+    PlayerRecord,
+    PlayerStatRecord,
+    StandingWithTeam,
+    SyncRunRecord,
+    TeamRecord,
+)
+
+router = APIRouter(prefix="/api/v1/football", tags=["football"])
+
+MAX_OFFSET = 100_000
+EntityIdPath = Annotated[str, Path(min_length=1, max_length=128)]
+MatchStatusFilter = Literal[
+    "scheduled", "in_play", "finished", "postponed", "cancelled", "unknown"
+]
+SyncStatusFilter = Literal["queued", "running", "succeeded", "failed", "cancelled"]
+TableTypeFilter = Literal["total", "home", "away"]
+
+
+def _clean_opt(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _parse_iso_date(value: str | None, field_name: str) -> str | None:
+    cleaned = _clean_opt(value)
+    if cleaned is None:
+        return None
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"{field_name} must be a valid YYYY-MM-DD calendar date"
+        ) from exc
+    return parsed.isoformat()
+
+
+class PaginationInfo(BaseModel):
+    total: int
+    limit: int
+    offset: int
+
+
+class SourceMetadataResponse(BaseModel):
+    name: str
+    display_name: str
+    requires_api_key: bool
+    configured: bool
+    license: str
+    attribution: str
+    rate_limit_note: str
+    default_params: dict[str, Any]
+    notes: str | None = None
+
+
+class SyncRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=64)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class SyncRunResponse(BaseModel):
+    id: str
+    source_name: str
+    status: str
+    params: dict[str, Any]
+    records_upserted: int
+    summary: dict[str, int]
+    source_urls: list[str]
+    error_code: str | None
+    error_message: str | None
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+
+
+class LeagueResponse(BaseModel):
+    id: str
+    source_name: str
+    external_id: str
+    code: str | None
+    name: str
+    canonical_name: str
+    country: str | None
+    season: str
+    gender: str | None
+    source_url: str
+    retrieved_at: str
+    metadata: dict[str, Any]
+
+
+class PaginatedLeaguesResponse(BaseModel):
+    items: list[LeagueResponse]
+    pagination: PaginationInfo
+
+
+class StandingEntryResponse(BaseModel):
+    team_id: str
+    team_name: str
+    team_tla: str | None
+    team_badge_url: str | None
+    position: int
+    played: int
+    won: int
+    drawn: int
+    lost: int
+    goals_for: int
+    goals_against: int
+    goal_diff: int
+    points: int
+    form: str | None
+    description: str | None
+    source_name: str
+    source_url: str
+    retrieved_at: str
+
+
+class StandingsResponse(BaseModel):
+    league: LeagueResponse
+    table_type: str
+    entries: list[StandingEntryResponse]
+
+
+class TeamResponse(BaseModel):
+    id: str
+    source_name: str
+    external_id: str
+    name: str
+    short_name: str | None
+    tla: str | None
+    canonical_name: str
+    country: str | None
+    founded_year: int | None
+    venue: str | None
+    badge_url: str | None
+    source_url: str
+    retrieved_at: str
+    metadata: dict[str, Any]
+
+
+class PaginatedTeamsResponse(BaseModel):
+    items: list[TeamResponse]
+    pagination: PaginationInfo
+
+
+class PlayerResponse(BaseModel):
+    id: str
+    source_name: str
+    external_id: str
+    team_id: str | None
+    name: str
+    canonical_name: str
+    position: str | None
+    nationality: str | None
+    date_of_birth: str | None
+    shirt_number: int | None
+    source_url: str
+    retrieved_at: str
+    metadata: dict[str, Any]
+
+
+class PaginatedPlayersResponse(BaseModel):
+    items: list[PlayerResponse]
+    pagination: PaginationInfo
+
+
+class TeamDetailResponse(TeamResponse):
+    leagues: list[LeagueResponse]
+    players: list[PlayerResponse]
+    player_count: int
+    match_count: int
+
+
+class PlayerStatResponse(BaseModel):
+    league_id: str
+    player_id: str
+    team_id: str | None
+    stat_scope: str
+    appearances: int | None
+    starts: int | None
+    minutes: int | None
+    goals: int | None
+    assists: int | None
+    penalties: int | None
+    yellow_cards: int | None
+    red_cards: int | None
+    source_name: str
+    source_url: str
+    retrieved_at: str
+    extra: dict[str, Any]
+
+
+class PlayerStatsResponse(BaseModel):
+    player: PlayerResponse
+    stats: list[PlayerStatResponse]
+
+
+class MatchResponse(BaseModel):
+    id: str
+    league_id: str
+    league_name: str
+    source_name: str
+    external_id: str
+    season: str
+    matchday: str | None
+    stage: str | None
+    kickoff_utc: str | None
+    status: str
+    home_team_id: str
+    home_team_name: str
+    away_team_id: str
+    away_team_name: str
+    home_score: int | None
+    away_score: int | None
+    ht_home_score: int | None
+    ht_away_score: int | None
+    venue: str | None
+    referee: str | None
+    source_url: str
+    retrieved_at: str
+    metadata: dict[str, Any]
+
+
+class PaginatedMatchesResponse(BaseModel):
+    items: list[MatchResponse]
+    pagination: PaginationInfo
+
+
+def _source_resp(m: SourceMetadata) -> SourceMetadataResponse:
+    return SourceMetadataResponse(
+        name=m.name,
+        display_name=m.display_name,
+        requires_api_key=m.requires_api_key,
+        configured=m.configured,
+        license=m.license,
+        attribution=m.attribution,
+        rate_limit_note=m.rate_limit_note,
+        default_params=m.default_params,
+        notes=m.notes,
+    )
+
+
+def _run_resp(r: SyncRunRecord) -> SyncRunResponse:
+    return SyncRunResponse(
+        id=r.id,
+        source_name=r.source_name,
+        status=r.status,
+        params=r.params,
+        records_upserted=r.records_upserted,
+        summary=r.summary,
+        source_urls=r.source_urls,
+        error_code=r.error_code,
+        error_message=r.error_message,
+        created_at=r.created_at,
+        started_at=r.started_at,
+        finished_at=r.finished_at,
+    )
+
+
+def _league_resp(lg: LeagueRecord) -> LeagueResponse:
+    return LeagueResponse(
+        id=lg.id,
+        source_name=lg.source_name,
+        external_id=lg.external_id,
+        code=lg.code,
+        name=lg.name,
+        canonical_name=lg.canonical_name,
+        country=lg.country,
+        season=lg.season,
+        gender=lg.gender,
+        source_url=lg.source_url,
+        retrieved_at=lg.retrieved_at,
+        metadata=lg.metadata,
+    )
+
+
+def _standing_resp(s: StandingWithTeam) -> StandingEntryResponse:
+    st = s.standing
+    return StandingEntryResponse(
+        team_id=st.team_id,
+        team_name=s.team_name,
+        team_tla=s.team_tla,
+        team_badge_url=s.team_badge_url,
+        position=st.position,
+        played=st.played,
+        won=st.won,
+        drawn=st.drawn,
+        lost=st.lost,
+        goals_for=st.goals_for,
+        goals_against=st.goals_against,
+        goal_diff=st.goal_diff,
+        points=st.points,
+        form=st.form,
+        description=st.description,
+        source_name=st.source_name,
+        source_url=st.source_url,
+        retrieved_at=st.retrieved_at,
+    )
+
+
+def _team_resp(t: TeamRecord) -> TeamResponse:
+    return TeamResponse(
+        id=t.id,
+        source_name=t.source_name,
+        external_id=t.external_id,
+        name=t.name,
+        short_name=t.short_name,
+        tla=t.tla,
+        canonical_name=t.canonical_name,
+        country=t.country,
+        founded_year=t.founded_year,
+        venue=t.venue,
+        badge_url=t.badge_url,
+        source_url=t.source_url,
+        retrieved_at=t.retrieved_at,
+        metadata=t.metadata,
+    )
+
+
+def _player_resp(p: PlayerRecord) -> PlayerResponse:
+    return PlayerResponse(
+        id=p.id,
+        source_name=p.source_name,
+        external_id=p.external_id,
+        team_id=p.team_id,
+        name=p.name,
+        canonical_name=p.canonical_name,
+        position=p.position,
+        nationality=p.nationality,
+        date_of_birth=p.date_of_birth,
+        shirt_number=p.shirt_number,
+        source_url=p.source_url,
+        retrieved_at=p.retrieved_at,
+        metadata=p.metadata,
+    )
+
+
+def _stat_resp(st: PlayerStatRecord) -> PlayerStatResponse:
+    return PlayerStatResponse(
+        league_id=st.league_id,
+        player_id=st.player_id,
+        team_id=st.team_id,
+        stat_scope=st.stat_scope,
+        appearances=st.appearances,
+        starts=st.starts,
+        minutes=st.minutes,
+        goals=st.goals,
+        assists=st.assists,
+        penalties=st.penalties,
+        yellow_cards=st.yellow_cards,
+        red_cards=st.red_cards,
+        source_name=st.source_name,
+        source_url=st.source_url,
+        retrieved_at=st.retrieved_at,
+        extra=st.extra,
+    )
+
+
+def _match_resp(item: MatchWithTeams) -> MatchResponse:
+    m = item.match
+    return MatchResponse(
+        id=m.id,
+        league_id=m.league_id,
+        league_name=item.league_name,
+        source_name=m.source_name,
+        external_id=m.external_id,
+        season=m.season,
+        matchday=m.matchday,
+        stage=m.stage,
+        kickoff_utc=m.kickoff_utc,
+        status=m.status,
+        home_team_id=m.home_team_id,
+        home_team_name=item.home_team_name,
+        away_team_id=m.away_team_id,
+        away_team_name=item.away_team_name,
+        home_score=m.home_score,
+        away_score=m.away_score,
+        ht_home_score=m.ht_home_score,
+        ht_away_score=m.ht_away_score,
+        venue=m.venue,
+        referee=m.referee,
+        source_url=m.source_url,
+        retrieved_at=m.retrieved_at,
+        metadata=m.metadata,
+    )
+
+
+@router.get("/sources", response_model=list[SourceMetadataResponse])
+async def list_sources(request: Request) -> list[SourceMetadataResponse]:
+    return [_source_resp(m) for m in request.app.state.football_sync.list_sources()]
+
+
+@router.post("/sync", response_model=SyncRunResponse, status_code=202)
+async def trigger_sync(req: SyncRequest, request: Request) -> SyncRunResponse:
+    try:
+        run = await request.app.state.football_sync.submit(req.source.strip(), req.params)
+    except UnknownSourceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except SourceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except SourceUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except InvalidSourceConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except QueueFullError as exc:
+        raise HTTPException(
+            status_code=429, detail="Football data sync queue is full, retry shortly"
+        ) from exc
+    return _run_resp(run)
+
+
+@router.get("/sync/runs", response_model=list[SyncRunResponse])
+async def list_sync_runs(
+    request: Request,
+    source: Annotated[str | None, Query(max_length=64)] = None,
+    status: SyncStatusFilter | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> list[SyncRunResponse]:
+    rows = await asyncio.to_thread(
+        request.app.state.football_repo.list_sync_runs,
+        source_name=_clean_opt(source),
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
+    return [_run_resp(r) for r in rows]
+
+
+@router.get("/sync/runs/{run_id}", response_model=SyncRunResponse)
+async def get_sync_run(run_id: UUID, request: Request) -> SyncRunResponse:
+    run = await asyncio.to_thread(request.app.state.football_repo.get_sync_run, str(run_id))
+    if run is None:
+        raise HTTPException(status_code=404, detail="sync run not found")
+    return _run_resp(run)
+
+
+@router.get("/leagues", response_model=PaginatedLeaguesResponse)
+async def list_leagues(
+    request: Request,
+    source: Annotated[str | None, Query(max_length=64)] = None,
+    season: Annotated[str | None, Query(max_length=32)] = None,
+    country: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> PaginatedLeaguesResponse:
+    items, total = await asyncio.to_thread(
+        request.app.state.football_repo.list_leagues_page,
+        source_name=_clean_opt(source),
+        season=_clean_opt(season),
+        country=_clean_opt(country),
+        limit=limit,
+        offset=offset,
+    )
+    return PaginatedLeaguesResponse(
+        items=[_league_resp(lg) for lg in items],
+        pagination=PaginationInfo(total=total, limit=limit, offset=offset),
+    )
+
+
+@router.get("/leagues/{league_id}/standings", response_model=StandingsResponse)
+async def get_league_standings(
+    league_id: EntityIdPath,
+    request: Request,
+    table_type: TableTypeFilter = "total",
+) -> StandingsResponse:
+    repo = request.app.state.football_repo
+    league = await asyncio.to_thread(repo.get_league, league_id)
+    if league is None:
+        raise HTTPException(status_code=404, detail="league not found")
+    entries = await asyncio.to_thread(repo.list_standings, league_id, table_type=table_type)
+    return StandingsResponse(
+        league=_league_resp(league),
+        table_type=table_type,
+        entries=[_standing_resp(e) for e in entries],
+    )
+
+
+@router.get("/teams", response_model=PaginatedTeamsResponse)
+async def list_teams(
+    request: Request,
+    league_id: Annotated[str | None, Query(max_length=128)] = None,
+    source: Annotated[str | None, Query(max_length=64)] = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> PaginatedTeamsResponse:
+    items, total = await asyncio.to_thread(
+        request.app.state.football_repo.list_teams_page,
+        league_id=_clean_opt(league_id),
+        source_name=_clean_opt(source),
+        query=_clean_opt(q),
+        limit=limit,
+        offset=offset,
+    )
+    return PaginatedTeamsResponse(
+        items=[_team_resp(t) for t in items],
+        pagination=PaginationInfo(total=total, limit=limit, offset=offset),
+    )
+
+
+@router.get("/teams/{team_id}", response_model=TeamDetailResponse)
+async def get_team(team_id: EntityIdPath, request: Request) -> TeamDetailResponse:
+    detail = await asyncio.to_thread(request.app.state.football_repo.get_team_detail, team_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="team not found")
+    return TeamDetailResponse(
+        **_team_resp(detail.team).model_dump(),
+        leagues=[_league_resp(lg) for lg in detail.leagues],
+        players=[_player_resp(p) for p in detail.players],
+        player_count=detail.player_count,
+        match_count=detail.match_count,
+    )
+
+
+@router.get("/players", response_model=PaginatedPlayersResponse)
+async def list_players(
+    request: Request,
+    team_id: Annotated[str | None, Query(max_length=128)] = None,
+    league_id: Annotated[str | None, Query(max_length=128)] = None,
+    source: Annotated[str | None, Query(max_length=64)] = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> PaginatedPlayersResponse:
+    items, total = await asyncio.to_thread(
+        request.app.state.football_repo.list_players_page,
+        team_id=_clean_opt(team_id),
+        league_id=_clean_opt(league_id),
+        source_name=_clean_opt(source),
+        query=_clean_opt(q),
+        limit=limit,
+        offset=offset,
+    )
+    return PaginatedPlayersResponse(
+        items=[_player_resp(p) for p in items],
+        pagination=PaginationInfo(total=total, limit=limit, offset=offset),
+    )
+
+
+@router.get("/players/{player_id}/stats", response_model=PlayerStatsResponse)
+async def get_player_stats(
+    player_id: EntityIdPath,
+    request: Request,
+    league_id: Annotated[str | None, Query(max_length=128)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> PlayerStatsResponse:
+    repo = request.app.state.football_repo
+    player = await asyncio.to_thread(repo.get_player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="player not found")
+    stats = await asyncio.to_thread(
+        repo.list_player_stats,
+        player_id,
+        league_id=_clean_opt(league_id),
+        limit=limit,
+        offset=offset,
+    )
+    return PlayerStatsResponse(
+        player=_player_resp(player),
+        stats=[_stat_resp(st) for st in stats],
+    )
+
+
+@router.get("/matches", response_model=PaginatedMatchesResponse)
+async def list_matches(
+    request: Request,
+    league_id: Annotated[str | None, Query(max_length=128)] = None,
+    team_id: Annotated[str | None, Query(max_length=128)] = None,
+    source: Annotated[str | None, Query(max_length=64)] = None,
+    status: MatchStatusFilter | None = None,
+    date_from: Annotated[str | None, Query(max_length=10)] = None,
+    date_to: Annotated[str | None, Query(max_length=10)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> PaginatedMatchesResponse:
+    parsed_from = _parse_iso_date(date_from, "date_from")
+    parsed_to = _parse_iso_date(date_to, "date_to")
+    if parsed_from is not None and parsed_to is not None and parsed_from > parsed_to:
+        raise HTTPException(status_code=422, detail="date_from must be <= date_to")
+
+    items, total = await asyncio.to_thread(
+        request.app.state.football_repo.list_matches_page,
+        league_id=_clean_opt(league_id),
+        team_id=_clean_opt(team_id),
+        source_name=_clean_opt(source),
+        status=status,
+        date_from=parsed_from,
+        date_to=parsed_to,
+        limit=limit,
+        offset=offset,
+    )
+    return PaginatedMatchesResponse(
+        items=[_match_resp(m) for m in items],
+        pagination=PaginationInfo(total=total, limit=limit, offset=offset),
+    )
+
+
+@router.get("/matches/{match_id}", response_model=MatchResponse)
+async def get_match(match_id: EntityIdPath, request: Request) -> MatchResponse:
+    match = await asyncio.to_thread(request.app.state.football_repo.get_match, match_id)
+    if match is None:
+        raise HTTPException(status_code=404, detail="match not found")
+    return _match_resp(match)
