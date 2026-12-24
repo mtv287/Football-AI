@@ -15,12 +15,13 @@ dependencies = [
     "httpx>=0.27",
     "psutil>=6.0",
     "nvidia-ml-py>=12.0",
+    "python-multipart>=0.0.20",
 ]
 
 [project.optional-dependencies]
 # torch/torchvision MUST be installed from the CUDA index first (see README),
 # otherwise pip pulls the CPU-only build.
-cv = ["ultralytics>=8.3", "opencv-python>=4.10"]
+cv = ["ultralytics>=8.3", "opencv-python>=4.10", "lap>=0.5.12"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "pytest-cov>=5.0", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]
@@ -51,4 +52,4 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S", "B"]
+"tests/**" = ["S", "B", "ASYNC240"]

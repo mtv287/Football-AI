@@ -35,7 +35,21 @@ Settings: `imgsz=640`, `batch=1`, FP16 (`quantize=16`), 100 iterations after 5 w
 
 > Note: These are single-image timings without video decoding, tracking, or team classification overhead. Phase 2 must benchmark full video pipelines (decode + detect + ByteTrack + color clustering) at 2–5 FPS sampling on real match footage.
 
-### 3. Local LLM Benchmark (`scripts/bench_llm.py`)
+### 3. Phase 2 Full Video CV Pipeline Benchmark (`scripts/bench_cv_pipeline.py`)
+Sample clip: `F:\FootballAI\data\football1.mp4` (`1920x1080`, H.264, `60.0 fps`, `30.017 s`, `2,057` frames, `23.78 MB`).
+Pipeline: `cv2.VideoCapture.grab()` sequential sampling at `5.0 FPS` (`151` frames) + `yolo11n.pt` FP16 (`player_conf=0.25`, `ball_conf=0.15`) + player-only ByteTrack (`lap`) + raw YOLO ball detections + HSV-masked CIELAB KMeans teams + atomic SQLite WAL writes + 4 rendered PNG heatmaps.
+
+| `imgsz` | Wall Time | Sampled FPS | Peak Torch VRAM | Player Dets | Ball Dets (Frames) | Ball Ratio | Player Tracks | Team Split (`t0 / t1 / unk`) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `640` (default) | 8.27 s (1st run) | 18.26 | **40.3 MB** | 848 | 4 (3) | 2.0 % | 107 | 58 / 40 / 9 |
+| `960` | **4.84 s** | **31.20** | **44.4 MB** | 1,337 | 8 (8) | 5.3 % | 147 | 80 / 58 / 9 |
+| `1280` | 5.21 s | 28.98 | **51.8 MB** | 1,611 | **13 (13)** | **8.6 %** | 162 | 98 / 54 / 10 |
+
+- End-to-end live API test (`test_cv_live.py`: HTTP upload + `ffprobe` + isolated subprocess worker + SQLite + 4 heatmaps @ `640`): **10.21 s** total; FastAPI never loads `torch` or CUDA context.
+- GPU VRAM across consecutive benchmark runs: `1,219 MiB → 1,219 MiB` (zero VRAM leak).
+- **Ball recall note:** Generic COCO `yolo11n.pt` detects the small broadcast football on only `2.0%` (`640`) to `8.6%` (`1280`) of sampled frames — decoupling raw ball detections from ByteTrack lifted detections from `0` (dropped by ByteTrack's IoU gate) to `13` @ `1280`, and higher ball recall in future phases will require a football-fine-tuned detector or tiled small-object pass.
+
+### 4. Local LLM Benchmark (`scripts/bench_llm.py`)
 Model: `qwen3:1.7b` (Q4_K_M), `num_ctx=2048`, `think=false`, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`.
 
 | Metric | Measured Value |

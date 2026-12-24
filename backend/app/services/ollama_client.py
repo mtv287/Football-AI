@@ -51,6 +51,7 @@ class LLMClient(Protocol):
     async def chat(self, messages: list[dict[str, str]]) -> ChatResult: ...
     async def version(self) -> str: ...
     async def list_running(self) -> list[dict[str, Any]]: ...
+    async def unload(self) -> bool: ...
     async def aclose(self) -> None: ...
 
 
@@ -75,6 +76,7 @@ class OllamaClient:
         self._keep_alive = keep_alive
         self._think = think
         self._probe_timeout = httpx.Timeout(probe_timeout_s)
+        self._unload_timeout = httpx.Timeout(max(10.0, probe_timeout_s))
         self._http = httpx.AsyncClient(
             base_url=base_url,
             timeout=httpx.Timeout(timeout_s, connect=5.0),
@@ -86,10 +88,18 @@ class OllamaClient:
         await self._http.aclose()
 
     async def _request(
-        self, method: str, path: str, *, json: dict[str, Any] | None = None, probe: bool = False
+        self,
+        method: str,
+        path: str,
+        *,
+        json: dict[str, Any] | None = None,
+        probe: bool = False,
+        custom_timeout: httpx.Timeout | None = None,
     ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {"json": json}
-        if probe:  # short timeout for health/diagnostic calls
+        if custom_timeout is not None:
+            kwargs["timeout"] = custom_timeout
+        elif probe:  # short timeout for health/diagnostic calls
             kwargs["timeout"] = self._probe_timeout
         try:
             resp = await self._http.request(method, path, **kwargs)
@@ -146,6 +156,23 @@ class OllamaClient:
         if not isinstance(models, list):
             raise OllamaResponseError("Ollama /api/ps returned an unexpected payload")
         return [m for m in models if isinstance(m, dict)]
+
+    async def unload(self) -> bool:
+        """Ask Ollama to evict the configured model from VRAM (``keep_alive=0``).
+
+        Returns False instead of raising if Ollama is offline so CV jobs still proceed.
+        """
+        try:
+            await self._request(
+                "POST",
+                "/api/generate",
+                json={"model": self.model, "keep_alive": 0},
+                custom_timeout=self._unload_timeout,
+            )
+            return True
+        except OllamaError as exc:
+            logger.info("Skipping Ollama unload (%s)", exc)
+            return False
 
 
 def _as_int(value: Any) -> int | None:

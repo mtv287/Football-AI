@@ -72,6 +72,8 @@ def test_remote_ollama_requires_explicit_opt_in() -> None:
 def test_rejects_wildcard_cors() -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, cors_origins=["*"])
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, allowed_hosts=["*"])
 
 
 def test_rejects_unknown_log_level_and_inf_timeout() -> None:
@@ -86,3 +88,16 @@ def test_chat_limits_have_upper_bounds() -> None:
         Settings(_env_file=None, chat_max_messages=51)
     with pytest.raises(ValidationError):
         Settings(_env_file=None, chat_max_chars=20_001)
+
+
+def test_cv_settings_validate_model_and_imgsz() -> None:
+    s = Settings(_env_file=None)
+    assert s.cv_default_model == "yolo11n.pt"
+    assert s.cv_default_imgsz == 640
+    assert s.cv_default_sample_fps == 5.0
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, cv_default_model="../evil.pt")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, cv_default_model="weights.onnx")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, cv_default_imgsz=650)  # not a multiple of 32

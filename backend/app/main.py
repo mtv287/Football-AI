@@ -6,10 +6,12 @@ Run locally (from backend/):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,13 +19,21 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import chat, health, system
+from app.api import chat, health, system, videos
 from app.config import Settings, get_settings
+from app.cv.jobs import JobManager, SubprocessCVRunner
+from app.cv.protocols import CVRunner
 from app.logging_config import setup_logging
 from app.services.limiter import ConcurrencyLimiter
 from app.services.ollama_client import LLMClient, OllamaClient
+from app.storage.db import init_db
+from app.storage.repository import SQLiteAnalysisRepository
+from app.video.probe import FFprobeProber, VideoProber
 
 logger = logging.getLogger(__name__)
+
+UPLOAD_PATH = "/api/v1/videos"
+UPLOAD_ENVELOPE_OVERHEAD = 64 * 1024  # multipart headers slack
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -46,15 +56,37 @@ def _build_ollama_client(settings: Settings) -> OllamaClient:
     )
 
 
+def _body_limit_for(request: Request, settings: Settings) -> int:
+    if request.method == "POST" and request.url.path == UPLOAD_PATH:
+        return settings.video_max_upload_bytes + UPLOAD_ENVELOPE_OVERHEAD
+    return settings.max_body_bytes
+
+
+def _is_blocked_cross_site_post(request: Request, settings: Settings) -> bool:
+    """Block browser cross-site simple POSTs (e.g. hostile <form> multipart upload to localhost)."""
+    if request.method != "POST":
+        return False
+    allowed_origins = set(settings.cors_origins)
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in allowed_origins:
+        return True
+    sec_fetch_site = request.headers.get("sec-fetch-site")
+    return sec_fetch_site == "cross-site" and (origin is None or origin not in allowed_origins)
+
+
 def _add_middleware(app: FastAPI, settings: Settings) -> None:
     @app.middleware("http")
     async def guard_and_log(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         started = time.perf_counter()
+        if _is_blocked_cross_site_post(request, settings):
+            return JSONResponse({"detail": "cross-site POST blocked"}, status_code=403)
         declared = request.headers.get("content-length")
-        if declared is not None and (not declared.isdigit()
-                                     or int(declared) > settings.max_body_bytes):
+        limit = _body_limit_for(request, settings)
+        if declared is not None and (
+            not (declared.isascii() and declared.isdigit()) or int(declared) > limit
+        ):
             return JSONResponse({"detail": "request body too large"}, status_code=413)
         status = 500
         try:
@@ -63,8 +95,9 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
             response.headers.update(SECURITY_HEADERS)
             return response
         finally:
+            safe_path = request.url.path.replace("\r", " ").replace("\n", " ")
             logger.info(
-                "%s %s -> %s (%.1f ms)", request.method, request.url.path.replace("\n", " "),
+                "%s %s -> %s (%.1f ms)", request.method, safe_path,
                 status, (time.perf_counter() - started) * 1000,
             )
 
@@ -79,9 +112,12 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
 
 
 def create_app(
-    settings: Settings | None = None, ollama_client: LLMClient | None = None
+    settings: Settings | None = None,
+    ollama_client: LLMClient | None = None,
+    video_prober: VideoProber | None = None,
+    cv_runner: CVRunner | None = None,
 ) -> FastAPI:
-    """Build the app. ``ollama_client`` can be injected (tests); otherwise a real one is made."""
+    """Build the app. External clients/runners can be injected for isolated testing."""
     settings = settings if settings is not None else get_settings()
     setup_logging(settings.log_level)
 
@@ -97,13 +133,40 @@ def create_app(
         app.state.gpu_limiter = ConcurrencyLimiter(
             "gpu", settings.max_concurrent_gpu_jobs, settings.gpu_max_waiting
         )
+
+        db_path = settings.resolved_db_path
+        await asyncio.to_thread(init_db, db_path)
+        repo = SQLiteAnalysisRepository(db_path)
+        stale = await asyncio.to_thread(repo.mark_stale_jobs_failed, datetime.now(UTC).isoformat())
+        if stale:
+            logger.warning("Marked %d interrupted CV job(s) as failed on startup", stale)
+
+        app.state.repo = repo
+        app.state.video_prober = (
+            video_prober
+            if video_prober is not None
+            else FFprobeProber(
+                timeout_s=settings.video_probe_timeout_s,
+                max_duration_s=settings.video_max_duration_s,
+            )
+        )
+        runner = cv_runner if cv_runner is not None else SubprocessCVRunner(settings)
+        app.state.job_manager = JobManager(
+            repo=repo,
+            gpu_limiter=app.state.gpu_limiter,
+            llm_limiter=app.state.llm_limiter,
+            ollama=app.state.ollama,
+            runner=runner,
+            settings=settings,
+        )
         logger.info(
-            "FOOTBALL AI backend %s starting (model=%s, ollama=%s)",
-            __version__, settings.ollama_model, settings.ollama_base_url,
+            "FOOTBALL AI backend %s starting (model=%s, ollama=%s, db=%s)",
+            __version__, settings.ollama_model, settings.ollama_base_url, db_path,
         )
         try:
             yield
         finally:
+            await app.state.job_manager.shutdown()
             await app.state.ollama.aclose()
             logger.info("FOOTBALL AI backend stopped")
 
@@ -120,4 +183,5 @@ def create_app(
     app.include_router(health.router)
     app.include_router(system.router)
     app.include_router(chat.router)
+    app.include_router(videos.router)
     return app

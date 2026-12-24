@@ -225,3 +225,29 @@ async def test_client_ignores_proxy_environment(monkeypatch: pytest.MonkeyPatch)
     client = make_client(lambda r: httpx.Response(200, json={"version": "1"}))
     assert client._http._trust_env is False
     await client.aclose()
+
+
+async def test_unload_sends_keep_alive_zero_and_returns_true() -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"done": True})
+
+    client = make_client(handler)
+    ok = await client.unload()
+    await client.aclose()
+    assert ok is True
+    assert seen["path"] == "/api/generate"
+    assert seen["body"] == {"model": "qwen3:1.7b", "keep_alive": 0}
+
+
+async def test_unload_returns_false_when_ollama_unreachable() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    client = make_client(handler)
+    ok = await client.unload()
+    await client.aclose()
+    assert ok is False

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -50,6 +51,9 @@ class FakeOllamaClient:
             raise OllamaUnavailableError("connection refused")
         return [{"name": "qwen3:1.7b", "size_vram": 1_500_000_000}]
 
+    async def unload(self) -> bool:
+        return self.mode != "unavailable"
+
     async def aclose(self) -> None:
         self.closed = True
 
@@ -57,9 +61,22 @@ class FakeOllamaClient:
 TEST_HOSTS = ["testserver", "127.0.0.1", "localhost"]
 
 
+@pytest.fixture(autouse=True)
+def _isolate_storage_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep all unit tests out of the workspace data/ and uploads/ folders."""
+    monkeypatch.setenv("FAI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("FAI_UPLOADS_DIR", str(tmp_path / "uploads"))
+
+
 @pytest.fixture
-def settings() -> Settings:
-    return Settings(_env_file=None, allowed_hosts=TEST_HOSTS)
+def settings(tmp_path: Path) -> Settings:
+    return Settings(
+        _env_file=None,
+        allowed_hosts=TEST_HOSTS,
+        data_dir=tmp_path / "data",
+        uploads_dir=tmp_path / "uploads",
+        models_dir=tmp_path / "models",
+    )
 
 
 @pytest.fixture

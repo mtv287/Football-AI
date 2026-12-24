@@ -2,16 +2,23 @@
 
 A football (soccer) analysis platform that runs entirely on your own machine: computer vision on match video, football data, tactical intelligence, and a local AI chatbot. It uses **no paid AI APIs**. All inference runs locally on an RTX 3050 (6 GB).
 
-> **Status:** Phase 1 (Environment & Foundation). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
+> **Status:** Phase 2 Complete (Computer Vision & Video Processing). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
 
-## What works today (Phase 1)
-- PyTorch 2.16 + CUDA 13.2 on the RTX 3050 (verified by `scripts/verify_env.py`)
-- Ultralytics YOLO nano inference on the GPU (`scripts/bench_yolo.py`)
-- Local LLM: Ollama + Qwen3 1.7B (Q4_K_M) (`scripts/bench_llm.py`)
+## What works today (Phases 1–2)
+- PyTorch 2.16 + CUDA 13.2 on the RTX 3050 (`scripts/verify_env.py`)
+- Local LLM: Ollama + Qwen3 1.7B Q4_K_M (`scripts/bench_llm.py`)
+- Computer Vision pipeline (`scripts/bench_cv_pipeline.py`):
+  - Streaming video upload (magic-byte + `ffprobe` container/codec/geometry validation)
+  - Chunked 2–5 FPS sampling (`cv2.VideoCapture.grab()`)
+  - Ultralytics `yolo11n.pt` FP16 player & ball detection + player-only ByteTrack tracking (`lap`)
+  - Jersey-color team classification (HSV pitch-green mask + CIELAB KMeans)
+  - Normalized 2D density heatmaps (`all_players`, `team_0`, `team_1`, `ball`) as JSON & PNG
+  - Isolated CV worker subprocess (zero `torch` in FastAPI, 100% CUDA VRAM freed on exit) + SQLite WAL persistence
 - FastAPI backend (localhost only):
-  - `GET  /health`: liveness
-  - `GET  /api/v1/system/diagnostics`: CPU, RAM, GPU utilization, VRAM, Ollama status, queue lengths
-  - `POST /api/v1/chat`: football chatbot via the local Qwen model
+  - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/chat`
+  - `POST /api/v1/videos` · `GET /api/v1/videos` · `GET /api/v1/videos/{video_id}`
+  - `POST /api/v1/videos/{video_id}/jobs` · `GET /api/v1/jobs` · `GET /api/v1/jobs/{job_id}`
+  - `GET  /api/v1/jobs/{job_id}/results` · `GET /api/v1/jobs/{job_id}/heatmaps/{scope}?format=json|png`
 
 ## Requirements
 | Component | Version used | Notes |
@@ -62,11 +69,12 @@ Interactive API docs: http://127.0.0.1:8000/docs
 ```powershell
 cd F:\FootballAI
 backend\.venv\Scripts\python.exe scripts\verify_env.py      # CUDA / GPU check
-backend\.venv\Scripts\python.exe scripts\bench_yolo.py      # YOLO benchmark
+backend\.venv\Scripts\python.exe scripts\bench_yolo.py      # YOLO image/video benchmark
+backend\.venv\Scripts\python.exe scripts\bench_cv_pipeline.py --video data\football1.mp4  # Full Phase 2 CV benchmark
 backend\.venv\Scripts\python.exe scripts\bench_llm.py       # Qwen benchmark (Ollama running)
 cd backend
 .\.venv\Scripts\python.exe -m pytest --cov=app              # unit tests
-$env:FAI_RUN_INTEGRATION="1"; .\.venv\Scripts\python.exe -m pytest -m integration   # live tests
+$env:FAI_RUN_INTEGRATION="1"; .\.venv\Scripts\python.exe -m pytest -m integration   # live GPU + Ollama tests
 ```
 More detail: [TESTING.md](TESTING.md).
 
@@ -85,4 +93,4 @@ More detail: [TESTING.md](TESTING.md).
 [ARCHITECTURE.md](ARCHITECTURE.md) · [ROADMAP.md](ROADMAP.md) · [TASKS.md](TASKS.md) · [CHANGELOG.md](CHANGELOG.md) · [TESTING.md](TESTING.md) · [HARDWARE_PROFILE.md](HARDWARE_PROFILE.md) · [DECISIONS.md](DECISIONS.md)
 
 ## Licenses of key components
-Ultralytics YOLO: **AGPL-3.0** (see DECISIONS.md D-003) · Qwen3: Apache-2.0 · Ollama: MIT · PyTorch: BSD-3 · FastAPI: MIT · OpenCV: Apache-2.0
+Ultralytics YOLO: **AGPL-3.0** (see DECISIONS.md D-003) · `lap`: BSD-2-Clause · `python-multipart`: Apache-2.0 · Qwen3: Apache-2.0 · Ollama: MIT · PyTorch: BSD-3 · FastAPI: MIT · OpenCV: Apache-2.0

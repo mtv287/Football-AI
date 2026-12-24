@@ -43,6 +43,26 @@ Format: ID · date · status · decision · context · consequences.
 - **Consequences:** Strong localhost baseline. Full auth, TLS, and per-user rate limiting remain mandatory before any non-localhost exposure.
 
 ## D-009 · 2026-12-23 · Accepted · `yolo11n.pt` as initial Phase 2 baseline over `yolo26n.pt`
-- **Context:** Both nano models were benchmarked on RTX 3050 (`imgsz=640`, FP16, `batch=1`, 100 iters). `yolo11n.pt` ran at 14.92 ms mean (67.0 FPS equiv., 40.3 MB peak Torch VRAM) vs. `yolo26n.pt` at 16.18 ms mean (61.8 FPS equiv., 41.0 MB).
-- **Decision:** Start Phase 2 with `yolo11n.pt` and re-evaluate both (plus fine-tuned weights) on real football match footage for small-ball recall.
-- **Consequences:** Fast baseline with minimal VRAM; ball detection accuracy remains to be measured on football clips in Phase 2.
+- **Context:** Both nano models were benchmarked on RTX 3050 (`imgsz=640`, FP16, `batch=1`, 100 iters). `yolo11n.pt` ran at 14.92 ms mean (67.0 FPS equiv., 40.3 MB peak Torch VRAM) vs. `yolo26n.pt` at 16.18 ms mean (61.8 FPS equiv., 41.0 MB). On `football1.mp4` @ `640`, `yolo11n.pt` also found more players/ball (9.95 vs 9.47 persons/frame).
+- **Decision:** Use `yolo11n.pt` with configurable per-job `imgsz` (`640` default, `320..1280` stride 32).
+- **Consequences:** Fast baseline with minimal VRAM; users can request `960` or `1280` for higher player/ball recall at ~5s per 30s clip.
+
+## D-010 · 2026-12-24 · Accepted · Isolated CV worker subprocess (`python -m app.cv.worker`)
+- **Context:** PyTorch retains a ~300–500 MB CUDA context on Windows WDDM until process exit, and importing `torch` bloats FastAPI RSS.
+- **Decision:** Run every CV job inside a dedicated short-lived subprocess spawned by `SubprocessCVRunner` behind `app.state.gpu_limiter`, optionally unloading Ollama (`keep_alive=0`) after coordinating with `llm_limiter`.
+- **Consequences:** FastAPI stays ~60–84 MB RSS with zero `torch` import; 100% of CUDA context VRAM is reclaimed on job exit; worker crashes never bring down the API.
+
+## D-011 · 2026-12-24 · Accepted · Decoupled player-only ByteTrack + raw YOLO ball detections
+- **Context:** Initial benchmark of `model.track(tracker="bytetrack.yaml")` on `football1.mp4` dropped ball detections to `0/151` across all resolutions because fast-moving balls have ~0 frame-to-frame IoU at 5 FPS and are rejected by ByteTrack's confirmation gate.
+- **Decision:** Run a single `model.predict()` forward pass per frame for `[person, sports ball]`, track only `person` boxes in `BYTETracker` (`lap`, BSD-2-Clause), and preserve raw `sports ball` detections directly.
+- **Consequences:** Zero extra GPU inference cost, no player/ball track ID mixing, and recovered `4` (`640`) / `8` (`960`) / `13` (`1280`) ball detections on `football1.mp4`. Still limited by generic COCO small-ball recall (~2–8.6%), tracked transparently via `ball_detection_ratio` in job provenance.
+
+## D-012 · 2026-12-24 · Accepted · SQLite WAL repository prototype behind `AnalysisRepository` Protocol
+- **Context:** Phase 2 needs durable storage for videos, jobs, chunked detections, tracks, and heatmaps without blocking on Phase 3 PostgreSQL setup.
+- **Decision:** SQLite with `journal_mode=WAL` (set in `init_db`), `busy_timeout=15000`, `BEGIN IMMEDIATE` writes, composite FK `(job_id, track_id) -> tracks`, CHECK constraints, explicit column lists, and atomic `persist_chunk` transactions behind `AnalysisRepository`.
+- **Consequences:** Concurrent API reads + worker writes work cleanly on Windows; Phase 3 PostgreSQL + pgvector implementation swaps behind the same protocol (translate `AUTOINCREMENT` -> `IDENTITY`, `REAL` -> `DOUBLE PRECISION`, `TEXT` JSON/timestamps -> `JSONB`/`TIMESTAMPTZ`, SQLite `MIN/MAX` -> `LEAST/GREATEST`).
+
+## D-013 · 2026-12-24 · Accepted · OpenCV HSV-masked CIELAB KMeans & OpenCV PNG heatmaps
+- **Context:** Avoid heavy extra ML/plotting dependencies (`scikit-learn`, `matplotlib`) in the lean Phase 2 backend.
+- **Decision:** Classify player tracks with `cv2.kmeans(K=2)` on grass-masked upper-torso CIELAB medians (rejecting singleton referee/GK outliers and low-margin tracks as `"unknown"`), and render `image_normalized` density heatmaps via `cv2.GaussianBlur` + `cv2.applyColorMap` + atomic `cv2.imencode`.
+- **Consequences:** Zero extra packages beyond OpenCV/NumPy; all team & heatmap outputs are explicitly tagged `estimated` and `image_normalized` (homography pitch mapping deferred to Phase 4).

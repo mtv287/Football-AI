@@ -1,0 +1,159 @@
+"""Isolated CV worker subprocess entrypoint.
+
+Invoked by ``SubprocessCVRunner`` as:
+    python -m app.cv.worker --job-id <uuid> --db-path ... --uploads-dir ... --models-dir ...
+        --heatmaps-dir ...
+
+Running YOLO/PyTorch in a dedicated short-lived process guarantees:
+1. FastAPI never imports ``torch`` or allocates a CUDA context.
+2. Windows WDDM reclaims 100% of CUDA context VRAM as soon as the job finishes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from app.cv.models import JobConfig
+from app.cv.pipeline import DEFAULT_MAX_SAMPLED_FRAMES, YoloByteTrackAnalyzer, run_analysis_pipeline
+from app.logging_config import setup_logging
+from app.storage.db import init_db
+from app.storage.repository import SQLiteAnalysisRepository
+from app.video.sampler import estimate_sampled_frames
+from app.video.storage import safe_resolve_under
+
+logger = logging.getLogger(__name__)
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _public_error_for(exc: Exception) -> tuple[str, str]:
+    """Map internal exceptions to generic user-safe codes/messages without leaking host paths."""
+    if isinstance(exc, FileNotFoundError):
+        return ("missing_artifact", "Required video or model file is missing")
+    if isinstance(exc, ValueError):
+        return ("invalid_video_data", "Video could not be decoded or produced no valid frames")
+    return ("worker_error", "Computer vision worker failed while analyzing video")
+
+
+def run_worker_job(
+    *,
+    job_id: str,
+    db_path: Path,
+    uploads_dir: Path,
+    models_dir: Path,
+    heatmaps_dir: Path,
+    max_sampled_frames: int = DEFAULT_MAX_SAMPLED_FRAMES,
+) -> int:
+    """Execute one persisted analysis job end-to-end and return process exit code."""
+    try:
+        uuid.UUID(job_id)
+    except ValueError:
+        logger.error("Invalid job_id format")
+        return 2
+
+    init_db(db_path)
+    repo = SQLiteAnalysisRepository(db_path)
+    job = repo.get_job(job_id)
+    if job is None:
+        logger.error("Job %s not found", job_id)
+        return 2
+    if job.status != "queued":
+        logger.warning("Skipping job %s because status is %s (expected queued)", job_id, job.status)
+        return 0
+
+    video = repo.get_video(job.video_id)
+    if video is None:
+        repo.finish_job(
+            job_id,
+            status="failed",
+            finished_at=_now_iso(),
+            error_code="video_not_found",
+            error_message="Video record no longer exists",
+        )
+        return 1
+
+    try:
+        config = JobConfig.from_dict(job.config)
+        video_path = safe_resolve_under(uploads_dir, video.storage_relpath)
+        weights_path = safe_resolve_under(models_dir, config.model_name)
+        est_total = min(
+            max_sampled_frames,
+            estimate_sampled_frames(video.frame_count, video.fps, config.sample_fps),
+        )
+
+        if not repo.mark_job_running(job_id, started_at=_now_iso(), frames_total=est_total):
+            logger.warning("Job %s could not transition to running", job_id)
+            return 0
+
+        analyzer = YoloByteTrackAnalyzer(weights_path=weights_path, config=config)
+
+        def on_progress(pct: float, stage: str, processed: int) -> None:
+            # Chunk progress is persisted atomically inside persist_chunk; update post-loop stages.
+            if stage != "detecting_and_tracking":
+                repo.update_job_progress(
+                    job_id, progress=pct, stage=stage, frames_processed=processed
+                )
+
+        provenance = run_analysis_pipeline(
+            job_id=job_id,
+            video_path=video_path,
+            video_meta=video,
+            config=config,
+            repo=repo,
+            heatmaps_dir=heatmaps_dir,
+            analyzer=analyzer,
+            max_sampled_frames=max_sampled_frames,
+            on_progress=on_progress,
+        )
+        repo.finish_job(
+            job_id,
+            status="succeeded",
+            finished_at=_now_iso(),
+            provenance=provenance,
+        )
+        logger.info("CV job %s succeeded (%s frames)", job_id, provenance.get("frames_processed"))
+        return 0
+    except Exception as exc:
+        logger.exception("CV job %s failed", job_id)
+        code, message = _public_error_for(exc)
+        repo.finish_job(
+            job_id,
+            status="failed",
+            finished_at=_now_iso(),
+            error_code=code,
+            error_message=message,
+        )
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="FOOTBALL AI isolated CV job worker")
+    parser.add_argument("--job-id", required=True)
+    parser.add_argument("--db-path", type=Path, required=True)
+    parser.add_argument("--uploads-dir", type=Path, required=True)
+    parser.add_argument("--models-dir", type=Path, required=True)
+    parser.add_argument("--heatmaps-dir", type=Path, required=True)
+    parser.add_argument("--max-sampled-frames", type=int, default=DEFAULT_MAX_SAMPLED_FRAMES)
+    parser.add_argument("--log-level", default="INFO")
+    args = parser.parse_args(argv)
+
+    setup_logging(args.log_level)
+    return run_worker_job(
+        job_id=args.job_id,
+        db_path=args.db_path,
+        uploads_dir=args.uploads_dir,
+        models_dir=args.models_dir,
+        heatmaps_dir=args.heatmaps_dir,
+        max_sampled_frames=args.max_sampled_frames,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

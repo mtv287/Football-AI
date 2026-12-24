@@ -18,13 +18,16 @@ Target ≥ 80 %. Run: `.\.venv\Scripts\python.exe -m pytest --cov=app --cov-repo
 - **OllamaClient:** payload shape (`stream=false`, `think=false`, `num_ctx`, `num_predict`, `keep_alive`), parsing, connect / timeout / protocol errors → `OllamaUnavailableError`, HTTP errors / malformed JSON / non-list payloads → `OllamaResponseError`, sanitized error text, non-numeric timing fields, proxy env ignored.
 - **Limiter:** active/waiting accounting, FIFO order, no barging, cancellation before and after hand-off, queue-full rejection, wait timeout.
 - **Monitors:** psutil values plausible; NVML stats mapping; NVML unavailable path.
-- **API:** health, diagnostics (Ollama up/down), chat success, server-side system prompt, 422 validation cases (roles, blank, size, total size, non-JSON), 413 body cap, 400 untrusted host, 429 queue full/timeout, 502/503 mapping, security headers, docs toggle, CORS allowlist, lifespan closes the client.
+- **API:** health, diagnostics (Ollama up/down), chat success, server-side system prompt, 422/413/400/403/429/502/503 mapping, security headers, docs toggle, CORS allowlist, lifespan closes clients, video upload (magic bytes, oversize 413, bad ext 415, corrupt 422, cross-site POST CSRF 403), job submission/results/pagination, inverted range 422, JSON & PNG heatmaps.
+- **Storage (`test_storage.py`):** SQLite WAL + foreign keys, video/job CRUD, stale job recovery, terminal state guard (`finish_job`), composite FK (`tracks` → `detections`), chunk pagination, heatmap scopes.
+- **Video (`test_video.py`):** streaming upload + SHA-256 + magic-byte check + traversal guard, `ffprobe` parsing + decode-bomb/codec rejection + timeout, `grab()` chunked sampler on synthetic MP4.
+- **CV (`test_cv_team.py`, `test_cv_heatmap.py`, `test_cv_pipeline.py`, `test_cv_jobs.py`):** HSV grass masking, Lab red/blue & white/black & singleton referee outlier KMeans, density grids + PNG rendering, stubbed chunked pipeline, worker CLI validation, `JobManager` single-GPU serialization, Ollama unload, failure handling.
+- **Live CV Integration (`test_cv_live.py`):** full upload → `ffprobe` → isolated GPU worker (`yolo11n.pt` + ByteTrack) → team split → SQLite → heatmaps JSON & PNG on `data/football1.mp4`, asserting `torch` is never imported in FastAPI.
 
 ## Results log
 | Date | Suite | Result |
 |---|---|---|
-| 2026-12-22 | unit (first GREEN) | 46 passed, 2 skipped, coverage 96 % |
-| 2026-12-23 | unit (after review fixes) | 72 passed, 2 skipped, coverage 97 % |
-| 2026-12-23 | unit + live integration (`FAI_RUN_INTEGRATION=1`) | **74 passed, 0 warnings, coverage 97 %**, `ruff` clean |
-| 2026-12-23 | live HTTP smoke (`127.0.0.1:8000`) | `/health` 200, `/api/v1/system/diagnostics` matches `nvidia-smi`, `/api/v1/chat` 200 (106.2 tok/s warm) & 503 when Ollama stopped |
-| 2026-12-23 | `scripts/verify_env.py` | 7/7 `[PASS]` (Python 3.13.6, CUDA 13.2, FP16 0.19 ms, cv2, ultralytics, ffmpeg, ollama, git) |
+| 2026-12-22 | unit (Phase 1 first GREEN) | 46 passed, 2 skipped, coverage 96 % |
+| 2026-12-23 | unit + live integration (`FAI_RUN_INTEGRATION=1`) | 74 passed, 0 warnings, coverage 97 %, `ruff` clean |
+| 2026-12-24 | Phase 2 unit + live GPU CV (`tests/unit` + `test_cv_live.py`) | **119 passed, 0 warnings, coverage 87 %**, `ruff` clean (13.49 s) |
+| 2026-12-24 | `scripts/bench_cv_pipeline.py` on `data/football1.mp4` | 640 / 960 / 1280 verified (18.3–31.2 sampled fps, 40.3–51.8 MB peak Torch VRAM) |

@@ -1,0 +1,407 @@
+"""Computer Vision analysis pipeline: YOLO Nano + player ByteTrack + raw ball + Teams + Heatmaps.
+
+``torch`` and ``ultralytics`` are imported lazily inside ``YoloByteTrackAnalyzer`` only when
+an actual GPU/CPU analysis runs.
+
+Key design choice (verified empirically on football1.mp4):
+A single YOLO ``predict`` pass detects both players (COCO 0) and balls (COCO 32). Only player
+boxes are fed into ``BYTETracker`` so fast-moving balls (zero IoU across 5 FPS frames) are
+never dropped by ByteTrack's IoU confirmation gate, and player/ball track IDs never mix.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from app.cv.heatmap import build_density_grid, render_heatmap_png
+from app.cv.models import HeatmapScope, JobConfig, RawDetection
+from app.cv.protocols import FrameAnalyzer
+from app.cv.team import JerseyTeamClassifier
+from app.storage.repository import (
+    AnalysisRepository,
+    DetectionRecord,
+    HeatmapRecord,
+    TrackRecord,
+    VideoRecord,
+)
+from app.video.sampler import estimate_sampled_frames, iter_frame_chunks
+
+logger = logging.getLogger(__name__)
+
+COCO_PERSON = 0
+COCO_BALL = 32
+DEFAULT_MAX_SAMPLED_FRAMES = 15_000
+ProgressCallback = Callable[[float, str, int], None]
+
+
+@dataclass
+class _TrackAccumulator:
+    track_id: int
+    object_class: str
+    first_frame: int
+    last_frame: int
+    sample_count: int
+
+
+class YoloByteTrackAnalyzer:
+    """Lazy-loading Ultralytics YOLO + player-only ByteTrack analyzer (batch=1, FP16 on CUDA)."""
+
+    def __init__(self, *, weights_path: Path, config: JobConfig) -> None:
+        self._weights_path = weights_path
+        self._config = config
+        self._model: Any | None = None
+        self._tracker: Any | None = None
+        self._device: int | str = "cpu"
+        self._use_fp16 = False
+        self._peak_vram_mb: float | None = None
+
+    def _ensure_loaded(self) -> tuple[Any, Any]:
+        if self._model is not None and self._tracker is not None:
+            return self._model, self._tracker
+        if not self._weights_path.is_file():
+            raise FileNotFoundError(
+                f"YOLO weights file '{self._weights_path.name}' not found in models directory"
+            )
+        import torch
+        from ultralytics import YOLO
+        from ultralytics.trackers.byte_tracker import BYTETracker
+        from ultralytics.utils import YAML, IterableSimpleNamespace
+        from ultralytics.utils.checks import check_yaml
+
+        if torch.cuda.is_available():
+            self._device = 0
+            self._use_fp16 = True
+            torch.cuda.reset_peak_memory_stats()
+        else:
+            self._device = "cpu"
+            self._use_fp16 = False
+            logger.warning("CUDA unavailable in CV worker; falling back to CPU")
+
+        self._model = YOLO(str(self._weights_path))
+        bt_cfg = IterableSimpleNamespace(**YAML.load(check_yaml("bytetrack.yaml")))
+        bt_cfg.track_high_thresh = max(0.25, self._config.player_conf)
+        bt_cfg.new_track_thresh = max(0.25, self._config.player_conf)
+        bt_cfg.track_buffer = max(10, round(self._config.sample_fps * 3.0))
+        self._tracker = BYTETracker(bt_cfg)
+        return self._model, self._tracker
+
+    def analyze_frame(self, image: Any, *, frame_idx: int) -> list[RawDetection]:
+        model, tracker = self._ensure_loaded()
+        min_conf = min(self._config.player_conf, self._config.ball_conf)
+        kwargs: dict[str, Any] = {
+            "classes": [COCO_PERSON, COCO_BALL],
+            "imgsz": self._config.imgsz,
+            "conf": min_conf,
+            "device": self._device,
+            "verbose": False,
+        }
+        if self._use_fp16:
+            kwargs["quantize"] = 16
+
+        results = model.predict(image, **kwargs)
+        if not results or results[0].boxes is None or len(results[0].boxes) == 0:
+            return []
+
+        boxes = results[0].boxes
+        out: list[RawDetection] = []
+
+        # 1) Track players only via ByteTrack (smooth motion, high frame-to-frame IoU).
+        player_mask = (boxes.cls == COCO_PERSON) & (boxes.conf >= self._config.player_conf)
+        if bool(player_mask.any().item()):
+            player_boxes = boxes[player_mask].cpu().numpy()
+            tracked = tracker.update(player_boxes, image)
+            for row in tracked:
+                bbox = (
+                    round(float(row[0]), 2),
+                    round(float(row[1]), 2),
+                    round(float(row[2]), 2),
+                    round(float(row[3]), 2),
+                )
+                out.append(RawDetection("player", bbox, round(float(row[5]), 4), int(row[4])))
+
+        # 2) Keep raw ball detections directly so fast-moving balls aren't dropped by ByteTrack.
+        ball_mask = (boxes.cls == COCO_BALL) & (boxes.conf >= self._config.ball_conf)
+        if bool(ball_mask.any().item()):
+            ball_boxes = boxes[ball_mask]
+            for xyxy, conf in zip(
+                ball_boxes.xyxy.cpu().tolist(), ball_boxes.conf.cpu().tolist(), strict=True
+            ):
+                bbox = (
+                    round(float(xyxy[0]), 2),
+                    round(float(xyxy[1]), 2),
+                    round(float(xyxy[2]), 2),
+                    round(float(xyxy[3]), 2),
+                )
+                out.append(RawDetection("ball", bbox, round(float(conf), 4), None))
+
+        return out
+
+    def peak_vram_mb(self) -> float | None:
+        return self._peak_vram_mb
+
+    def close(self) -> None:
+        if self._model is None:
+            return
+        if self._device == 0:
+            import torch
+
+            self._peak_vram_mb = round(torch.cuda.max_memory_allocated() / 2**20, 1)
+            self._model = None
+            self._tracker = None
+            torch.cuda.empty_cache()
+        else:
+            self._model = None
+            self._tracker = None
+
+
+def _to_detection_record(
+    job_id: str, frame_idx: int, timestamp_s: float, det: RawDetection, width: int, height: int
+) -> DetectionRecord:
+    x1, y1, x2, y2 = det.bbox
+    cx = max(0.0, min(1.0, ((x1 + x2) * 0.5) / width))
+    cy = max(0.0, min(1.0, ((y1 + y2) * 0.5) / height))
+    foot_y = max(0.0, min(1.0, y2 / height))
+    return DetectionRecord(
+        job_id=job_id,
+        frame_idx=frame_idx,
+        timestamp_s=timestamp_s,
+        track_id=det.track_id,
+        object_class=det.object_class,
+        bbox=det.bbox,
+        cx_norm=round(cx, 5),
+        cy_norm=round(cy, 5),
+        foot_x_norm=round(cx, 5),
+        foot_y_norm=round(foot_y, 5),
+        det_conf=det.conf,
+        source="measured",
+    )
+
+
+def _persist_heatmaps(
+    *,
+    job_id: str,
+    config: JobConfig,
+    repo: AnalysisRepository,
+    heatmaps_dir: Path,
+    player_points_by_track: dict[int | None, list[tuple[float, float]]],
+    ball_points: list[tuple[float, float]],
+    team_by_track: dict[int, str],
+) -> None:
+    all_players: list[tuple[float, float]] = []
+    team_0_pts: list[tuple[float, float]] = []
+    team_1_pts: list[tuple[float, float]] = []
+
+    for tid, pts in player_points_by_track.items():
+        all_players.extend(pts)
+        if tid is not None:
+            team = team_by_track.get(tid)
+            if team == "team_0":
+                team_0_pts.extend(pts)
+            elif team == "team_1":
+                team_1_pts.extend(pts)
+
+    scoped: list[tuple[HeatmapScope, list[tuple[float, float]]]] = [
+        ("all_players", all_players),
+        ("team_0", team_0_pts),
+        ("team_1", team_1_pts),
+        ("ball", ball_points),
+    ]
+    for scope, points in scoped:
+        grid = build_density_grid(points, grid_w=config.grid_w, grid_h=config.grid_h)
+        relpath = f"{job_id}/{scope}.png"
+        render_heatmap_png(grid, heatmaps_dir / relpath)
+        repo.upsert_heatmap(
+            HeatmapRecord(
+                job_id=job_id,
+                scope=scope,
+                grid_w=config.grid_w,
+                grid_h=config.grid_h,
+                grid=grid,
+                png_relpath=relpath,
+                sample_count=len(points),
+                coordinate_space="image_normalized",
+                source="estimated",
+            )
+        )
+
+
+def _assign_and_persist_teams(
+    job_id: str,
+    tracks: dict[int, _TrackAccumulator],
+    team_clf: JerseyTeamClassifier,
+    repo: AnalysisRepository,
+) -> tuple[dict[int, str], dict[str, int]]:
+    assignments = team_clf.classify_tracks()
+    db_updates: dict[int, tuple[str, float, tuple[float, float, float]]] = {
+        tid: (a.team_id, a.confidence, a.color_lab) for tid, a in assignments.items()
+    }
+    team_by_track: dict[int, str] = {tid: a.team_id for tid, a in assignments.items()}
+    # Ensure player tracks that yielded no valid torso crops are explicitly marked "unknown".
+    for tid, acc in tracks.items():
+        if acc.object_class == "player" and tid not in db_updates:
+            db_updates[tid] = ("unknown", 0.0, (0.0, 0.0, 0.0))
+            team_by_track[tid] = "unknown"
+
+    repo.update_track_teams(job_id, db_updates)
+    counts = {
+        label: sum(1 for t in team_by_track.values() if t == label)
+        for label in ("team_0", "team_1", "unknown")
+    }
+    return team_by_track, counts
+
+
+def run_analysis_pipeline(
+    *,
+    job_id: str,
+    video_path: Path,
+    video_meta: VideoRecord,
+    config: JobConfig,
+    repo: AnalysisRepository,
+    heatmaps_dir: Path,
+    analyzer: FrameAnalyzer,
+    max_sampled_frames: int = DEFAULT_MAX_SAMPLED_FRAMES,
+    on_progress: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    """Run full chunked CV analysis on ``video_path`` and persist results atomically."""
+    started = time.perf_counter()
+    est_total = max(
+        1,
+        min(
+            max_sampled_frames,
+            estimate_sampled_frames(video_meta.frame_count, video_meta.fps, config.sample_fps),
+        ),
+    )
+
+    team_clf = JerseyTeamClassifier()
+    tracks: dict[int, _TrackAccumulator] = {}
+    player_pts: dict[int | None, list[tuple[float, float]]] = {}
+    ball_pts: list[tuple[float, float]] = []
+
+    frames_processed = 0
+    player_det_count = 0
+    ball_det_count = 0
+    frames_with_ball = 0
+
+    try:
+        for chunk in iter_frame_chunks(
+            video_path,
+            sample_fps=config.sample_fps,
+            chunk_size=config.chunk_frames,
+            max_frames=max_sampled_frames,
+        ):
+            chunk_records: list[DetectionRecord] = []
+            touched_ids: set[int] = set()
+
+            for frame in chunk.frames:
+                fh, fw = frame.image.shape[:2]
+                raw_dets = analyzer.analyze_frame(frame.image, frame_idx=frame.frame_idx)
+                frame_has_ball = False
+
+                for det in raw_dets:
+                    rec = _to_detection_record(
+                        job_id, frame.frame_idx, frame.timestamp_s, det, fw, fh
+                    )
+                    chunk_records.append(rec)
+                    if det.object_class == "player":
+                        player_det_count += 1
+                        player_pts.setdefault(det.track_id, []).append(
+                            (rec.foot_x_norm, rec.foot_y_norm)
+                        )
+                        if det.track_id is not None:
+                            team_clf.add_sample(det.track_id, frame.image, det.bbox)
+                    else:
+                        ball_det_count += 1
+                        frame_has_ball = True
+                        ball_pts.append((rec.cx_norm, rec.cy_norm))
+
+                    if det.track_id is not None:
+                        touched_ids.add(det.track_id)
+                        acc = tracks.get(det.track_id)
+                        if acc is None:
+                            tracks[det.track_id] = _TrackAccumulator(
+                                det.track_id, det.object_class, frame.frame_idx, frame.frame_idx, 1
+                            )
+                        else:
+                            acc.last_frame = frame.frame_idx
+                            acc.sample_count += 1
+
+                if frame_has_ball:
+                    frames_with_ball += 1
+                frames_processed += 1
+
+            pct = min(0.85, (frames_processed / est_total) * 0.85)
+            chunk_tracks = [
+                TrackRecord(
+                    job_id=job_id,
+                    track_id=tracks[tid].track_id,
+                    object_class=tracks[tid].object_class,
+                    first_frame=tracks[tid].first_frame,
+                    last_frame=tracks[tid].last_frame,
+                    sample_count=tracks[tid].sample_count,
+                    team_id=None,
+                    team_confidence=None,
+                    color_lab=None,
+                    label_source="estimated",
+                )
+                for tid in sorted(touched_ids)
+            ]
+            repo.persist_chunk(
+                job_id,
+                tracks=chunk_tracks,
+                detections=chunk_records,
+                progress=pct,
+                stage="detecting_and_tracking",
+                frames_processed=frames_processed,
+            )
+            if on_progress is not None:
+                on_progress(pct, "detecting_and_tracking", frames_processed)
+    finally:
+        analyzer.close()
+
+    if frames_processed == 0:
+        raise ValueError("video produced zero decodable frames")
+
+    if on_progress is not None:
+        on_progress(0.90, "classifying_teams", frames_processed)
+    team_by_track, team_counts = _assign_and_persist_teams(job_id, tracks, team_clf, repo)
+
+    if on_progress is not None:
+        on_progress(0.96, "generating_heatmaps", frames_processed)
+    _persist_heatmaps(
+        job_id=job_id,
+        config=config,
+        repo=repo,
+        heatmaps_dir=heatmaps_dir,
+        player_points_by_track=player_pts,
+        ball_points=ball_pts,
+        team_by_track=team_by_track,
+    )
+
+    elapsed_s = round(time.perf_counter() - started, 2)
+    peak_vram_fn = getattr(analyzer, "peak_vram_mb", None)
+    return {
+        "model_name": config.model_name,
+        "imgsz": config.imgsz,
+        "sample_fps": config.sample_fps,
+        "player_conf": config.player_conf,
+        "ball_conf": config.ball_conf,
+        "tracker": "bytetrack_players_only",
+        "ball_method": "raw_yolo_detections",
+        "team_method": "hsv_grass_mask_cielab_kmeans_k2",
+        "coordinate_space": "image_normalized",
+        "frames_processed": frames_processed,
+        "player_detections": player_det_count,
+        "ball_detections": ball_det_count,
+        "frames_with_ball": frames_with_ball,
+        "ball_detection_ratio": round(frames_with_ball / frames_processed, 4),
+        "unique_player_tracks": sum(1 for t in tracks.values() if t.object_class == "player"),
+        "team_track_counts": team_counts,
+        "elapsed_s": elapsed_s,
+        "processing_fps": round(frames_processed / elapsed_s, 2) if elapsed_s > 0 else None,
+        "peak_torch_vram_mb": peak_vram_fn() if callable(peak_vram_fn) else None,
+    }

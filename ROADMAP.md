@@ -3,7 +3,7 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Environment & foundation: CUDA, YOLO, Ollama/Qwen, FastAPI, health, diagnostics, chat, tests | **Completed (2026-12-23)** |
-| 2 | Computer vision: detection pipeline, players/ball, ByteTrack, team classification, video upload, results storage, heatmaps | Not started |
+| 2 | Computer vision: detection pipeline, players/ball, ByteTrack, team classification, video upload, results storage, heatmaps | **Completed (2026-12-24)** |
 | 3 | Football data: DB design (PostgreSQL + pgvector), permitted free sources, collectors, normalization with source + timestamp, update jobs, APIs | Not started |
 | 4 | Football intelligence: statistics engine, CV integration, tactical/player/team analysis, RAG, chatbot grounding, match reports | Not started |
 | 5 | Web & desktop: Next.js dashboard, upload, match/player pages, chat UI, Tauri app | Not started |
@@ -19,7 +19,18 @@
 - [x] System diagnostics work (`GET /api/v1/system/diagnostics` matches `nvidia-smi` GPU/free VRAM/utilization/temp; reports Ollama up/down and running models)
 - [x] Automated tests pass (74 passed: 72 unit + 2 live integration, 97% coverage, `ruff` clean)
 
-## Phase 2 entry notes
-- Need sample football footage (a user-provided, legally usable clip) for realistic benchmarks.
-- Pick a nano detector using ball recall on real footage (COCO "sports ball" is weak on small, distant balls; fine-tuning will probably be needed).
-- Design a durable job table (SQLite first) for video jobs. Process video in chunks at 2–5 FPS sampling.
+## Phase 2 acceptance criteria (verified on `data/football1.mp4`)
+- [x] Video upload + streaming SHA-256 + magic-byte + `ffprobe` container/codec/geometry validation (`POST /api/v1/videos`)
+- [x] Chunked sequential 2–5 FPS frame sampling (`cv2.VideoCapture.grab()`)
+- [x] Player & ball detection (`yolo11n.pt`, FP16, batch=1, `40.3–51.8 MB` peak Torch VRAM; decoupled player-only ByteTrack so fast-moving balls are not dropped)
+- [x] Multi-object player tracking via ByteTrack (`lap`, persistent across chunks)
+- [x] Jersey-color team classification (HSV grass mask + CIELAB KMeans `k=2`, outlier handling → `team_0` / `team_1` / `unknown`, tagged `estimated`)
+- [x] Atomic SQLite WAL persistence behind `AnalysisRepository` Protocol (`videos`, `analysis_jobs`, `tracks`, `detections`, `heatmaps`)
+- [x] Spatial heatmaps (`all_players`, `team_0`, `team_1`, `ball`) served as JSON and OpenCV-rendered PNG
+- [x] Isolated CV worker subprocess behind single-GPU limiter + optional Ollama unload (`keep_alive=0`); FastAPI never imports `torch`
+- [x] Automated tests pass (119 passed: 118 unit + 1 live GPU integration on `football1.mp4`, 87% coverage, `ruff` clean)
+
+## Phase 3 entry notes
+- Replace or extend `SQLiteAnalysisRepository` with PostgreSQL + `pgvector` behind `AnalysisRepository` Protocol (explicit column lists already in place; note PG type translations in `DECISIONS.md`).
+- Integrate only permitted free football data sources with strict source URL + retrieval timestamp provenance.
+- Never invent football statistics; store raw normalized entities (leagues, teams, players, fixtures, results, standings, stats).
