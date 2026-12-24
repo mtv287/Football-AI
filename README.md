@@ -2,9 +2,9 @@
 
 A football (soccer) analysis platform that runs entirely on your own machine: computer vision on match video, football data, tactical intelligence, and a local AI chatbot. It uses **no paid AI APIs**. All inference runs locally on an RTX 3050 (6 GB).
 
-> **Status:** Phase 4 Complete (Football Intelligence Engine). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
+> **Status:** Phase 5a Complete (Next.js Tactical Analytics Web Studio; Phase 5b Tauri desktop shell next). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
 
-## What works today (Phases 1–4)
+## What works today (Phases 1–5a)
 - PyTorch 2.16 + CUDA 13.2 on the RTX 3050 (`scripts/verify_env.py`)
 - Local LLM: Ollama + Qwen3 1.7B Q4_K_M (`scripts/bench_llm.py`)
 - Computer Vision pipeline (`scripts/bench_cv_pipeline.py`):
@@ -24,6 +24,9 @@ A football (soccer) analysis platform that runs entirely on your own machine: co
   - Two-tier CPU-only embeddings (Tier 0 zero-download NumPy trigram default; Tier 1 optional `[intel]` CPU ONNX via `fastembed`, zero `torch` / zero VRAM) + SQL-first hybrid FTS5/Vector RRF retrieval
   - Grounded local Qwen3 1.7B chatbot with NFKC prompt-injection sanitization, isolated `<evidence_...>` user context, deterministic pre-LLM abstention, and post-LLM citation/CV claim validation
   - Two-layer persisted match/CV reports (deterministic JSON + optional `llm_generated` tactical narrative)
+- Next.js 15 Tactical Analytics Web Studio (`frontend/`, `http://127.0.0.1:3000`):
+  - Dark-first pitch-emerald / slate studio across 11 App Router routes (Command Center, Video & CV Lab with Blob PNG + JSON grid heatmaps & job-to-match linking, Football Data Hub with upstream vs computed standings, Match Center, Team Analytics + H2H, Player Directory & NULL-safe Scoped Stats, Two-Layer Reports & Hybrid Knowledge Search, Grounded RAG Chat with inline `[E#]` citations & abstention banners, and System Telemetry)
+  - Hardened loopback rewrite proxy (`next.config.ts`) keeping FastAPI security headers (`CORP: same-origin`, CSRF, TrustedHost) untouched while supporting 250 MB uploads and 120 s Ollama cold loads
 - FastAPI backend (localhost only):
   - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/chat` (optional `grounding=true`)
   - `POST /api/v1/videos` · `GET /api/v1/videos` · `GET /api/v1/videos/{video_id}`
@@ -46,7 +49,8 @@ A football (soccer) analysis platform that runs entirely on your own machine: co
 | Python | **3.13** (`py -3.13`) | The default `python` is 3.15, which has no PyTorch CUDA wheels. Always use the venv |
 | Ollama | 0.40.25 | Models stored in `F:\AI\ollama-models` |
 | Git | MinGit 2.56.1 | Per-user install |
-| FFmpeg | 9.1 | For later phases |
+| Node.js | **22.24.0 LTS** (`npm 10.9.9`) | Per-user portable install in `%LOCALAPPDATA%\Programs\nodejs` |
+| FFmpeg | 9.1 | Video probing & later live phases |
 
 ## Setup (fresh machine)
 ```powershell
@@ -69,11 +73,18 @@ ollama pull qwen3:1.7b
 
 ## Run
 ```powershell
-# Ollama must be running (Start menu "Ollama", or in a terminal: ollama serve)
+# 1) Start Ollama (Start menu "Ollama", or in a terminal: ollama serve)
+# 2) Start FastAPI backend on 127.0.0.1:8000
 cd F:\FootballAI\backend
 copy ..\.env.example .env      # optional; defaults are safe
 .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+
+# 3) Start Next.js Tactical Studio on 127.0.0.1:3000 (in a second terminal)
+cd F:\FootballAI\frontend
+npm install                    # first time only
+npm run dev                    # or: npm run build; npm run start
 ```
+Open **http://127.0.0.1:3000** in your browser. Interactive FastAPI docs: http://127.0.0.1:8000/docs
 Then:
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
@@ -95,8 +106,11 @@ backend\.venv\Scripts\python.exe scripts\bench_yolo.py      # YOLO image/video b
 backend\.venv\Scripts\python.exe scripts\bench_cv_pipeline.py --video data\football1.mp4  # Full Phase 2 CV benchmark
 backend\.venv\Scripts\python.exe scripts\bench_llm.py       # Qwen benchmark (Ollama running)
 cd backend
-.\.venv\Scripts\python.exe -m pytest --cov=app              # unit tests
+.\.venv\Scripts\python.exe -m pytest --cov=app              # backend unit tests
 $env:FAI_RUN_INTEGRATION="1"; .\.venv\Scripts\python.exe -m pytest -m integration   # live GPU + Ollama tests
+cd ..\frontend
+npm run test:coverage                                       # frontend Vitest + RTL suite
+npm run typecheck; npm run lint; npm run build              # typecheck, ESLint, production build
 ```
 More detail: [TESTING.md](TESTING.md).
 

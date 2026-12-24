@@ -1,0 +1,792 @@
+/**
+ * Strict TypeScript domain contracts matching the Phase 1-4 FastAPI backend schemas.
+ * Backend files remain untouched in Phase 5a; every field name and nullable type is exact.
+ */
+
+export type ProvenanceTag =
+  | "measured"
+  | "computed"
+  | "estimated"
+  | "llm_generated"
+  | "abstained";
+
+export type HeatmapScope = "all_players" | "team_0" | "team_1" | "ball";
+export type TableType = "total" | "home" | "away";
+export type MatchSide = "home" | "away";
+export type MappingSource = "user_confirmed" | "auto_suggested";
+export type ReportType = "match" | "cv_clip" | "combined";
+export type NarrativeStatus = "none" | "ready" | "skipped_unavailable" | "failed";
+export type MatchStatus =
+  | "scheduled"
+  | "in_play"
+  | "finished"
+  | "postponed"
+  | "cancelled"
+  | "unknown";
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type RagEntityType =
+  | "league"
+  | "team"
+  | "player"
+  | "player_stat"
+  | "match"
+  | "standing"
+  | "cv_job"
+  | "match_report";
+
+// --- Phase 1: Health & System Diagnostics ---
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+}
+
+export interface SystemStats {
+  cpu_percent: number;
+  cpu_logical_cores: number;
+  ram_total_mb: number;
+  ram_used_mb: number;
+  ram_available_mb: number;
+  ram_percent: number;
+  process_rss_mb: number;
+}
+
+export interface GpuDevice {
+  index: number;
+  name: string;
+  vram_total_mb: number;
+  vram_used_mb: number;
+  vram_free_mb: number;
+  utilization_percent: number;
+  temperature_c: number | null;
+}
+
+export interface GpuStats {
+  available: boolean;
+  driver_version: string | null;
+  devices: GpuDevice[];
+  error: string | null;
+}
+
+export interface OllamaRunningModel {
+  name: string | null;
+  size_vram_mb: number;
+  expires_at: string | null;
+}
+
+export interface OllamaStatus {
+  base_url: string;
+  configured_model: string;
+  reachable: boolean;
+  version: string | null;
+  running_models: OllamaRunningModel[];
+  error: string | null;
+}
+
+export interface EmbeddingStatus {
+  backend: string;
+  model_id: string;
+  dims: number;
+  available: boolean;
+  installed?: boolean;
+  local_files_only?: boolean;
+  loaded?: boolean;
+  error?: string | null;
+}
+
+export interface IntelligenceStatus {
+  schema_version: number;
+  rag_documents: number;
+  rag_embeddings: number;
+  embedding: EmbeddingStatus;
+}
+
+export interface QueueSnapshot {
+  name: string;
+  active: number;
+  waiting: number;
+  max_concurrent: number;
+  max_waiting: number;
+}
+
+export interface DiagnosticsResponse {
+  system: SystemStats;
+  gpu: GpuStats;
+  ollama: OllamaStatus;
+  intelligence: IntelligenceStatus;
+  queues: {
+    llm: QueueSnapshot;
+    gpu: QueueSnapshot;
+    football_sync: QueueSnapshot;
+  };
+  runtime: Record<string, string | null>;
+}
+
+// --- Phase 2: Videos, CV Jobs, Results & Heatmaps ---
+
+export interface PaginationInfo {
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface VideoResponse {
+  id: string;
+  original_name: string;
+  sha256: string;
+  size_bytes: number;
+  container: string;
+  codec: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration_s: number;
+  frame_count: number;
+  created_at: string;
+  source: "measured";
+}
+
+export interface JobResponse {
+  id: string;
+  video_id: string;
+  status: JobStatus | string;
+  progress: number;
+  stage: string;
+  frames_total: number;
+  frames_processed: number;
+  config: Record<string, unknown>;
+  provenance: Record<string, unknown>;
+  error_code: string | null;
+  error_message: string | null;
+  unload_ollama: boolean;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface VideoDetailResponse extends VideoResponse {
+  latest_job: JobResponse | null;
+}
+
+export interface CreateJobRequest {
+  sample_fps?: number;
+  imgsz?: number;
+  player_conf?: number;
+  ball_conf?: number;
+  unload_ollama?: boolean;
+}
+
+export interface TrackResponse {
+  track_id: number;
+  object_class: string;
+  first_frame: number;
+  last_frame: number;
+  sample_count: number;
+  team_id: string | null;
+  team_confidence: number | null;
+  color_lab: number[] | null;
+  label_source: string;
+}
+
+export interface DetectionResponse {
+  frame_idx: number;
+  timestamp_s: number;
+  track_id: number | null;
+  object_class: string;
+  bbox: number[];
+  cx_norm: number;
+  cy_norm: number;
+  foot_x_norm: number;
+  foot_y_norm: number;
+  det_conf: number;
+  source: string;
+}
+
+export interface JobResultsResponse {
+  job_id: string;
+  video_id: string;
+  status: string;
+  provenance: Record<string, unknown>;
+  tracks: TrackResponse[];
+  detections: DetectionResponse[];
+  pagination: PaginationInfo;
+  available_heatmaps: HeatmapScope[];
+}
+
+export interface HeatmapJsonResponse {
+  job_id: string;
+  scope: HeatmapScope;
+  grid_w: number;
+  grid_h: number;
+  grid: number[][];
+  sample_count: number;
+  coordinate_space: string;
+  source: string;
+}
+
+// --- Phase 3: Football Data Engine ---
+
+export interface SourceMetadataResponse {
+  name: string;
+  display_name: string;
+  requires_api_key: boolean;
+  configured: boolean;
+  license: string;
+  attribution: string;
+  rate_limit_note: string;
+  default_params: Record<string, unknown>;
+  notes: string | null;
+}
+
+export interface SyncRequest {
+  source: string;
+  params?: Record<string, unknown>;
+}
+
+export interface SyncRunResponse {
+  id: string;
+  source_name: string;
+  status: JobStatus | string;
+  params: Record<string, unknown>;
+  records_upserted: number;
+  summary: Record<string, number>;
+  source_urls: string[];
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface LeagueResponse {
+  id: string;
+  source_name: string;
+  external_id: string;
+  code: string | null;
+  name: string;
+  canonical_name: string;
+  country: string | null;
+  season: string;
+  gender: string | null;
+  source_url: string;
+  retrieved_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: PaginationInfo;
+}
+
+export interface StandingEntryResponse {
+  team_id: string;
+  team_name: string;
+  team_tla: string | null;
+  team_badge_url: string | null;
+  position: number;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goals_for: number;
+  goals_against: number;
+  goal_diff: number;
+  points: number;
+  form: string | null;
+  description: string | null;
+  source_name: string;
+  source_url: string;
+  retrieved_at: string;
+}
+
+export interface StandingsResponse {
+  league: LeagueResponse;
+  table_type: TableType;
+  entries: StandingEntryResponse[];
+}
+
+export interface TeamResponse {
+  id: string;
+  source_name: string;
+  external_id: string;
+  name: string;
+  short_name: string | null;
+  tla: string | null;
+  canonical_name: string;
+  country: string | null;
+  founded_year: number | null;
+  venue: string | null;
+  badge_url: string | null;
+  source_url: string;
+  retrieved_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface PlayerResponse {
+  id: string;
+  source_name: string;
+  external_id: string;
+  team_id: string | null;
+  name: string;
+  canonical_name: string;
+  position: string | null;
+  nationality: string | null;
+  date_of_birth: string | null;
+  shirt_number: number | null;
+  source_url: string;
+  retrieved_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface TeamDetailResponse extends TeamResponse {
+  leagues: LeagueResponse[];
+  players: PlayerResponse[];
+  player_count: number;
+  match_count: number;
+}
+
+export interface PlayerStatResponse {
+  league_id: string;
+  player_id: string;
+  team_id: string | null;
+  stat_scope: string;
+  appearances: number | null;
+  starts: number | null;
+  minutes: number | null;
+  goals: number | null;
+  assists: number | null;
+  penalties: number | null;
+  yellow_cards: number | null;
+  red_cards: number | null;
+  source_name: string;
+  source_url: string;
+  retrieved_at: string;
+  extra: Record<string, unknown>;
+}
+
+export interface PlayerStatsResponse {
+  player: PlayerResponse;
+  stats: PlayerStatResponse[];
+}
+
+export interface MatchResponse {
+  id: string;
+  league_id: string;
+  league_name: string;
+  source_name: string;
+  external_id: string;
+  season: string;
+  matchday: string | null;
+  stage: string | null;
+  kickoff_utc: string | null;
+  status: MatchStatus | string;
+  home_team_id: string;
+  home_team_name: string;
+  away_team_id: string;
+  away_team_name: string;
+  home_score: number | null;
+  away_score: number | null;
+  ht_home_score: number | null;
+  ht_away_score: number | null;
+  venue: string | null;
+  referee: string | null;
+  source_url: string;
+  retrieved_at: string;
+  metadata: Record<string, unknown>;
+}
+
+// --- Phase 4: Football Intelligence, CV Tactics, Hybrid RAG, Chat & Reports ---
+
+export interface UpsertMatchLinkRequest {
+  match_id: string;
+  team_0_match_side?: MatchSide | null;
+  team_1_match_side?: MatchSide | null;
+  clip_start_match_min?: number | null;
+  notes?: string | null;
+  mapping_source?: MappingSource;
+}
+
+export interface MatchLinkResponse {
+  job_id: string;
+  match_id: string;
+  team_0_match_side: MatchSide | null;
+  team_1_match_side: MatchSide | null;
+  clip_start_match_min: number | null;
+  notes: string | null;
+  mapping_source: MappingSource;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ComputedStandingEntry {
+  position: number;
+  team_id: string;
+  team_name: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goals_for: number;
+  goals_against: number;
+  goal_diff: number;
+  points: number;
+  ppg: number;
+  form: string;
+}
+
+export interface ComputedStandingsResult {
+  league: LeagueResponse;
+  table_type: TableType;
+  entries: ComputedStandingEntry[];
+  matches_counted: number;
+  excluded_knockout_matches: number;
+  is_partial: boolean;
+  upstream_available: boolean;
+  upstream_diff_count: number | null;
+  tie_breaker_note: string;
+  source: "computed";
+}
+
+export interface RecordSplit {
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  points: number;
+  ppg: number | null;
+  goals_for: number;
+  goals_against: number;
+  goal_diff: number;
+  goals_for_per_match: number | null;
+  goals_against_per_match: number | null;
+  clean_sheets: number;
+  failed_to_score: number;
+  btts_count: number;
+}
+
+export interface HalfTimeSplit {
+  sample_size: number;
+  leading_at_ht: number;
+  drawing_at_ht: number;
+  trailing_at_ht: number;
+  second_half_goals_for: number;
+  second_half_goals_against: number;
+}
+
+export interface TeamMatchBrief {
+  match_id: string;
+  kickoff_utc: string | null;
+  league_name: string;
+  opponent_id: string;
+  opponent_name: string;
+  venue_side: MatchSide;
+  goals_for: number;
+  goals_against: number;
+  result: "W" | "D" | "L";
+}
+
+export interface TeamAnalyticsResult {
+  team: TeamResponse;
+  league_id: string | null;
+  matches_analyzed: number;
+  scheduled_matches: number;
+  matches_truncated: boolean;
+  overall: RecordSplit;
+  home: RecordSplit;
+  away: RecordSplit;
+  half_time: HalfTimeSplit;
+  form_window: number;
+  form_string: string;
+  current_streak_type: "win" | "draw" | "loss" | "none";
+  current_streak_length: number;
+  unbeaten_streak: number;
+  recent_matches: TeamMatchBrief[];
+  source: "computed";
+}
+
+export interface HeadToHeadMatchBrief {
+  match_id: string;
+  league_name: string;
+  season: string;
+  kickoff_utc: string | null;
+  home_team_name: string;
+  away_team_name: string;
+  home_score: number | null;
+  away_score: number | null;
+}
+
+export interface HeadToHeadResult {
+  team_a: TeamResponse;
+  team_b: TeamResponse;
+  source_name: string;
+  total_matches: number;
+  finished_matches: number;
+  matches_truncated: boolean;
+  team_a_wins: number;
+  draws: number;
+  team_b_wins: number;
+  team_a_goals: number;
+  team_b_goals: number;
+  team_a_home_wins: number;
+  team_b_home_wins: number;
+  date_from: string | null;
+  date_to: string | null;
+  recent_matches: HeadToHeadMatchBrief[];
+  source: "computed";
+}
+
+export interface PlayerScopeSummary {
+  league_id: string;
+  source_name: string;
+  scope_kind: "season" | "match_sample";
+  stat_scope_key: string;
+  rows_aggregated: number;
+  matches_sampled: number | null;
+  appearances: number | null;
+  starts: number | null;
+  minutes: number | null;
+  goals: number | null;
+  assists: number | null;
+  penalties: number | null;
+  yellow_cards: number | null;
+  red_cards: number | null;
+  per_90_eligible: boolean;
+  goals_per_90: number | null;
+  assists_per_90: number | null;
+  goal_contributions_per_90: number | null;
+}
+
+export interface PlayerSummaryResult {
+  player: PlayerResponse;
+  min_minutes_for_per90: number;
+  scopes: PlayerScopeSummary[];
+  source: "computed";
+}
+
+export interface TeamSpatialBlock {
+  detection_count: number;
+  mean_x_norm: number | null;
+  mean_y_norm: number | null;
+  std_x_norm: number | null;
+  std_y_norm: number | null;
+  iqr_x_norm: number | null;
+  iqr_y_norm: number | null;
+  horizontal_thirds: { left: number; center: number; right: number };
+  vertical_bands: { top: number; middle: number; bottom: number };
+  mean_team_confidence: number | null;
+  mapped_match_side: MatchSide | null;
+  mapped_team_name: string | null;
+}
+
+export interface UnavailableMetric {
+  metric: string;
+  reason: string;
+}
+
+export interface CVTacticalSummary {
+  job_id: string;
+  video_id: string;
+  video_name: string | null;
+  linked_match_id: string | null;
+  measured: {
+    source: "measured";
+    frames_processed: number;
+    video_duration_s: number | null;
+    sample_fps: number | null;
+    imgsz: number | null;
+    player_detections: number;
+    ball_detections: number;
+    frames_with_ball: number;
+    ball_detection_ratio: number;
+    unique_track_ids_raw: number;
+    players_per_frame: {
+      min: number;
+      mean: number;
+      p50: number;
+      p95: number;
+      max: number;
+    };
+    track_fragmentation: {
+      total_player_tracks: number;
+      median_track_frames: number;
+      short_track_count: number;
+      short_track_ratio: number;
+    };
+    mean_player_det_conf: number | null;
+    mean_ball_det_conf: number | null;
+  };
+  estimated: {
+    source: "estimated";
+    coordinate_space: string;
+    team_detection_share: {
+      team_0_detections: number;
+      team_1_detections: number;
+      unknown_detections: number;
+      team_0_share: number;
+      team_1_share: number;
+      unknown_share: number;
+    };
+    team_spatial: {
+      team_0: TeamSpatialBlock;
+      team_1: TeamSpatialBlock;
+    };
+    inter_team_separation: {
+      frames_evaluated: number;
+      mean_euclidean_norm: number | null;
+      mean_horizontal_delta_t1_minus_t0: number | null;
+      mean_abs_horizontal_delta_norm: number | null;
+    };
+    cut_spike_count: number;
+    ball_analytics:
+      | {
+          status: "insufficient_data";
+          reason: string;
+          zone_distribution: null;
+          nearest_team_proximity: null;
+        }
+      | {
+          status: "estimated";
+          note: string;
+          mean_x_norm: number;
+          mean_y_norm: number;
+          zone_distribution: {
+            horizontal_thirds: { left: number; center: number; right: number };
+            vertical_bands: { top: number; middle: number; bottom: number };
+          };
+          nearest_team_proximity: {
+            evaluated_ball_detections: number;
+            matched_proximity_detections: number;
+            team_0_share: number | null;
+            team_1_share: number | null;
+            unknown_share: number | null;
+            unmatched_count: number;
+          };
+        };
+  };
+  data_quality: {
+    overall_reliability: "reliable" | "limited" | "insufficient";
+    metric_reliability: {
+      player_counts: string;
+      team_spatial: string;
+      ball_analytics: string;
+      track_continuity: string;
+    };
+    warnings: string[];
+    unavailable_metrics: UnavailableMetric[];
+  };
+}
+
+export interface IndexRebuildSummary {
+  total_documents: number;
+  documents_upserted: number;
+  documents_deleted: number;
+  embeddings_upserted: number;
+  embedding_model_id: string;
+}
+
+export interface CitationItem {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  title?: string;
+  summary?: string;
+  data_tag: ProvenanceTag | string;
+  source_name: string;
+  source_url: string | null;
+  retrieved_at: string;
+  score?: number;
+  channel?: string;
+}
+
+export interface KnowledgeSearchResponse {
+  query: string;
+  items: CitationItem[];
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatScopeInput {
+  league_id?: string | null;
+  team_id?: string | null;
+  player_id?: string | null;
+  match_id?: string | null;
+  job_id?: string | null;
+  source_name?: string | null;
+}
+
+export interface ChatUsage {
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  tokens_per_second: number | null;
+  llm_duration_ms: number | null;
+  request_duration_ms: number;
+}
+
+export interface ChatResponse {
+  reply: string;
+  model: string;
+  source: "llm_generated" | "abstained";
+  grounded: boolean;
+  abstained: boolean;
+  abstention_reason: string | null;
+  citations: CitationItem[];
+  grounding_warnings: string[];
+  usage: ChatUsage;
+}
+
+export interface ReportKeyFact {
+  id: string;
+  tag: ProvenanceTag | string;
+  text: string;
+}
+
+export interface MatchReportStructured {
+  header: {
+    title: string;
+    report_type: ReportType;
+    generated_at: string;
+    match_id: string | null;
+    job_id: string | null;
+    league_name: string | null;
+    season: string | null;
+  };
+  data_coverage: {
+    has_football_match: boolean;
+    has_home_analytics: boolean;
+    has_away_analytics: boolean;
+    has_head_to_head: boolean;
+    has_cv_analysis: boolean;
+    has_confirmed_team_mapping: boolean;
+  };
+  football_analytics: Record<string, unknown> | null;
+  cv_summary: Record<string, unknown> | null;
+  key_facts: ReportKeyFact[];
+  warnings: string[];
+  unavailable_metrics: UnavailableMetric[];
+}
+
+export interface MatchReportResponse {
+  id: string;
+  match_id: string | null;
+  job_id: string | null;
+  report_type: ReportType;
+  schema_version: number;
+  structured: MatchReportStructured;
+  citations: CitationItem[];
+  narrative_text: string | null;
+  narrative_model: string | null;
+  narrative_status: NarrativeStatus | string;
+  narrative_source: "llm_generated" | null;
+  source_fingerprint: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateReportRequest {
+  match_id?: string;
+  job_id?: string;
+  include_narrative?: boolean;
+}

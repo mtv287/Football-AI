@@ -7,13 +7,14 @@
 - **Independent modules with clear interfaces.** The API layer depends on protocols (e.g. `LLMClient`), not concrete classes.
 - **Bound to 127.0.0.1.** Nothing is exposed publicly.
 
-## Phase 1–4 component view
+## Phase 1–5a component view
 ```mermaid
 flowchart LR
-    subgraph Client
-        U["curl / browser / future Next.js + Tauri"]
+    subgraph Client["Next.js 15 Tactical Studio (127.0.0.1:3000)"]
+        UI["App Router UI (Dark Pitch-Emerald Studio, 11 routes, Blob PNG Heatmaps)"]
+        PX["Next.js Loopback Rewrite Proxy (Host guard, 260MB body limit, 130s timeout)"]
     end
-    subgraph Backend["FastAPI (127.0.0.1:8000, zero torch)"]
+    subgraph Backend["FastAPI (127.0.0.1:8000, zero torch, untouched in 5a)"]
         MW["Middleware: TrustedHost, CORS, StreamingBodyLimit, cross-site CSRF, headers"]
         H["/health"]
         D["/api/v1/system/diagnostics"]
@@ -40,7 +41,7 @@ flowchart LR
         OF["OpenFootball (CC0) / StatsBomb Open Data / TheSportsDB (key 123)"]
         FD["football-data.org v4 (optional FAI_FOOTBALL_DATA_API_KEY)"]
     end
-    U --> MW --> H
+    UI --> PX --> MW --> H
     MW --> D --> SM
     D --> GM --> G
     D --> OC
@@ -116,5 +117,16 @@ flowchart LR
 - Qwen3 1.7B Q4 (`num_ctx=2048`) uses ~1,398 MiB model VRAM (~1.63 GB total GPU delta). YOLO11n FP16 uses `40.3–51.8 MB` in PyTorch allocations (`640–1280`) inside an isolated worker subprocess whose CUDA context is fully reclaimed by Windows on exit.
 - `JobManager` acquires `gpu_limiter` (max 1 concurrent GPU job) and optionally coordinates with `llm_limiter` to unload Ollama (`keep_alive=0`) before spawning the CV worker.
 
+## Frontend layout (`frontend/src`)
+| Module | Responsibility |
+|---|---|
+| `next.config.ts` | Validates bare loopback `FAI_BACKEND_ORIGIN`, enforces Host-header DNS-rebinding guard on `/health` & `/api/v1/:path*` rewrites, `proxyTimeout: 130_000`, `middlewareClientMaxBodySize: "260mb"`, and CSP/CORP/COOP/XFO headers |
+| `lib/types.ts`, `lib/api.ts`, `lib/format.ts`, `lib/use-polling.ts` | Strict TS contracts matching Phase 1–4 FastAPI schemas, typed `fetch` + XHR upload progress/cancel client, sanitized `ApiError`, strict `image/png` + PNG magic-byte Blob URL loader, allowlisted HTTPS badge/link normalizers, safe citation tokenizer & route param decoder, visibility-aware polling |
+| `components/layout/*` & `components/ui/*` | Dark-first `AppShell` sidebar/drawer, live `TelemetryStrip` (GPU VRAM, Ollama, RAG docs, queues), `ProvenanceBadge`, `StatusBadge`, `MetricCard`, `TeamCrest`, `FormPills`, `ProgressBar`, `PaginationControls`, `ErrorBanner`, `EmptyState` |
+| `components/videos/*` | `VideoUploadDropzone`, `CreateJobModal`, `HeatmapViewer` (Blob PNG + interactive 32×18 JSON grid + leak-free cleanup), `CVTacticalPanel` (honest disclosures & unavailable metrics), `MatchLinkPanel` |
+| `components/football/*` | `SourcesSyncPanel` (keyless & optional-key sync + RAG rebuild), `StandingsTable` (Computed vs Upstream + total/home/away), `MatchesTable` |
+| `components/intelligence/*` & `components/chat/*` | `ReportViewer` (Layer 1 deterministic facts/warnings/unavailable metrics + Layer 2 opt-in Qwen3 narrative), `CitationList`, `KnowledgeSearchPanel`, `ChatStudio` / `ChatScopeSidebar` / `ChatMessageBubble` |
+| `app/*` | 11 App Router routes (`/`, `/videos`, `/videos/jobs/[jobId]`, `/football`, `/matches/[matchId]`, `/teams/[teamId]`, `/players`, `/players/[playerId]`, `/reports`, `/chat`, `/system`) plus `error.tsx` and `not-found.tsx` |
+
 ## Planned modules (later phases)
-Next.js web dashboard & Tauri desktop app (Phase 5), Live stream ingestion (Phase 6), Optimization, optional PostgreSQL + `pgvector` server profile, & Release (Phase 7). See ROADMAP.md.
+Tauri desktop shell (Phase 5b), Live stream ingestion (Phase 6), Optimization, optional PostgreSQL + `pgvector` server profile, & Release (Phase 7). See ROADMAP.md.

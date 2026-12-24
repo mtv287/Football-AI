@@ -8,7 +8,9 @@
 | Environment | `scripts/verify_env.py` | GPU | `..\backend\.venv\Scripts\python.exe ..\scripts\verify_env.py` |
 | Benchmarks | `scripts/bench_yolo.py`, `scripts/bench_llm.py` | GPU, Ollama | see README |
 | Lint | ruff (`pyproject.toml`) | n/a | `.\.venv\Scripts\ruff.exe check app tests ..\scripts` |
-| E2E (UI) | n/a | Phase 5 (Playwright) | n/a |
+| Frontend Unit & UI | `frontend/src/**/__tests__` | Node 22 LTS (jsdom, mocked API) | `cd frontend; npm run test:coverage` |
+| Frontend Type/Lint/Build | `frontend/` | Node 22 LTS | `cd frontend; npm run typecheck; npm run lint; npm run build` |
+| Live Proxy & Browser UI | `127.0.0.1:3000` → `:8000` | FastAPI + Next.js + GPU | Live 10-step proxy/upload/CV/sync script + browser inspection across 5 routes |
 
 ## Coverage
 Target ≥ 80 %. Run: `.\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing`.
@@ -33,6 +35,8 @@ Target ≥ 80 %. Run: `.\.venv\Scripts\python.exe -m pytest --cov=app --cov-repo
 - **RAG, Grounding, Reports & API (`test_intelligence_rag.py`, `test_intelligence_chat_and_reports.py`, `test_intelligence_api.py`):** deterministic trigram embeddings, optional `onnx_cpu` provider factory, NFKC sanitizer, incremental delta indexing, context token budgeting, isolated `<evidence_...>` user-context prompts, two-layer reports (preserving ready narratives on transient LLM outage), `/api/v1/intelligence/*` & `/api/v1/chat` (`grounding=true`), `Transfer-Encoding: chunked` 413 guard, diagnostics, and `"torch" not in sys.modules`.
 - **Golden Grounding Eval Suite (`test_intelligence_eval.py`):** 33 parametrized cases verifying pre-LLM abstention on 10 forbidden CV metric requests + NFKC fullwidth bypass, 6 missing-scope + unscoped out-of-domain trigram abstention cases, 6 grounded SQL/hybrid queries with prompt-injection neutralization, and 9 post-LLM citation/bullet-list CV claim validation checks.
 - **Live Intelligence Integration (`test_intelligence_live.py`):** live OpenFootball 2024-25 sync (380 matches) + computed standings + RTX 3050 GPU CV job (`football1.mp4`) + job-to-match link + CV tactical summary + RAG index rebuild + deterministic abstention + live Qwen3 1.7B grounded chat + combined two-layer match report narrative (zero `torch` in FastAPI).
+- **Frontend Unit & Component Suite (`frontend/src/**/__tests__`):** 33 tests across 11 Vitest + React Testing Library suites covering API client serialization & error sanitization, strict `image/png` + PNG magic-byte Blob URL validation (rejecting `image/svg+xml` and invalid signatures), Blob URL revocation on partial failure/unmount, allowlisted HTTPS badge/external URL guards, safe route param decoding, citation tokenization (`[E#]` vs `[F#]`), `AppShell`/`TelemetryStrip`, `HeatmapViewer` PNG/JSON grid & keyboard tab navigation, `CVTacticalPanel` honest disclosures, `MatchLinkPanel` side-conflict validation, `StandingsTable` computed/upstream & home/away switching, `SourcesSyncPanel` & `MatchesTable`, `ReportViewer` two-layer narrative + unavailable metrics, `KnowledgeSearchPanel`, and `ChatStudio` grounded citations, deterministic abstention, draft restoration, and general Qwen3 mode.
+- **Phase 5a Live Proxy & Browser Verification:** Verified against live FastAPI (`127.0.0.1:8000`) + production Next.js (`127.0.0.1:3000`): security headers, DNS-rebinding `Host` guard (`404`), 23.8 MB `football1.mp4` upload (`0.53s`), RTX 3050 YOLO11n CV job (`151` frames), PNG heatmap (`70,219` bytes, `CORP=same-origin`), keyless OpenFootball 2024-25 sync (`401` records), job-to-match link, combined report, deterministic abstention, and browser UI inspection across `/`, `/videos/jobs/<id>`, `/football`, `/reports`, and `/chat` with 0 console errors.
 
 ## Results log
 | Date | Suite | Result |
@@ -43,3 +47,4 @@ Target ≥ 80 %. Run: `.\.venv\Scripts\python.exe -m pytest --cov=app --cov-repo
 | 2026-12-24 | `scripts/bench_cv_pipeline.py` on `data/football1.mp4` | 640 / 960 / 1280 verified (18.3–31.2 sampled fps, 40.3–51.8 MB peak Torch VRAM) |
 | 2026-12-24 | Phase 3 unit + live keyless football (`tests/unit` + `test_football_live.py`) | **151 passed (148 unit + 3 live), 0 warnings, coverage 86 %**, `ruff` clean |
 | 2026-12-24 | Phase 4 unit + golden eval + live Intelligence (`tests/unit` + `test_intelligence_live.py`) | **211 passed (210 unit + 1 live E2E), 0 warnings, coverage 86 %**, `ruff` clean |
+| 2026-12-24 | Phase 5a frontend Vitest + typecheck + lint + build + live proxy/browser E2E | **33 passed (11 suites), 91.9% lines / 82.9% funcs**, `tsc` & `eslint` 0 errors/0 warnings, `next build` clean, 10/10 live proxy checks + 5-route browser audit (0 console errors), `backend/` untouched |

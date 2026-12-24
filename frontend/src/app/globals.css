@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-canvas: #060a0f;
+  --color-surface-1: #0c131d;
+  --color-surface-2: #121c2a;
+  --color-surface-3: #192739;
+  --color-pitch-400: #34d399;
+  --color-pitch-500: #10b981;
+  --color-pitch-600: #059669;
+  --color-pitch-950: #022c22;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #060a0f;
+  --bg-surface-1: #0c131d;
+  --bg-surface-2: #121c2a;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: #e2e8f0;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16, 185, 129, 0.09), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 95% 10%, rgba(14, 165, 233, 0.05), transparent 65%);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+
+/* Subtle tactical pitch grid utility for studio headers & empty states */
+.tactical-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.studio-panel {
+  background-color: rgba(12, 19, 29, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.03) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.65);
+}
+
+.studio-panel-hover {
+  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
+}
+
+.studio-panel-hover:hover {
+  border-color: rgba(16, 185, 129, 0.35);
+  background-color: rgba(18, 28, 42, 0.94);
+}
+
+/* Accessible high-contrast keyboard focus ring */
+*:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
+}
+
+/* Dark custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070c12;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(52, 211, 153, 0.45);
+}

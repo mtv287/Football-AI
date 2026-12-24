@@ -44,7 +44,16 @@
 - [x] Expose `/api/v1/intelligence/*` REST APIs, backward-compatible `grounding=true` opt-in on `/api/v1/chat`, streaming ASGI body-size middleware (chunked 413 guard), expanded CORS (`PUT`/`DELETE`), and `/api/v1/system/diagnostics` intelligence status
 - [x] Run parallel `python-reviewer`, `database-reviewer`, and `security-reviewer` reviews; fix all CRITICAL, HIGH, and actionable MEDIUM findings and verify unit + 33-case golden eval suite + live OpenFootball/GPU-CV/Qwen3 integration
 
+## Phase 5a — Web Tactical Analytics Studio (Completed)
+- [x] Install official portable Node.js `v22.24.0` LTS (`win-x64.zip`, SHA-256 verified) into `%LOCALAPPDATA%\Programs\nodejs`, add to User PATH (`D-019`), and disable Next.js telemetry
+- [x] Scaffold `frontend/` with Next.js 15.5.31 (App Router, React 19, TypeScript strict, Tailwind CSS v4), dark-first pitch-emerald / slate studio theme, Vitest + React Testing Library, and hardened loopback rewrite proxy (`D-020`, DNS-rebinding Host guard, 260 MB upload ceiling, 130 s proxy timeout, CSP/CORP/COOP/XFO headers) with `backend/` completely untouched
+- [x] Build strict typed API client (`src/lib/api.ts`), domain contracts (`src/lib/types.ts`), pure formatters/URL guards/citation tokenizer (`src/lib/format.ts`), and visibility-aware polling hook (`src/lib/use-polling.ts`) with TDD unit tests
+- [x] Build AppShell + live GPU/Ollama/RAG TelemetryStrip, Command Center (`/`), System Diagnostics (`/system`), and Video & CV Lab (`/videos`, `/videos/jobs/[jobId]`) with XHR upload progress/cancel, verified PNG-magic-byte Blob URL + JSON grid `HeatmapViewer`, honest `CVTacticalPanel`, and `MatchLinkPanel`
+- [x] Build Football Data Hub (`/football`: 4 pluggable sources, sync runs, upstream vs computed standings, matches browser), Match Center (`/matches/[matchId]`), Team Analytics + H2H (`/teams/[teamId]`), Player Directory & NULL-safe Scoped Stats (`/players`, `/players/[playerId]`), Two-Layer Reports & Hybrid Knowledge Search (`/reports`), and Grounded RAG / General Qwen3 Chat Studio (`/chat`)
+- [x] Run parallel `typescript-reviewer` and `security-reviewer` audits; fix all HIGH, MEDIUM, and actionable LOW findings (Blob leak guard, DNS-rebinding Host rewrite guard, strict PNG magic-byte verification, `AbortController` race guards, error boundaries, `ChatStudio` modular split)
+- [x] Verify 33/33 Vitest tests (91.9% lines / 82.9% functions), `tsc --noEmit`, `eslint .` (0 errors/0 warnings), production `next build`, live 10-step proxy + 23.8 MB upload + RTX 3050 GPU CV + OpenFootball sync E2E script, and live browser UI audit across 5 routes (0 console errors)
+
 ## Later Phases (Backlog)
-- [ ] Phase 5: Web (React/Next.js/TypeScript) & Desktop (Tauri)
+- [ ] Phase 5b: Desktop shell (Tauri)
 - [ ] Phase 6: Live stream ingestion & real-time sampled analysis
-- [ ] Phase 7: Optimization, optional PostgreSQL + `pgvector` server profile, security hardening, packaging & release
+- [ ] Phase 7: Optimization, nonce-CSP / dependency upgrades, optional PostgreSQL + `pgvector` server profile, security hardening, packaging & release

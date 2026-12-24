@@ -6,7 +6,8 @@
 | 2 | Computer vision: detection pipeline, players/ball, ByteTrack, team classification, video upload, results storage, heatmaps | **Completed (2026-12-24)** |
 | 3 | Football data: SQLite WAL behind `FootballDataRepository` Protocol, pluggable keyless collectors (OpenFootball, StatsBomb Open Data, TheSportsDB free tier) + optional `football-data.org` v4, normalizers with provenance, async sync manager, REST APIs | **Completed (2026-12-24)** |
 | 4 | Football intelligence: SQLite WAL + external-content FTS5 + CPU local vectors (`D-017`/`D-018`), football statistics engine, honest CV tactical analytics, job-to-match links, SQL-first hybrid RAG, grounded chatbot with abstention/citations, two-layer match reports | **Completed (2026-12-24)** |
-| 5 | Web & desktop: Next.js dashboard, upload, match/player pages, chat UI, Tauri app | Not started |
+| 5a | Web studio: Next.js 15 App Router TypeScript dark-first tactical analytics studio, loopback rewrite proxy, Blob PNG/JSON heatmaps, video upload/CV lab, football data/standings/matches/teams/players, reports & search, grounded RAG chat, system telemetry, Vitest UI suite | **Completed (2026-12-24)** |
+| 5b | Desktop shell: Tauri desktop app wrapping the web studio + local backend lifecycle | Not started |
 | 6 | Live analysis: stream ingestion, real-time sampling, incremental stats, live dashboard | Not started |
 | 7 | Optimization & release: performance, queue, security review, multi-user tests, packaging | Not started |
 
@@ -48,5 +49,13 @@
 - [x] Two-layer match/CV reports (`match`, `cv_clip`, `combined`): instant deterministic structured JSON + SHA-256 fingerprint + opt-in low-temperature `llm_generated` narrative (never clobbers ready narratives on transient LLM outage)
 - [x] Automated tests pass (unit + 33-case golden RAG/abstention/injection eval suite + live OpenFootball/GPU-CV/Qwen3 integration, ≥85% branch coverage, `ruff` clean, zero `torch` in FastAPI)
 
-## Phase 5 entry notes
-- Build Next.js (App Router, TypeScript) web dashboard + Tauri desktop shell targeting the Phase 1–4 localhost REST APIs (`127.0.0.1:8000`), surfacing video upload/heatmaps, football tables/matches/players, job-to-match linking, grounded RAG chat with inline citations, and match reports.
+## Phase 5a acceptance criteria (verified live against FastAPI + RTX 3050 GPU + browser)
+- [x] Official portable Node.js `v22.24.0` LTS installed (`win-x64.zip`, SHA-256 verified) in `%LOCALAPPDATA%\Programs\nodejs` and added to User PATH (`D-019`)
+- [x] Backend 100% untouched (`git status backend/` clean); Next.js 15 loopback rewrite proxy (`/health`, `/api/v1/:path*`) hardened with `type: "header"` `Host` DNS-rebinding guard (`404` on non-loopback Host), `proxyTimeout: 130_000`, `middlewareClientMaxBodySize: "260mb"`, and CSP/CORP/COOP/XFO security headers (`D-020`)
+- [x] Dark-first pitch-emerald / slate tactical analytics studio across all 11 App Router routes (`/`, `/videos`, `/videos/jobs/[jobId]`, `/football`, `/matches/[matchId]`, `/teams/[teamId]`, `/players`, `/players/[playerId]`, `/reports`, `/chat`, `/system`) with strict provenance badges (`measured` / `computed` / `estimated` / `llm_generated` / `abstained`) and zero external fonts/telemetry
+- [x] Video upload (`23.8 MB` `football1.mp4` verified in `0.53s` through proxy), CV job config/polling, verified PNG-magic-byte Blob URL + interactive JSON grid heatmaps (with leak-free `URL.revokeObjectURL`), honest CV tactical & unavailable-metric disclosures, and user-confirmed job-to-match linking
+- [x] Football Data Hub (4 collectors, sync polling, RAG index rebuild, upstream vs computed standings toggle), Match Center, Team Analytics + H2H, Player Directory + NULL-safe scoped stats, Two-Layer Reports + Hybrid Knowledge Search, and Grounded RAG / General Qwen3 Chat with inline clickable `[E#]` citations and deterministic abstention banner
+- [x] Automated frontend quality gates pass: 33/33 Vitest + React Testing Library tests (91.9% lines / 82.9% funcs), `tsc --noEmit` clean, `eslint .` 0 errors/0 warnings, `next build` clean, parallel `typescript-reviewer` & `security-reviewer` findings resolved, and live browser inspection across 5 routes with 0 console errors
+
+## Phase 5b entry notes
+- Wrap the Phase 5a Next.js tactical studio inside a Tauri desktop shell (using the installed Rust/Cargo `1.100.0` toolchain) with local FastAPI process supervision and native desktop ergonomics.

@@ -2,6 +2,17 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [0.5.0-alpha] - 2026-12-24 (Phase 5a — Next.js Tactical Analytics Web Studio)
+### Added
+- **Portable Node.js 22 LTS Toolchain (`D-019`):** Installed official SHA-256 verified `node-v22.24.0-win-x64.zip` (`npm 10.9.9`) into `%LOCALAPPDATA%\Programs\nodejs`, added to User PATH, and disabled Next.js telemetry.
+- **Next.js 15 App Router Web Studio (`frontend/`, `D-020`):**
+  - Dark-first pitch-emerald / slate tactical analytics aesthetic with strict provenance badges (`measured`, `computed`, `estimated`, `llm_generated`, `abstained`), zero external font/telemetry calls, and 100% untouched Phase 1–4 FastAPI backend.
+  - Hardened loopback rewrite proxy (`next.config.ts`) forwarding `/health` and `/api/v1/:path*` to `FAI_BACKEND_ORIGIN` with Host-header DNS-rebinding guard (`404` on non-loopback `Host`), `proxyTimeout: 130_000`, `middlewareClientMaxBodySize: "260mb"`, and CSP/CORP/COOP/XFO headers.
+  - Typed API client (`src/lib/api.ts`) with XHR upload progress + cancel/timeout, sanitized `ApiError`, strict `image/png` + PNG magic-byte Blob URL heatmap loader (preserving backend `CORP: same-origin`), allowlisted HTTPS badge/link normalizers, and visibility-aware polling.
+  - 11 App Router routes: Command Center (`/`), Video & CV Lab (`/videos`, `/videos/jobs/[jobId]`), Football Data Hub (`/football`), Match Center (`/matches/[matchId]`), Team Analytics + H2H (`/teams/[teamId]`), Player Directory & NULL-safe Scoped Stats (`/players`, `/players/[playerId]`), Two-Layer Reports & Hybrid Knowledge Search (`/reports`), Grounded RAG & General Qwen3 Chat Studio (`/chat`), and System Telemetry (`/system`), plus `error.tsx` and `not-found.tsx`.
+- **Tests & Live Verification (`frontend/src/**/__tests__`):**
+  - 33 Vitest + React Testing Library tests (91.9% line coverage, 82.9% function coverage), `tsc --noEmit`, `eslint .` (0 errors/0 warnings), production `next build`, parallel `typescript-reviewer` & `security-reviewer` audits, live 10-step proxy/upload/GPU-CV/sync E2E verification, and 5-route live browser UI audit (0 console errors).
+
 ## [0.4.0] - 2026-12-24 (Phase 4 — Football Intelligence Engine)
 ### Added
 - **SQLite WAL + External-Content FTS5 + Local Vector Storage (`backend/app/storage/`):**
