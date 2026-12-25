@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FileText, Plus, RefreshCw } from "lucide-react";
 import { createReport, isAbortError, listJobs, listMatches, listReports } from "@/lib/api";
 import { formatScore, formatShortDate } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import type {
   JobResponse,
   MatchReportResponse,
@@ -14,13 +15,13 @@ import type {
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { PaginationControls } from "@/components/ui/PaginationControls";
-import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { KnowledgeSearchPanel } from "@/components/intelligence/KnowledgeSearchPanel";
 import { ReportViewer } from "@/components/intelligence/ReportViewer";
 
 const PAGE_SIZE = 10;
 
 export default function ReportsAndSearchPage() {
+  const { t } = useI18n();
   const [reports, setReports] = useState<MatchReportResponse[]>([]);
   const [pagination, setPagination] = useState<PaginationInfo>({
     total: 0,
@@ -112,42 +113,40 @@ export default function ReportsAndSearchPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-50">
-              Tactical Reports &amp; Knowledge Search
-            </h1>
-            <ProvenanceBadge tag="computed" compact />
-            <ProvenanceBadge tag="llm_generated" compact />
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Generate two-layer reports (instant deterministic JSON + opt-in Qwen3 narrative) and
-            inspect hybrid SQL/FTS5/Vector evidence cards directly.
+          <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">
+            {t.reports.title}
+          </h1>
+          <p className="mt-1.5 text-sm text-zinc-400">
+            {t.reports.subtitle}
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadReports(pagination.offset)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/40"
+          className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.08] active:scale-[0.98] motion-reduce:active:scale-100"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
+          <RefreshCw
+            className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+          />
+          {t.common.refresh}
         </button>
       </div>
 
-      <section className="studio-panel rounded-2xl p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-100">Generate New Two-Layer Report</h2>
-        <form onSubmit={handleCreate} className="grid gap-3 text-xs md:grid-cols-3">
-          <label className="block space-y-1">
-            <span className="font-medium text-slate-300">Match (optional)</span>
+      {/* Spacious Liquid Glass Report Creation Strip */}
+      <section className="liquid-glass rounded-3xl p-6 space-y-4">
+        <h2 className="text-sm font-semibold text-zinc-100">{t.reports.createTitle}</h2>
+        <form onSubmit={handleCreate} className="grid gap-4 text-xs md:grid-cols-3">
+          <label className="block space-y-1.5">
+            <span className="font-medium text-zinc-400">{t.reports.matchLabel}</span>
             <select
               value={matchId}
               onChange={(e) => setMatchId(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+              className="liquid-input w-full rounded-2xl px-3.5 py-2.5 text-zinc-100"
             >
-              <option value="">-- None --</option>
+              <option value="">— {t.reports.noneOption} —</option>
               {matches.map((m) => (
                 <option key={m.id} value={m.id}>
                   [{formatShortDate(m.kickoff_utc)}] {m.home_team_name}{" "}
@@ -157,39 +156,39 @@ export default function ReportsAndSearchPage() {
             </select>
           </label>
 
-          <label className="block space-y-1">
-            <span className="font-medium text-slate-300">Succeeded CV Job (optional)</span>
+          <label className="block space-y-1.5">
+            <span className="font-medium text-zinc-400">{t.reports.jobLabel}</span>
             <select
               value={jobId}
               onChange={(e) => setJobId(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+              className="liquid-input w-full rounded-2xl px-3.5 py-2.5 font-mono text-zinc-100"
             >
-              <option value="">-- None --</option>
+              <option value="">— {t.reports.noneOption} —</option>
               {jobs.map((j) => (
                 <option key={j.id} value={j.id}>
-                  Job {j.id.slice(0, 8)} ({j.frames_processed} frames)
+                  Job {j.id.slice(0, 8)} ({j.frames_processed}f)
                 </option>
               ))}
             </select>
           </label>
 
-          <div className="flex flex-col justify-end gap-2">
-            <label className="flex items-center gap-2 text-[11px] text-slate-300">
+          <div className="flex flex-col justify-end gap-2.5">
+            <label className="flex items-center gap-2 text-xs text-zinc-300">
               <input
                 type="checkbox"
                 checked={includeNarrative}
                 onChange={(e) => setIncludeNarrative(e.target.checked)}
-                className="h-3.5 w-3.5 accent-violet-500"
+                className="h-3.5 w-3.5 accent-emerald-400"
               />
-              Draft local Qwen3 narrative immediately
+              {t.reports.draftAiImmediately}
             </label>
             <button
               type="submit"
               disabled={creating || (!matchId && !jobId)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-45"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-400 px-5 py-2.5 font-semibold text-zinc-950 shadow-[0_0_24px_-4px_rgba(52,211,153,0.45)] transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:active:scale-100"
             >
               <Plus className="h-4 w-4" />
-              {creating ? "Generating..." : "Create Report"}
+              {creating ? t.reports.creatingBtn : t.reports.createBtn}
             </button>
           </div>
         </form>
@@ -206,27 +205,27 @@ export default function ReportsAndSearchPage() {
       <KnowledgeSearchPanel />
 
       <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-100">
-            Persisted Reports ({pagination.total})
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-zinc-100">
+            {t.reports.persistedTitle} ({pagination.total})
           </h2>
-          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+          <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-1 text-xs backdrop-blur-2xl">
             {(
               [
-                { value: "", label: "All" },
-                { value: "match", label: "Match" },
-                { value: "cv_clip", label: "CV Clip" },
-                { value: "combined", label: "Combined" },
+                { value: "", label: t.reports.filterAll },
+                { value: "match", label: t.reports.filterMatch },
+                { value: "cv_clip", label: t.reports.filterClip },
+                { value: "combined", label: t.reports.filterCombined },
               ] as const
             ).map((opt) => (
               <button
                 key={opt.value || "all"}
                 type="button"
                 onClick={() => setTypeFilter(opt.value)}
-                className={`rounded-lg px-2.5 py-1 font-medium ${
+                className={`rounded-full px-3 py-1 font-medium transition-all duration-200 active:scale-[0.98] motion-reduce:active:scale-100 ${
                   typeFilter === opt.value
-                    ? "bg-emerald-500/20 text-emerald-200"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                    : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 {opt.label}
@@ -238,11 +237,11 @@ export default function ReportsAndSearchPage() {
         {reports.length === 0 ? (
           <EmptyState
             icon={<FileText className="h-5 w-5" />}
-            title="No persisted reports yet"
-            description="Select a synced match or completed CV job above to generate an instant deterministic report with optional local Qwen3 narrative."
+            title={t.reports.emptyTitle}
+            description={t.reports.emptyDesc}
           />
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {reports.map((rep) => (
               <ReportViewer
                 key={rep.id}

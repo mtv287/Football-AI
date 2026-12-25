@@ -1,87 +1,146 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-canvas: #060a0f;
-  --color-surface-1: #0c131d;
-  --color-surface-2: #121c2a;
-  --color-surface-3: #192739;
+  --color-canvas: #050507;
+  --color-surface-1: #0c0c10;
+  --color-surface-2: #131319;
+  --color-surface-3: #1b1b23;
   --color-pitch-400: #34d399;
   --color-pitch-500: #10b981;
   --color-pitch-600: #059669;
   --color-pitch-950: #022c22;
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI",
+    "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font-mono:
+    "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
 }
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #060a0f;
-  --bg-surface-1: #0c131d;
-  --bg-surface-2: #121c2a;
-  --border-subtle: rgba(148, 163, 184, 0.14);
+  --bg-canvas: #050507;
 }
 
 html,
 body {
   background-color: var(--bg-canvas);
-  color: #e2e8f0;
+  color: #f4f4f5;
   font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Deep obsidian canvas with heavily diffused Liquid Glass ambient glows */
 body {
   background-image:
-    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16, 185, 129, 0.09), transparent 70%),
-    radial-gradient(ellipse 50% 35% at 95% 10%, rgba(14, 165, 233, 0.05), transparent 65%);
+    radial-gradient(ellipse 75% 48% at 18% -8%, rgba(16, 185, 129, 0.08), transparent 72%),
+    radial-gradient(ellipse 68% 45% at 86% 6%, rgba(59, 130, 246, 0.06), transparent 70%),
+    radial-gradient(ellipse 90% 55% at 50% 45%, rgba(255, 255, 255, 0.03), transparent 75%);
   background-attachment: fixed;
   min-height: 100vh;
 }
 
-/* Subtle tactical pitch grid utility for studio headers & empty states */
 .tactical-grid {
-  background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
-  background-size: 28px 28px;
+  background-image: none;
 }
 
-.studio-panel {
-  background-color: rgba(12, 19, 29, 0.92);
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.03) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.65);
+/* Primary Apple Liquid Glass card surface */
+.studio-panel,
+.liquid-glass {
+  background-color: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(40px) saturate(150%);
+  -webkit-backdrop-filter: blur(40px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+    0 16px 40px -12px rgba(0, 0, 0, 0.6);
 }
 
-.studio-panel-hover {
-  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
+.studio-panel-hover,
+.liquid-glass-hover {
+  transition:
+    background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.studio-panel-hover:hover {
-  border-color: rgba(16, 185, 129, 0.35);
-  background-color: rgba(18, 28, 42, 0.94);
+.studio-panel-hover:hover,
+.liquid-glass-hover:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
-/* Accessible high-contrast keyboard focus ring */
+/* Nested inner modules inside a Liquid Glass card */
+.liquid-inset {
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Translucent inputs & native select dropdowns */
+.liquid-input {
+  background-color: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f4f4f5;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+.liquid-input:hover {
+  background-color: rgba(255, 255, 255, 0.065);
+}
+
+.liquid-input:focus {
+  border-color: rgba(52, 211, 153, 0.45);
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+select option {
+  background-color: #0c0c10;
+  color: #f4f4f5;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Accessible keyboard focus ring */
 *:focus-visible {
-  outline: 2px solid #34d399;
+  outline: 2px solid rgba(52, 211, 153, 0.65);
   outline-offset: 2px;
 }
 
-/* Dark custom scrollbars */
+/* Minimal dark scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #070c12;
+  background: #050507;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.24);
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(52, 211, 153, 0.45);
+  background: rgba(255, 255, 255, 0.24);
 }

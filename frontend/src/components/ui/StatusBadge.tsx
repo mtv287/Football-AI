@@ -1,24 +1,67 @@
 "use client";
 
-const STATUS_MAP: Record<string, { label: string; className: string }> = {
-  succeeded: { label: "Succeeded", className: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300" },
-  ready: { label: "Ready", className: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300" },
-  reliable: { label: "Reliable", className: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300" },
-  finished: { label: "Finished", className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" },
-  running: { label: "Running", className: "border-cyan-500/40 bg-cyan-500/15 text-cyan-200 animate-pulse" },
-  in_play: { label: "Live", className: "border-cyan-500/40 bg-cyan-500/15 text-cyan-200 animate-pulse" },
-  queued: { label: "Queued", className: "border-sky-500/35 bg-sky-500/10 text-sky-300" },
-  scheduled: { label: "Scheduled", className: "border-slate-500/35 bg-slate-500/10 text-slate-300" },
-  limited: { label: "Limited", className: "border-amber-500/35 bg-amber-500/10 text-amber-300" },
-  postponed: { label: "Postponed", className: "border-amber-500/35 bg-amber-500/10 text-amber-300" },
-  skipped_unavailable: {
-    label: "LLM Unavailable",
-    className: "border-amber-500/35 bg-amber-500/10 text-amber-300",
+import { useI18n } from "@/lib/i18n";
+
+interface StatusStyle {
+  className: string;
+  dotClass?: string;
+}
+
+const STATUS_STYLES: Record<string, StatusStyle> = {
+  succeeded: {
+    className: "border border-white/[0.08] bg-white/[0.07] text-zinc-100",
+    dotClass: "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]",
   },
-  failed: { label: "Failed", className: "border-rose-500/40 bg-rose-500/15 text-rose-300" },
-  insufficient: { label: "Insufficient", className: "border-rose-500/35 bg-rose-500/10 text-rose-300" },
-  cancelled: { label: "Cancelled", className: "border-slate-500/35 bg-slate-500/10 text-slate-400" },
-  none: { label: "Not Generated", className: "border-slate-600/40 bg-slate-800/60 text-slate-400" },
+  ready: {
+    className: "border border-white/[0.08] bg-white/[0.07] text-zinc-100",
+    dotClass: "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]",
+  },
+  reliable: {
+    className: "border border-white/[0.08] bg-white/[0.07] text-zinc-100",
+    dotClass: "bg-emerald-400",
+  },
+  finished: {
+    className: "border border-white/[0.08] bg-white/[0.06] text-zinc-200",
+  },
+  running: {
+    className:
+      "border border-emerald-400/25 bg-emerald-400/10 text-emerald-200 animate-pulse motion-reduce:animate-none",
+    dotClass: "bg-emerald-400",
+  },
+  in_play: {
+    className:
+      "border border-emerald-400/25 bg-emerald-400/10 text-emerald-200 animate-pulse motion-reduce:animate-none",
+    dotClass: "bg-emerald-400",
+  },
+  queued: {
+    className: "border border-white/[0.08] bg-white/[0.06] text-zinc-200",
+  },
+  scheduled: {
+    className: "border border-white/[0.06] bg-white/[0.04] text-zinc-400",
+  },
+  limited: {
+    className: "border border-amber-400/25 bg-amber-400/10 text-amber-200",
+    dotClass: "bg-amber-400",
+  },
+  postponed: {
+    className: "border border-amber-400/20 bg-amber-400/[0.08] text-amber-200",
+  },
+  skipped_unavailable: {
+    className: "border border-amber-400/20 bg-amber-400/[0.08] text-amber-200",
+  },
+  failed: {
+    className: "border border-rose-400/25 bg-rose-500/10 text-rose-200",
+    dotClass: "bg-rose-400",
+  },
+  insufficient: {
+    className: "border border-amber-400/20 bg-amber-400/[0.08] text-amber-200",
+  },
+  cancelled: {
+    className: "border border-white/[0.06] bg-white/[0.04] text-zinc-400",
+  },
+  none: {
+    className: "border border-white/[0.06] bg-white/[0.04] text-zinc-400",
+  },
 };
 
 interface StatusBadgeProps {
@@ -26,16 +69,24 @@ interface StatusBadgeProps {
 }
 
 export function StatusBadge({ status }: StatusBadgeProps) {
+  const { t } = useI18n();
   const key = status.toLowerCase();
-  const cfg = STATUS_MAP[key] ?? {
-    label: status,
-    className: "border-slate-600/40 bg-slate-800/60 text-slate-300",
+  const mappedStyle = Object.hasOwn(STATUS_STYLES, key) ? STATUS_STYLES[key] : undefined;
+  const style = mappedStyle ?? {
+    className: "border border-white/[0.08] bg-white/[0.07] text-zinc-200",
   };
+  const labelMap: Record<string, string> = t.status;
+  const mappedLabel = Object.hasOwn(labelMap, key) ? labelMap[key] : undefined;
+  const label = mappedLabel ?? status;
+
   return (
     <span
-      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wide ${cfg.className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-tight ${style.className}`}
     >
-      {cfg.label}
+      {style.dotClass ? (
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${style.dotClass}`} aria-hidden="true" />
+      ) : null}
+      {label}
     </span>
   );
 }

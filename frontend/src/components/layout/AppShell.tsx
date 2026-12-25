@@ -15,17 +15,9 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import { TelemetryStrip } from "./TelemetryStrip";
-
-const NAV_ITEMS = [
-  { href: "/", label: "Command Center", icon: LayoutDashboard, exact: true },
-  { href: "/videos", label: "Video & CV Lab", icon: Film, exact: false },
-  { href: "/football", label: "Football Data", icon: Trophy, exact: false },
-  { href: "/players", label: "Players", icon: Users, exact: false },
-  { href: "/reports", label: "Reports & Search", icon: FileText, exact: false },
-  { href: "/chat", label: "Grounded AI Chat", icon: Bot, exact: false },
-  { href: "/system", label: "System Telemetry", icon: Activity, exact: false },
-] as const;
 
 interface AppShellProps {
   children: ReactNode;
@@ -34,6 +26,17 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { t } = useI18n();
+
+  const navItems = [
+    { href: "/", label: t.nav.commandCenter, icon: LayoutDashboard, exact: true },
+    { href: "/videos", label: t.nav.videos, icon: Film, exact: false },
+    { href: "/football", label: t.nav.football, icon: Trophy, exact: false },
+    { href: "/players", label: t.nav.players, icon: Users, exact: false },
+    { href: "/reports", label: t.nav.reports, icon: FileText, exact: false },
+    { href: "/chat", label: t.nav.chat, icon: Bot, exact: false },
+    { href: "/system", label: t.nav.system, icon: Activity, exact: false },
+  ] as const;
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -51,32 +54,32 @@ export function AppShell({ children }: AppShellProps) {
 
   const navContent = (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-4">
-        <Link href="/" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 shadow-inner">
-            <Shield className="h-5 w-5" aria-hidden="true" />
+      <div className="flex items-center justify-between px-6 pt-7 pb-5">
+        <Link href="/" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
+          <div className="flex h-9 w-9 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.06] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.15)]">
+            <Shield className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
           <div>
-            <p className="font-mono text-sm font-bold tracking-wider text-slate-100">
-              FOOTBALL AI
+            <p className="text-sm font-semibold tracking-tight text-zinc-100">
+              {t.brand.title}
             </p>
-            <p className="font-mono text-[10px] uppercase tracking-widest text-emerald-400/90">
-              Tactical Studio
+            <p className="text-[11px] font-medium text-zinc-400">
+              {t.brand.subtitle}
             </p>
           </div>
         </Link>
         <button
           type="button"
-          aria-label="Close navigation menu"
+          aria-label={t.nav.closeMenu}
           onClick={() => setMobileOpen(false)}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 lg:hidden"
+          className="rounded-full p-1.5 text-zinc-400 transition hover:bg-white/[0.07] hover:text-zinc-100 lg:hidden"
         >
-          <X className="h-5 w-5" />
+          <X className="h-4.5 w-4.5" />
         </button>
       </div>
 
-      <nav aria-label="Primary" className="flex-1 space-y-1 px-3 py-4">
-        {NAV_ITEMS.map((item) => {
+      <nav aria-label="Primary" className="flex-1 space-y-1 px-3.5 py-2">
+        {navItems.map((item) => {
           const active = isActive(item.href, item.exact);
           const Icon = item.icon;
           return (
@@ -85,43 +88,38 @@ export function AppShell({ children }: AppShellProps) {
               href={item.href}
               onClick={() => setMobileOpen(false)}
               aria-current={active ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+              className={`group flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-[13.5px] font-medium transition-all duration-200 active:scale-[0.99] motion-reduce:transition-none ${
                 active
-                  ? "border border-emerald-500/35 bg-emerald-500/12 text-emerald-200 shadow-sm"
-                  : "border border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"
+                  ? "border border-white/[0.1] bg-white/[0.08] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]"
+                  : "border border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
               }`}
             >
-              <Icon
-                className={`h-4 w-4 shrink-0 ${active ? "text-emerald-400" : "text-slate-500"}`}
-                aria-hidden="true"
-              />
-              <span>{item.label}</span>
+              <span className="flex items-center gap-3.5 min-w-0">
+                <Icon
+                  className={`h-4 w-4 shrink-0 transition-colors ${
+                    active ? "text-emerald-300" : "text-zinc-500 group-hover:text-zinc-300"
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {active ? (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                  aria-hidden="true"
+                />
+              ) : null}
             </Link>
           );
         })}
       </nav>
-
-      <div className="border-t border-slate-800/80 p-4">
-        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-[11px] leading-relaxed text-slate-400">
-          <p className="font-mono font-semibold uppercase tracking-wider text-emerald-400">
-            Local-First Guarantee
-          </p>
-          <p className="mt-1">
-            All CV &amp; LLM inference runs locally on 127.0.0.1. Every output is tagged{" "}
-            <span className="text-emerald-300">measured</span>,{" "}
-            <span className="text-sky-300">computed</span>,{" "}
-            <span className="text-amber-300">estimated</span>, or{" "}
-            <span className="text-violet-300">llm_generated</span>.
-          </p>
-        </div>
-      </div>
     </div>
   );
 
   return (
     <div className="flex min-h-screen">
       {/* Desktop Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-slate-800/80 bg-[#090f17]/95 backdrop-blur lg:block">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-white/[0.07] bg-white/[0.025] backdrop-blur-2xl backdrop-saturate-150 lg:block">
         {navContent}
       </aside>
 
@@ -131,13 +129,14 @@ export function AppShell({ children }: AppShellProps) {
           className="fixed inset-0 z-50 flex lg:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="Navigation menu"
+          aria-label={t.nav.menuDialog}
         >
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            aria-hidden="true"
+            className="fixed inset-0 bg-black/70 backdrop-blur-md"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 h-full w-64 border-r border-slate-800 bg-[#090f17]">
+          <aside className="relative z-10 h-full w-64 border-r border-white/[0.08] bg-[#0a0a0e]/95 backdrop-blur-2xl backdrop-saturate-150">
             {navContent}
           </aside>
         </div>
@@ -145,24 +144,28 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-800/80 bg-[#070c13]/90 px-4 py-3 backdrop-blur-md sm:px-6">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.05] bg-[#050507]/70 px-6 py-3.5 backdrop-blur-2xl backdrop-saturate-150 sm:px-8 lg:px-10">
           <div className="flex items-center gap-3">
             <button
               type="button"
-              aria-label="Open navigation menu"
+              aria-label={t.nav.openMenu}
+              aria-expanded={mobileOpen}
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 hover:border-emerald-500/40 lg:hidden"
+              className="rounded-full border border-white/[0.08] bg-white/[0.05] p-2 text-zinc-300 transition hover:bg-white/[0.09] lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <span className="font-mono text-xs uppercase tracking-widest text-slate-400">
-              Phase 5a · Local Tactical Studio
+            <span className="text-xs font-medium text-zinc-400">
+              {t.brand.studioLabel}
             </span>
           </div>
-          <TelemetryStrip />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <TelemetryStrip />
+            <LanguageSwitcher />
+          </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="mx-auto w-full max-w-[1380px] flex-1 px-6 pb-14 pt-6 sm:px-8 lg:px-10">
           {children}
         </main>
       </div>

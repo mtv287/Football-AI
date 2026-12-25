@@ -81,7 +81,7 @@ describe("ReportViewer and KnowledgeSearchPanel", () => {
     expect(screen.getByText("Arsenal vs Chelsea")).toBeInTheDocument();
     expect(screen.getByText(/Arsenal beat Chelsea 2-0/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Generate LLM Narrative/i }));
+    await user.click(screen.getByRole("button", { name: /Generate AI Summary/i }));
     await waitFor(() => expect(api.generateReportNarrative).toHaveBeenCalledWith("rep-1"));
     expect(onUpdated).toHaveBeenCalled();
 
@@ -114,7 +114,7 @@ describe("ReportViewer and KnowledgeSearchPanel", () => {
         }}
       />,
     );
-    expect(screen.getByText("LLM Generated")).toBeInTheDocument();
+    expect(screen.getByText("AI Generated")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "[F1]" }));
   });
 

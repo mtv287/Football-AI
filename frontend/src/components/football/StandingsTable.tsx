@@ -109,28 +109,30 @@ export function StandingsTable({ league }: StandingsTableProps) {
       }));
 
   return (
-    <section className="studio-panel rounded-2xl p-5 space-y-4">
+    <section className="liquid-glass rounded-3xl p-6 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold text-slate-100">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-base font-semibold text-zinc-100">
               {league.name} · {league.season}
             </h2>
             <ProvenanceBadge tag={showComputed ? "computed" : "measured"} compact />
           </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Source: <span className="font-mono text-slate-300">{league.source_name}</span>
+          <p className="mt-1 text-xs text-zinc-400">
+            Source: <span className="font-mono text-zinc-300">{league.source_name}</span>
             {league.country ? ` · ${league.country}` : ""}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1">
+          <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-1">
             <button
               type="button"
               onClick={() => setMode("computed")}
-              className={`rounded-lg px-2.5 py-1 font-medium ${
-                showComputed ? "bg-sky-500/20 text-sky-200" : "text-slate-400 hover:text-slate-200"
+              className={`rounded-full px-3 py-1 font-medium transition-all duration-200 ${
+                showComputed
+                  ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                  : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
               Computed Table
@@ -138,29 +140,29 @@ export function StandingsTable({ league }: StandingsTableProps) {
             <button
               type="button"
               onClick={() => setMode("upstream")}
-              className={`rounded-lg px-2.5 py-1 font-medium ${
+              className={`rounded-full px-3 py-1 font-medium transition-all duration-200 ${
                 !showComputed
-                  ? "bg-emerald-500/20 text-emerald-200"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                  : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
               Upstream ({upstream?.entries.length ?? 0})
             </button>
           </div>
 
-          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 font-mono">
-            {(["total", "home", "away"] as const).map((t) => (
+          <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-1">
+            {(["total", "home", "away"] as const).map((tp) => (
               <button
-                key={t}
+                key={tp}
                 type="button"
-                onClick={() => setTableType(t)}
-                className={`rounded-lg px-2.5 py-1 uppercase ${
-                  tableType === t
-                    ? "bg-emerald-500/20 text-emerald-200"
-                    : "text-slate-400 hover:text-slate-200"
+                onClick={() => setTableType(tp)}
+                className={`rounded-full px-3 py-1 font-medium uppercase transition-all duration-200 ${
+                  tableType === tp
+                    ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                    : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
-                {t}
+                {tp}
               </button>
             ))}
           </div>
@@ -168,27 +170,27 @@ export function StandingsTable({ league }: StandingsTableProps) {
       </div>
 
       {showComputed && computed ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2 font-mono text-[11px] text-slate-400">
+        <div className="liquid-inset flex flex-wrap items-center gap-3 rounded-2xl px-4 py-2.5 text-[11px] text-zinc-400 tabular-nums">
           <span>Matches counted: {computed.matches_counted}</span>
           {computed.excluded_knockout_matches > 0 ? (
             <span>Knockout excluded: {computed.excluded_knockout_matches}</span>
           ) : null}
-          {computed.is_partial ? <span className="text-amber-300">Partial season</span> : null}
+          {computed.is_partial ? <span className="text-amber-200">Partial season</span> : null}
           {computed.upstream_available && computed.upstream_diff_count !== null ? (
-            <span className="text-sky-300">
+            <span className="text-zinc-200">
               Diff vs upstream: {computed.upstream_diff_count} row(s)
             </span>
           ) : null}
-          <span className="text-slate-500">{computed.tie_breaker_note}</span>
+          <span className="text-zinc-400">{computed.tie_breaker_note}</span>
         </div>
       ) : null}
 
       {error ? <ErrorBanner title="Standings error" message={error} /> : null}
 
       {loading ? (
-        <p className="py-6 text-center font-mono text-xs text-slate-400">Loading standings...</p>
+        <p className="py-6 text-center text-xs text-zinc-400">Loading standings...</p>
       ) : rows.length === 0 ? (
-        <p className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-400">
+        <p className="liquid-inset rounded-2xl p-4 text-xs text-zinc-400">
           {showComputed
             ? "No finished league-stage matches available to compute standings."
             : "This data source does not publish upstream standings rows (use Computed Table instead)."}
@@ -196,7 +198,7 @@ export function StandingsTable({ league }: StandingsTableProps) {
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 font-mono text-[11px] uppercase text-slate-400">
+            <thead className="border-b border-white/[0.07] text-[11px] font-medium uppercase text-zinc-400">
               <tr>
                 <th className="py-2 pr-3">#</th>
                 <th className="py-2 pr-4">Team</th>
@@ -212,42 +214,42 @@ export function StandingsTable({ league }: StandingsTableProps) {
                 <th className="py-2 pl-3 text-right">Form</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70 font-mono tabular-nums">
+            <tbody className="divide-y divide-white/[0.05] tabular-nums">
               {rows.map((row) => (
-                <tr key={row.teamId} className="hover:bg-slate-800/35">
-                  <td className="py-2.5 pr-3 text-slate-400">{row.position}</td>
-                  <td className="py-2.5 pr-4 font-sans">
+                <tr key={row.teamId} className="transition-colors hover:bg-white/[0.03]">
+                  <td className="py-2.5 pr-3 font-mono text-zinc-400">{row.position}</td>
+                  <td className="py-2.5 pr-4">
                     <Link
                       href={`/teams/${encodeURIComponent(row.teamId)}`}
-                      className="inline-flex items-center gap-2 font-medium text-slate-100 hover:text-emerald-300"
+                      className="inline-flex items-center gap-2.5 font-medium text-zinc-100 transition hover:text-emerald-300"
                     >
                       <TeamCrest name={row.teamName} badgeUrl={row.badgeUrl} size="sm" />
                       <span>{row.teamName}</span>
                     </Link>
                   </td>
-                  <td className="py-2.5 px-2 text-right text-slate-300">{row.played}</td>
-                  <td className="py-2.5 px-2 text-right text-slate-300">{row.won}</td>
-                  <td className="py-2.5 px-2 text-right text-slate-300">{row.drawn}</td>
-                  <td className="py-2.5 px-2 text-right text-slate-300">{row.lost}</td>
-                  <td className="py-2.5 px-2 text-right text-slate-300">{row.goalsFor}</td>
-                  <td className="py-2.5 px-2 text-right text-slate-300">{row.goalsAgainst}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-zinc-300">{row.played}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-zinc-300">{row.won}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-zinc-300">{row.drawn}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-zinc-300">{row.lost}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-zinc-300">{row.goalsFor}</td>
+                  <td className="py-2.5 px-2 text-right font-mono text-zinc-300">{row.goalsAgainst}</td>
                   <td
-                    className={`py-2.5 px-2 text-right ${
+                    className={`py-2.5 px-2 text-right font-mono ${
                       row.goalDiff > 0
                         ? "text-emerald-300"
-                        : row.goalDiff < 0
-                          ? "text-rose-300"
-                          : "text-slate-400"
+                        : "text-zinc-400"
                     }`}
                   >
                     {row.goalDiff > 0 ? `+${row.goalDiff}` : row.goalDiff}
                   </td>
                   {showComputed ? (
-                    <td className="py-2.5 px-2 text-right text-slate-400">
+                    <td className="py-2.5 px-2 text-right font-mono text-zinc-400">
                       {row.ppg !== null ? row.ppg.toFixed(2) : "—"}
                     </td>
                   ) : null}
-                  <td className="py-2.5 px-2 text-right font-bold text-slate-50">{row.points}</td>
+                  <td className="py-2.5 px-2 text-right font-mono font-bold text-zinc-50">
+                    {row.points}
+                  </td>
                   <td className="py-2.5 pl-3 text-right">
                     <FormPills form={row.form} />
                   </td>

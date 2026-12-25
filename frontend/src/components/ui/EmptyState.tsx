@@ -11,15 +11,15 @@ interface EmptyStateProps {
 
 export function EmptyState({ icon, title, description, action }: EmptyStateProps) {
   return (
-    <div className="studio-panel tactical-grid flex flex-col items-center justify-center rounded-xl px-6 py-12 text-center">
+    <div className="liquid-glass flex flex-col items-center justify-center rounded-3xl px-6 py-14 text-center">
       {icon ? (
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/70 bg-slate-900/90 text-emerald-400">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.05] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
           {icon}
         </div>
       ) : null}
-      <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
-      <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-400">{description}</p>
-      {action ? <div className="mt-4">{action}</div> : null}
+      <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
+      <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">{description}</p>
+      {action ? <div className="mt-5">{action}</div> : null}
     </div>
   );
 }

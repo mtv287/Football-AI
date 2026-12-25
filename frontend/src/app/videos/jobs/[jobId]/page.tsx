@@ -138,7 +138,6 @@ export default function JobDetailPage() {
     }
   }, [jobStatus, detOffset, loadDetections]);
 
-  // Poll cleanly while active using primitive jobStatus dependency + visibility check
   useEffect(() => {
     if (jobStatus !== "queued" && jobStatus !== "running") return;
     const timer = window.setInterval(() => {
@@ -162,24 +161,24 @@ export default function JobDetailPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <Link
             href="/videos"
-            className="inline-flex items-center gap-1 font-mono text-xs text-slate-400 hover:text-emerald-300"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 transition hover:text-zinc-100"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Back to Video &amp; CV Lab
           </Link>
-          <div className="mt-2 flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-50">
+          <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">
               {summary?.video_name ?? `CV Job ${(decodedJobId ?? params.jobId).slice(0, 8)}`}
             </h1>
             {job ? <StatusBadge status={job.status} /> : null}
           </div>
           {job ? (
-            <p className="mt-1 font-mono text-xs text-slate-400">
-              Job ID: {job.id} · Created {formatDateTime(job.created_at)}
+            <p className="mt-1 font-mono text-xs text-zinc-400">
+              {job.id} · Created {formatDateTime(job.created_at)}
               {job.finished_at ? ` · Finished ${formatDateTime(job.finished_at)}` : ""}
             </p>
           ) : null}
@@ -189,9 +188,11 @@ export default function JobDetailPage() {
           <button
             type="button"
             onClick={() => void loadJobCore(false)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/40"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08]"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+            />
             Refresh
           </button>
           {decodedJobId && job?.status === "succeeded" ? (
@@ -200,14 +201,14 @@ export default function JobDetailPage() {
                 type="button"
                 disabled={creatingReport}
                 onClick={() => void handleGenerateReport()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.06] px-4 py-2 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.12] disabled:opacity-50"
               >
                 <FileText className="h-3.5 w-3.5" />
                 {creatingReport ? "Generating..." : "Create Report"}
               </button>
               <Link
                 href={`/chat?job_id=${encodeURIComponent(decodedJobId)}`}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300"
               >
                 <Bot className="h-3.5 w-3.5" />
                 Ask AI About Clip
@@ -222,17 +223,17 @@ export default function JobDetailPage() {
       ) : null}
 
       {job && (job.status === "queued" || job.status === "running") ? (
-        <section className="studio-panel rounded-2xl p-5 space-y-3">
+        <section className="liquid-glass rounded-3xl p-6 space-y-3">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-mono font-semibold text-cyan-200">
+            <span className="font-medium text-emerald-200">
               Stage: {job.stage} ({job.frames_processed}/{job.frames_total || "?"} frames)
             </span>
-            <span className="font-mono text-slate-300 tabular-nums">
+            <span className="font-mono text-zinc-300 tabular-nums">
               {formatPercent(job.progress, 0)}
             </span>
           </div>
-          <ProgressBar value={job.progress * 100} tone="sky" label="CV job progress" />
-          <p className="text-xs text-slate-400">
+          <ProgressBar value={job.progress * 100} tone="emerald" label="CV job progress" />
+          <p className="text-xs text-zinc-400">
             Running inside an isolated GPU worker subprocess; polling automatically every 2 seconds.
           </p>
         </section>
@@ -273,23 +274,23 @@ export default function JobDetailPage() {
           <CVTacticalPanel summary={summary} />
 
           {results ? (
-            <section className="studio-panel rounded-2xl p-5 space-y-4">
+            <section className="liquid-glass rounded-3xl p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-sm font-semibold text-zinc-100">
                     Raw Tracks ({results.tracks.length}) &amp; Detections (
                     {results.pagination.total.toLocaleString("en-US")})
                   </h2>
                   <ProvenanceBadge tag="measured" compact />
                 </div>
-                <span className="font-mono text-[11px] text-slate-400">
-                  Normalized bbox &amp; foot points (image_normalized)
+                <span className="font-mono text-[11px] text-zinc-400">
+                  image_normalized
                 </span>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left font-mono text-xs tabular-nums">
-                  <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                  <thead className="border-b border-white/[0.07] font-sans text-[11px] font-medium uppercase text-zinc-400">
                     <tr>
                       <th className="py-2 pr-4">Frame</th>
                       <th className="py-2 pr-4">Time (s)</th>
@@ -300,7 +301,7 @@ export default function JobDetailPage() {
                       <th className="py-2">Tag</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70 text-slate-300">
+                  <tbody className="divide-y divide-white/[0.05] text-zinc-300">
                     {results.detections.map((det) => (
                       <tr
                         key={`${det.frame_idx}-${det.object_class}-${det.track_id ?? "none"}-${det.cx_norm}-${det.cy_norm}`}

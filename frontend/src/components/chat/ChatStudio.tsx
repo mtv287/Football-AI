@@ -11,6 +11,7 @@ import {
   sendGeneralChat,
   sendGroundedChat,
 } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type {
   ChatMessage,
   ChatScopeInput,
@@ -59,6 +60,7 @@ function fitMessagesToCharLimit(turns: ChatTurn[]): ChatMessage[] {
 }
 
 export function ChatStudio({ initialScope }: ChatStudioProps) {
+  const { t } = useI18n();
   const scopeSig = JSON.stringify(initialScope ?? {});
   const [grounded, setGrounded] = useState(true);
   const [scope, setScope] = useState<ChatScopeInput>(initialScope ?? {});
@@ -186,7 +188,6 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
       setTurns((prev) => [...prev, assistantTurn]);
     } catch (err) {
       if (isAbortError(err)) return;
-      // Restore conversation & draft cleanly so failed sends never leave an orphan user turn.
       setTurns(previousTurns);
       if (!promptOverride) setInput(content);
       setError(err instanceof Error ? err.message : "Chat request failed");
@@ -216,37 +217,37 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
         onSelectPrompt={(prompt) => void handleSend(prompt)}
       />
 
-      <section className="studio-panel flex min-h-[620px] flex-col rounded-2xl xl:col-span-8">
-        <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-slate-100">
-              {grounded ? "Grounded Football Intelligence Chat" : "General Local Qwen3 Chat"}
+      <section className="liquid-glass flex min-h-[650px] flex-col rounded-3xl xl:col-span-8">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
+            <h2 className="text-sm font-semibold text-zinc-100">
+              {grounded ? t.chat.headerGrounded : t.chat.headerGeneral}
             </h2>
           </div>
           {turns.length > 0 ? (
             <button
               type="button"
               onClick={handleClear}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs text-slate-400 hover:text-rose-300"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-300 transition-all duration-200 hover:bg-white/[0.08] hover:text-white active:scale-[0.98] motion-reduce:active:scale-100"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              Clear
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {t.common.clear}
             </button>
           ) : null}
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="flex-1 space-y-5 overflow-y-auto p-6">
           {turns.length === 0 ? (
-            <div className="tactical-grid flex h-full min-h-[320px] flex-col items-center justify-center rounded-xl border border-slate-800/70 p-6 text-center">
-              <Bot className="h-8 w-8 text-emerald-400" />
-              <p className="mt-3 text-sm font-semibold text-slate-100">
-                Ask about synced leagues, clubs, players, or analyzed CV clips
+            <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-3xl px-6 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.05] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]">
+                <Bot className="h-6 w-6" />
+              </div>
+              <p className="mt-4 text-base font-semibold tracking-tight text-zinc-100">
+                {t.chat.emptyTitle}
               </p>
-              <p className="mt-1 max-w-md text-xs text-slate-400">
-                Every grounded reply cites database records inline like{" "}
-                <code className="text-emerald-300">[E1]</code> and abstains cleanly when evidence is
-                missing or CV calibration is unavailable.
+              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">
+                {t.chat.emptyDesc}
               </p>
             </div>
           ) : (
@@ -267,30 +268,29 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
           )}
 
           {sending ? (
-            <div className="flex items-center gap-2 font-mono text-xs text-emerald-300">
-              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
-              {grounded
-                ? "Retrieving local evidence & generating grounded reply..."
-                : "Generating local Qwen3 reply..."}
+            <div className="flex items-center gap-2.5 text-xs font-medium text-emerald-300">
+              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400 motion-reduce:animate-none" />
+              {grounded ? t.chat.generatingGrounded : t.chat.generatingGeneral}
             </div>
           ) : null}
           <div ref={endRef} />
         </div>
 
         {error ? (
-          <div className="px-5 pb-3">
+          <div className="px-6 pb-3">
             <ErrorBanner title="Chat Request Failed" message={error} />
           </div>
         ) : null}
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleSend();
-          }}
-          className="border-t border-slate-800/80 p-4"
-        >
-          <div className="flex items-end gap-2">
+        {/* Floating Liquid Glass Composer Bar */}
+        <div className="p-4 pt-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSend();
+            }}
+            className="flex items-end gap-2.5 rounded-3xl border border-white/[0.1] bg-white/[0.05] p-2.5 pl-4 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_12px_32px_-8px_rgba(0,0,0,0.65)] transition-colors focus-within:border-emerald-400/40"
+          >
             <textarea
               rows={2}
               value={input}
@@ -301,25 +301,21 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
                   void handleSend();
                 }
               }}
-              placeholder={
-                grounded
-                  ? "Ask a grounded tactical question (Enter to send, Shift+Enter for newline)..."
-                  : "Ask local Qwen3 1.7B..."
-              }
+              placeholder={grounded ? t.chat.placeholderGrounded : t.chat.placeholderGeneral}
               maxLength={4000}
-              className="flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
+              className="flex-1 resize-none bg-transparent py-1.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              aria-label="Send message"
-              className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+              aria-label={t.chat.sendAria}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-emerald-400 px-4.5 text-xs font-semibold text-zinc-950 shadow-[0_0_20px_-4px_rgba(52,211,153,0.45)] transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:active:scale-100"
             >
-              <Send className="h-4 w-4" />
-              Send
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              {t.chat.send}
             </button>
-          </div>
-        </form>
+          </form>
+        </div>
       </section>
     </div>
   );

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, X } from "lucide-react";
 import { createAnalysisJob } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { JobResponse, VideoResponse } from "@/lib/types";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 
@@ -15,6 +16,7 @@ interface CreateJobModalProps {
 const IMGSZ_OPTIONS = [640, 960, 1280] as const;
 
 export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProps) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [sampleFps, setSampleFps] = useState(5);
   const [imgsz, setImgsz] = useState<number>(640);
@@ -67,25 +69,25 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
     >
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="studio-panel w-full max-w-lg rounded-2xl p-6 outline-none"
+        className="liquid-glass w-full max-w-lg rounded-3xl p-6 outline-none"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">Launch GPU CV Analysis Job</h2>
-            <p className="mt-0.5 font-mono text-xs text-slate-400">
-              {video.original_name} · {video.width}x{video.height} · {video.duration_s.toFixed(1)}s
+            <h2 className="text-base font-semibold text-zinc-100">Launch GPU CV Analysis Job</h2>
+            <p className="mt-0.5 font-mono text-xs text-zinc-400">
+              {video.original_name} · {video.width}×{video.height} · {video.duration_s.toFixed(1)}s
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded-full p-1.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -94,7 +96,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
         <form onSubmit={handleSubmit} className="mt-5 space-y-4 text-xs">
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block space-y-1.5">
-              <span className="font-medium text-slate-300">Sample FPS (0.5 – 15)</span>
+              <span className="font-medium text-zinc-300">Sample FPS (0.5 – 15)</span>
               <input
                 type="number"
                 min={0.5}
@@ -102,18 +104,18 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
                 step={0.5}
                 value={sampleFps}
                 onChange={(e) => setSampleFps(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                className="liquid-input w-full rounded-2xl px-3.5 py-2 font-mono text-zinc-100"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="font-medium text-slate-300">
+              <span className="font-medium text-zinc-300">
                 YOLO Resolution (<code className="font-mono text-emerald-300">imgsz</code>)
               </span>
               <select
                 value={imgsz}
                 onChange={(e) => setImgsz(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                className="liquid-input w-full rounded-2xl px-3.5 py-2 font-mono text-zinc-100"
               >
                 {IMGSZ_OPTIONS.map((sz) => (
                   <option key={sz} value={sz}>
@@ -129,7 +131,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
             </label>
 
             <label className="block space-y-1.5">
-              <span className="font-medium text-slate-300">Player Confidence (0.05 – 0.95)</span>
+              <span className="font-medium text-zinc-300">Player Confidence (0.05 – 0.95)</span>
               <input
                 type="number"
                 min={0.05}
@@ -137,12 +139,12 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
                 step={0.05}
                 value={playerConf}
                 onChange={(e) => setPlayerConf(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                className="liquid-input w-full rounded-2xl px-3.5 py-2 font-mono text-zinc-100"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="font-medium text-slate-300">Ball Confidence (0.05 – 0.95)</span>
+              <span className="font-medium text-zinc-300">Ball Confidence (0.05 – 0.95)</span>
               <input
                 type="number"
                 min={0.05}
@@ -150,43 +152,42 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
                 step={0.05}
                 value={ballConf}
                 onChange={(e) => setBallConf(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+                className="liquid-input w-full rounded-2xl px-3.5 py-2 font-mono text-zinc-100"
               />
             </label>
           </div>
 
-          <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+          <label className="liquid-inset flex items-start gap-3 rounded-2xl p-3.5">
             <input
               type="checkbox"
               checked={unloadOllama}
               onChange={(e) => setUnloadOllama(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-slate-600 accent-emerald-500"
+              className="mt-0.5 h-4 w-4 rounded accent-emerald-400"
             />
             <span>
-              <span className="font-medium text-slate-200">
+              <span className="font-medium text-zinc-200">
                 Unload Ollama before CV worker (recommended for 6 GB VRAM)
               </span>
-              <span className="mt-0.5 block text-[11px] text-slate-400">
-                Calls Ollama <code className="font-mono text-slate-200">keep_alive=0</code> before
-                spawning the isolated YOLO11n subprocess.
+              <span className="mt-0.5 block text-[11px] text-zinc-400">
+                Releases LLM VRAM automatically before spawning the YOLO11n worker.
               </span>
             </span>
           </label>
 
           {error ? <ErrorBanner title="Job submission failed" message={error} /> : null}
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 font-medium text-slate-300 hover:bg-slate-800"
+              className="rounded-full border border-white/[0.08] bg-white/[0.05] px-4 py-2 font-medium text-zinc-300 transition hover:bg-white/[0.1]"
             >
-              Cancel
+              {t.common.cancel}
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-5 py-2 font-semibold text-zinc-950 transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 motion-reduce:active:scale-100"
             >
               <Play className="h-3.5 w-3.5" />
               {submitting ? "Queuing..." : "Start CV Job"}

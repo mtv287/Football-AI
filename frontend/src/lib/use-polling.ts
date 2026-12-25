@@ -22,12 +22,18 @@ export function usePolling<T>(
   });
 
   const controllerRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
   const enabled = options.enabled !== false;
 
   const refresh = useCallback(async (showSpinner = false) => {
+    // Background interval ticks never abort an already in-flight probe (e.g. offline Ollama TCP timeout).
+    if (!showSpinner && inFlightRef.current) {
+      return;
+    }
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
+    inFlightRef.current = true;
 
     if (showSpinner) {
       setLoading(true);
@@ -46,6 +52,9 @@ export function usePolling<T>(
         setError(err instanceof Error ? err : new Error("Unexpected error"));
       }
     } finally {
+      if (controllerRef.current === controller) {
+        inFlightRef.current = false;
+      }
       if (!controller.signal.aborted) {
         setLoading(false);
       }
@@ -55,14 +64,17 @@ export function usePolling<T>(
   useEffect(() => {
     if (!enabled) {
       setLoading(false);
+      inFlightRef.current = false;
       return () => {
         controllerRef.current?.abort();
+        inFlightRef.current = false;
       };
     }
     void refresh(true);
     if (!options.intervalMs || options.intervalMs <= 0) {
       return () => {
         controllerRef.current?.abort();
+        inFlightRef.current = false;
       };
     }
     const timer = window.setInterval(() => {
@@ -74,6 +86,7 @@ export function usePolling<T>(
     return () => {
       window.clearInterval(timer);
       controllerRef.current?.abort();
+      inFlightRef.current = false;
     };
   }, [enabled, options.intervalMs, refresh]);
 

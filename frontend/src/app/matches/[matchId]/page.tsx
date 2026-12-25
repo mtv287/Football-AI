@@ -115,11 +115,11 @@ export default function MatchCenterPage() {
   const safeSourceUrl = match ? toSafeExternalUrl(match.source_url) : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/football"
-          className="inline-flex items-center gap-1 font-mono text-xs text-slate-400 hover:text-emerald-300"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 transition hover:text-zinc-100"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Football Data Hub
         </Link>
@@ -130,23 +130,23 @@ export default function MatchCenterPage() {
               type="button"
               disabled={generating}
               onClick={() => void handleGenerateReport(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.1] disabled:opacity-50"
             >
               <FileText className="h-3.5 w-3.5" />
-              {generating ? "Building..." : "Generate Structured Report"}
+              {generating ? "Building..." : "Structured Report"}
             </button>
             <button
               type="button"
               disabled={generating}
               onClick={() => void handleGenerateReport(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.08] px-4 py-2 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.14] disabled:opacity-50"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              Report + Qwen3 Narrative
+              <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+              Report + AI Summary
             </button>
             <Link
               href={`/chat?match_id=${encodeURIComponent(match.id)}`}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300"
             >
               <Bot className="h-3.5 w-3.5" />
               Ask AI About Match
@@ -160,12 +160,12 @@ export default function MatchCenterPage() {
       ) : null}
 
       {loading && !match ? (
-        <p className="py-12 text-center font-mono text-xs text-slate-400">Loading match...</p>
+        <p className="py-12 text-center text-xs text-zinc-400">Loading match...</p>
       ) : match ? (
         <>
-          <section className="studio-panel tactical-grid rounded-2xl p-6 text-center">
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <span className="font-mono text-xs text-emerald-300">
+          <section className="liquid-glass rounded-3xl p-8 text-center">
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <span className="text-xs font-medium text-zinc-300">
                 {match.league_name} · {match.season}
                 {match.matchday ? ` · ${match.matchday}` : ""}
               </span>
@@ -173,23 +173,23 @@ export default function MatchCenterPage() {
               <ProvenanceBadge tag="measured" compact />
             </div>
 
-            <div className="mt-5 grid items-center gap-4 md:grid-cols-3">
+            <div className="mt-6 grid items-center gap-5 md:grid-cols-3">
               <div className="md:text-right">
                 <Link
                   href={`/teams/${encodeURIComponent(match.home_team_id)}`}
-                  className="text-xl font-bold text-slate-50 hover:text-emerald-300 sm:text-2xl"
+                  className="text-2xl font-semibold tracking-tight text-zinc-50 transition hover:text-emerald-300"
                 >
                   {match.home_team_name}
                 </Link>
-                <p className="mt-1 font-mono text-[11px] uppercase text-slate-400">Home</p>
+                <p className="mt-1 text-[11px] uppercase tracking-wider text-zinc-400">Home</p>
               </div>
 
               <div className="flex flex-col items-center">
-                <p className="rounded-2xl border border-emerald-500/35 bg-slate-950/90 px-6 py-3 font-mono text-3xl font-bold tracking-wider text-emerald-300 tabular-nums">
+                <p className="liquid-inset rounded-3xl px-7 py-3.5 text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">
                   {formatScore(match.home_score, match.away_score)}
                 </p>
                 {match.ht_home_score !== null && match.ht_away_score !== null ? (
-                  <span className="mt-1.5 font-mono text-xs text-slate-400 tabular-nums">
+                  <span className="mt-2 text-xs text-zinc-400 tabular-nums">
                     HT {match.ht_home_score} – {match.ht_away_score}
                   </span>
                 ) : null}
@@ -198,15 +198,15 @@ export default function MatchCenterPage() {
               <div className="md:text-left">
                 <Link
                   href={`/teams/${encodeURIComponent(match.away_team_id)}`}
-                  className="text-xl font-bold text-slate-50 hover:text-emerald-300 sm:text-2xl"
+                  className="text-2xl font-semibold tracking-tight text-zinc-50 transition hover:text-emerald-300"
                 >
                   {match.away_team_name}
                 </Link>
-                <p className="mt-1 font-mono text-[11px] uppercase text-slate-400">Away</p>
+                <p className="mt-1 text-[11px] uppercase tracking-wider text-zinc-400">Away</p>
               </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-4 border-t border-slate-800/80 pt-3 font-mono text-[11px] text-slate-400">
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-4 border-t border-white/[0.06] pt-4 text-xs text-zinc-400">
               <span>Kickoff: {formatDateTime(match.kickoff_utc)}</span>
               {match.venue ? <span>Venue: {match.venue}</span> : null}
               {match.referee ? <span>Referee: {match.referee}</span> : null}
@@ -216,7 +216,7 @@ export default function MatchCenterPage() {
                   href={safeSourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-sky-400 hover:underline"
+                  className="inline-flex items-center gap-1 text-zinc-200 hover:underline"
                 >
                   Upstream <ExternalLink className="h-3 w-3" />
                 </a>
@@ -229,9 +229,9 @@ export default function MatchCenterPage() {
               { label: "Home Team Analytics", data: homeAnalytics },
               { label: "Away Team Analytics", data: awayAnalytics },
             ].map(({ label, data: ta }) => (
-              <div key={label} className="studio-panel rounded-2xl p-5 space-y-3">
+              <div key={label} className="liquid-glass rounded-3xl p-6 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-100">
+                  <h2 className="text-sm font-semibold text-zinc-100">
                     {ta ? ta.team.name : label}
                   </h2>
                   <ProvenanceBadge tag="computed" compact />
@@ -239,71 +239,81 @@ export default function MatchCenterPage() {
                 {ta ? (
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-mono text-slate-400">
+                      <span className="text-zinc-400 tabular-nums">
                         {ta.overall.won}W-{ta.overall.drawn}D-{ta.overall.lost}L ({ta.overall.points}{" "}
                         pts · {formatNumber(ta.overall.ppg, 2)} PPG)
                       </span>
                       <FormPills form={ta.form_string} />
                     </div>
-                    <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-                        <span className="text-slate-500">GF / GA</span>
-                        <p className="mt-0.5 text-slate-100">
+                    <div className="grid grid-cols-3 gap-3 text-xs tabular-nums">
+                      <div className="liquid-inset rounded-2xl p-3">
+                        <span className="text-zinc-400">GF / GA</span>
+                        <p className="mt-1 text-base font-semibold text-zinc-100">
                           {ta.overall.goals_for} / {ta.overall.goals_against}
                         </p>
                       </div>
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-                        <span className="text-slate-500">Clean Sheets</span>
-                        <p className="mt-0.5 text-emerald-300">{ta.overall.clean_sheets}</p>
+                      <div className="liquid-inset rounded-2xl p-3">
+                        <span className="text-zinc-400">Clean Sheets</span>
+                        <p className="mt-1 text-base font-semibold text-emerald-300">
+                          {ta.overall.clean_sheets}
+                        </p>
                       </div>
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-                        <span className="text-slate-500">Unbeaten</span>
-                        <p className="mt-0.5 text-sky-300">{ta.unbeaten_streak}</p>
+                      <div className="liquid-inset rounded-2xl p-3">
+                        <span className="text-zinc-400">Unbeaten</span>
+                        <p className="mt-1 text-base font-semibold text-zinc-100">
+                          {ta.unbeaten_streak}
+                        </p>
                       </div>
                     </div>
                   </>
                 ) : (
-                  <p className="text-xs text-slate-400">No league analytics available.</p>
+                  <p className="text-xs text-zinc-400">No league analytics available.</p>
                 )}
               </div>
             ))}
           </section>
 
           {h2h && h2h.finished_matches > 0 ? (
-            <section className="studio-panel rounded-2xl p-5 space-y-3">
+            <section className="liquid-glass rounded-3xl p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-100">
-                  Head-to-Head ({h2h.finished_matches} finished matches · {h2h.source_name})
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  Head-to-Head ({h2h.finished_matches} finished · {h2h.source_name})
                 </h2>
                 <ProvenanceBadge tag="computed" compact />
               </div>
-              <div className="grid grid-cols-3 gap-3 text-center font-mono tabular-nums">
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <p className="text-xs text-slate-400">{h2h.team_a.name}</p>
-                  <p className="mt-1 text-2xl font-bold text-emerald-300">{h2h.team_a_wins}</p>
-                  <p className="text-[11px] text-slate-500">{h2h.team_a_goals} goals</p>
+              <div className="grid grid-cols-3 gap-4 text-center tabular-nums">
+                <div className="liquid-inset rounded-2xl p-4">
+                  <p className="text-xs text-zinc-400">{h2h.team_a.name}</p>
+                  <p className="mt-1 text-3xl font-semibold tracking-tight text-zinc-50">
+                    {h2h.team_a_wins}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">{h2h.team_a_goals} goals</p>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <p className="text-xs text-slate-400">Draws</p>
-                  <p className="mt-1 text-2xl font-bold text-amber-300">{h2h.draws}</p>
+                <div className="liquid-inset rounded-2xl p-4">
+                  <p className="text-xs text-zinc-400">Draws</p>
+                  <p className="mt-1 text-3xl font-semibold tracking-tight text-zinc-300">
+                    {h2h.draws}
+                  </p>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <p className="text-xs text-slate-400">{h2h.team_b.name}</p>
-                  <p className="mt-1 text-2xl font-bold text-sky-300">{h2h.team_b_wins}</p>
-                  <p className="text-[11px] text-slate-500">{h2h.team_b_goals} goals</p>
+                <div className="liquid-inset rounded-2xl p-4">
+                  <p className="text-xs text-zinc-400">{h2h.team_b.name}</p>
+                  <p className="mt-1 text-3xl font-semibold tracking-tight text-zinc-50">
+                    {h2h.team_b_wins}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">{h2h.team_b_goals} goals</p>
                 </div>
               </div>
             </section>
           ) : null}
 
           <section className="space-y-4">
-            <h2 className="text-sm font-semibold text-slate-100">
+            <h2 className="text-sm font-semibold text-zinc-100">
               Match &amp; Combined Reports ({reports.length})
             </h2>
             {reports.length === 0 ? (
-              <div className="studio-panel rounded-2xl p-5 text-xs text-slate-400">
-                No reports persisted for this match yet. Use &ldquo;Generate Structured Report&rdquo;
-                above (instant deterministic JSON) or include a local Qwen3 narrative.
+              <div className="liquid-glass rounded-3xl p-6 text-xs text-zinc-400">
+                No reports persisted for this match yet. Use &ldquo;Structured Report&rdquo; above
+                or include an AI summary.
               </div>
             ) : (
               reports.map((rep) => (

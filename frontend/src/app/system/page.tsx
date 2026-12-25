@@ -1,16 +1,18 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Cpu, Database, Flame, HardDrive, RefreshCw, Server } from "lucide-react";
+import { Boxes, Cpu, Database, Flame, HardDrive, RefreshCw, Server } from "lucide-react";
 import { getDiagnostics, getHealth, rebuildRagIndex } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { IndexRebuildSummary } from "@/lib/types";
 import { usePolling } from "@/lib/use-polling";
+import { DetailsDrawer } from "@/components/ui/DetailsDrawer";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
 export default function SystemTelemetryPage() {
+  const { t } = useI18n();
   const [rebuilding, setRebuilding] = useState(false);
   const [rebuildResult, setRebuildResult] = useState<IndexRebuildSummary | null>(null);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
@@ -20,7 +22,7 @@ export default function SystemTelemetryPage() {
     return { health, diagnostics };
   }, []);
 
-  const { data, error, loading, refresh } = usePolling(loadSystem, { intervalMs: 5_000 });
+  const { data, error, loading, refresh } = usePolling(loadSystem, { intervalMs: 8_000 });
 
   const handleRebuild = async () => {
     setRebuilding(true);
@@ -37,33 +39,45 @@ export default function SystemTelemetryPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-8">
+      {/* Minimal Canvas Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-50">
-              System &amp; Hardware Diagnostics
-            </h1>
-            <ProvenanceBadge tag="measured" compact />
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Live local telemetry polled every 5s from NVML, psutil, Ollama, worker queues, and
-            SQLite FTS5/vector storage.
+          <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">
+            {t.system.title}
+          </h1>
+          <p className="mt-1.5 text-sm text-zinc-400">
+            {t.system.subtitle}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void refresh(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/40"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh Now
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {data ? (
+            <DetailsDrawer>
+              <p>{t.system.detailsSummary}</p>
+              <p className="mt-1.5 font-mono text-[11px] text-zinc-400">
+                API v{data.health.version} ({data.health.status}) · Driver{" "}
+                {data.diagnostics.gpu.driver_version ?? "—"} · SQLite schema v
+                {data.diagnostics.intelligence.schema_version} (WAL + FTS5) · FastAPI RSS{" "}
+                {data.diagnostics.system.process_rss_mb.toFixed(1)} MB
+              </p>
+            </DetailsDrawer>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void refresh(true)}
+            className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.08] active:scale-[0.98] motion-reduce:active:scale-100"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+            />
+            {t.system.refreshNow}
+          </button>
+        </div>
       </div>
 
       {error ? (
         <ErrorBanner
-          title="Diagnostics unavailable"
+          title={t.system.errorTitle}
           message={error.message}
           onRetry={() => void refresh(true)}
         />
@@ -71,273 +85,263 @@ export default function SystemTelemetryPage() {
 
       {data ? (
         <>
-          {/* GPU & System Row */}
+          {/* GPU & Host Row */}
           <div className="grid gap-6 lg:grid-cols-2">
-            <section className="studio-panel rounded-2xl p-5 space-y-4">
+            {/* GPU Widget */}
+            <section className="liquid-glass rounded-3xl p-6 space-y-5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Cpu className="h-4 w-4 text-emerald-400" />
-                  <h2 className="text-sm font-semibold text-slate-100">GPU / NVML Telemetry</h2>
+                <div className="flex items-center gap-2.5">
+                  <Cpu className="h-4 w-4 text-zinc-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">{t.system.gpuTitle}</h2>
                 </div>
-                <span className="font-mono text-xs text-slate-400">
-                  Driver {data.diagnostics.gpu.driver_version ?? "—"}
-                </span>
+                {data.diagnostics.gpu.available ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
+                    NVML
+                  </span>
+                ) : null}
               </div>
+
               {data.diagnostics.gpu.available && data.diagnostics.gpu.devices.length > 0 ? (
                 data.diagnostics.gpu.devices.map((dev) => {
                   const pct = (dev.vram_used_mb / Math.max(1, dev.vram_total_mb)) * 100;
                   return (
-                    <div
-                      key={dev.index}
-                      className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-mono text-sm font-semibold text-slate-100">
-                          GPU {dev.index}: {dev.name}
-                        </p>
-                        <span className="font-mono text-xs text-emerald-300 tabular-nums">
-                          {dev.temperature_c !== null ? `${dev.temperature_c}°C` : "—"} ·{" "}
-                          {dev.utilization_percent}% load
-                        </span>
+                    <div key={dev.index} className="space-y-4">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <div>
+                          <p className="text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">
+                            {dev.vram_used_mb.toLocaleString("en-US")}{" "}
+                            <span className="text-base font-normal text-zinc-400">
+                              / {dev.vram_total_mb.toLocaleString("en-US")} MiB
+                            </span>
+                          </p>
+                          <p className="mt-1 text-xs text-zinc-400">{dev.name}</p>
+                        </div>
+                        <div className="text-right text-xs text-zinc-400 tabular-nums">
+                          <p className="text-zinc-200 font-medium">
+                            {dev.utilization_percent}% ·{" "}
+                            {dev.temperature_c !== null ? `${dev.temperature_c}°C` : "—"}
+                          </p>
+                          <p>{t.home.free}: {dev.vram_free_mb.toLocaleString("en-US")} MiB</p>
+                        </div>
                       </div>
                       <ProgressBar
                         value={pct}
-                        tone={pct > 85 ? "rose" : pct > 65 ? "amber" : "emerald"}
+                        tone={pct > 85 ? "rose" : pct > 70 ? "amber" : "emerald"}
                         label={`${dev.name} VRAM`}
                       />
-                      <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
-                        <div>
-                          <span className="text-slate-500">Used</span>
-                          <p className="text-slate-100">{dev.vram_used_mb} MiB</p>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">Free</span>
-                          <p className="text-emerald-300">{dev.vram_free_mb} MiB</p>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">Total</span>
-                          <p className="text-slate-300">{dev.vram_total_mb} MiB</p>
-                        </div>
-                      </div>
                     </div>
                   );
                 })
               ) : (
-                <p className="text-xs text-amber-300">
-                  {data.diagnostics.gpu.error ?? "No NVML GPU device detected."}
+                <p className="rounded-2xl border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+                  {data.diagnostics.gpu.error ?? t.system.noGpu}
                 </p>
               )}
             </section>
 
-            <section className="studio-panel rounded-2xl p-5 space-y-4">
+            {/* Host CPU & Memory Widget */}
+            <section className="liquid-glass rounded-3xl p-6 space-y-5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <HardDrive className="h-4 w-4 text-sky-400" />
-                  <h2 className="text-sm font-semibold text-slate-100">Host CPU &amp; Memory</h2>
+                <div className="flex items-center gap-2.5">
+                  <HardDrive className="h-4 w-4 text-zinc-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">{t.system.hostTitle}</h2>
                 </div>
-                <span className="font-mono text-xs text-emerald-300">
-                  API v{data.health.version} ({data.health.status})
+                <span className="text-xs text-zinc-400 tabular-nums">
+                  {data.diagnostics.system.cpu_logical_cores} {t.system.coresWord}
                 </span>
               </div>
-              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                <div>
-                  <div className="mb-1 flex justify-between font-mono text-xs tabular-nums">
-                    <span className="text-slate-400">
-                      CPU ({data.diagnostics.system.cpu_logical_cores} logical cores)
-                    </span>
-                    <span className="text-slate-100">
-                      {data.diagnostics.system.cpu_percent.toFixed(1)}%
-                    </span>
-                  </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div className="liquid-inset rounded-2xl p-4 space-y-3">
+                  <span className="text-xs font-medium text-zinc-400">{t.system.cpuLabel}</span>
+                  <p className="text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">
+                    {data.diagnostics.system.cpu_percent.toFixed(1)}%
+                  </p>
                   <ProgressBar
                     value={data.diagnostics.system.cpu_percent}
-                    tone="sky"
+                    tone="emerald"
                     label="CPU utilization"
                   />
                 </div>
-                <div>
-                  <div className="mb-1 flex justify-between font-mono text-xs tabular-nums">
-                    <span className="text-slate-400">System RAM</span>
-                    <span className="text-slate-100">
-                      {data.diagnostics.system.ram_used_mb.toLocaleString("en-US")} /{" "}
-                      {data.diagnostics.system.ram_total_mb.toLocaleString("en-US")} MiB (
-                      {data.diagnostics.system.ram_percent.toFixed(1)}%)
+
+                <div className="liquid-inset rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+                    <span className="font-medium">{t.system.ramLabel}</span>
+                    <span className="tabular-nums">
+                      {(data.diagnostics.system.ram_used_mb / 1024).toFixed(1)} /{" "}
+                      {(data.diagnostics.system.ram_total_mb / 1024).toFixed(1)} GiB
                     </span>
                   </div>
+                  <p className="text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">
+                    {data.diagnostics.system.ram_percent.toFixed(1)}%
+                  </p>
                   <ProgressBar
                     value={data.diagnostics.system.ram_percent}
                     tone={data.diagnostics.system.ram_percent > 85 ? "amber" : "emerald"}
                     label="System RAM usage"
                   />
                 </div>
-                <div className="flex items-center justify-between border-t border-slate-800 pt-2.5 font-mono text-xs text-slate-400 tabular-nums">
-                  <span>FastAPI Process RSS (zero torch)</span>
-                  <span className="text-emerald-300">
-                    {data.diagnostics.system.process_rss_mb.toFixed(1)} MB
-                  </span>
-                </div>
               </div>
             </section>
           </div>
 
-          {/* Ollama & Queues Row */}
+          {/* Ollama & Worker Queues Row */}
           <div className="grid gap-6 lg:grid-cols-2">
-            <section className="studio-panel rounded-2xl p-5 space-y-4">
+            {/* Local Ollama Widget */}
+            <section className="liquid-glass rounded-3xl p-6 space-y-5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Flame className="h-4 w-4 text-amber-400" />
-                  <h2 className="text-sm font-semibold text-slate-100">Local Ollama Service</h2>
+                <div className="flex items-center gap-2.5">
+                  <Flame
+                    className={`h-4 w-4 ${
+                      data.diagnostics.ollama.reachable ? "text-zinc-400" : "text-rose-400"
+                    }`}
+                  />
+                  <h2 className="text-sm font-semibold text-zinc-100">{t.system.ollamaTitle}</h2>
                 </div>
                 <StatusBadge status={data.diagnostics.ollama.reachable ? "ready" : "failed"} />
               </div>
-              <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 font-mono text-xs">
+
+              <div className="flex flex-wrap items-baseline justify-between gap-3">
                 <div>
-                  <dt className="text-slate-500">Endpoint</dt>
-                  <dd className="mt-0.5 text-slate-200">{data.diagnostics.ollama.base_url}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate-500">Configured Model</dt>
-                  <dd className="mt-0.5 text-emerald-300">
+                  <p className="text-3xl font-semibold tracking-tight text-zinc-50">
                     {data.diagnostics.ollama.configured_model}
-                  </dd>
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    {data.diagnostics.ollama.reachable
+                      ? `v${data.diagnostics.ollama.version ?? "—"} · ${data.diagnostics.ollama.base_url}`
+                      : t.system.ollamaUnreachable}
+                  </p>
                 </div>
-                <div>
-                  <dt className="text-slate-500">Ollama Version</dt>
-                  <dd className="mt-0.5 text-slate-200">
-                    {data.diagnostics.ollama.version ?? "—"}
-                  </dd>
+                <div className="text-right text-xs text-zinc-400 tabular-nums">
+                  <span>{t.system.loadedModels}</span>
+                  <p className="mt-0.5 text-lg font-semibold text-zinc-100">
+                    {data.diagnostics.ollama.running_models.length}
+                  </p>
                 </div>
-                <div>
-                  <dt className="text-slate-500">Loaded in VRAM</dt>
-                  <dd className="mt-0.5 text-slate-200">
-                    {data.diagnostics.ollama.running_models.length} model(s)
-                  </dd>
-                </div>
-              </dl>
+              </div>
+
               {data.diagnostics.ollama.running_models.length > 0 ? (
                 <div className="space-y-2">
                   {data.diagnostics.ollama.running_models.map((m, idx) => (
                     <div
                       key={`${m.name ?? "model"}-${idx}`}
-                      className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 font-mono text-xs"
+                      className="liquid-inset flex items-center justify-between rounded-2xl px-4 py-2.5 text-xs"
                     >
-                      <span className="text-slate-100">{m.name ?? "unknown"}</span>
-                      <span className="text-emerald-300 tabular-nums">{m.size_vram_mb} MiB VRAM</span>
+                      <span className="font-medium text-zinc-100">{m.name ?? "unknown"}</span>
+                      <span className="text-emerald-300 tabular-nums">
+                        {m.size_vram_mb} MiB VRAM
+                      </span>
                     </div>
                   ))}
                 </div>
-              ) : null}
-              {data.diagnostics.ollama.error ? (
-                <p className="text-xs text-rose-300">{data.diagnostics.ollama.error}</p>
+              ) : (
+                <p className="text-xs text-zinc-400">{t.system.noLoadedModels}</p>
+              )}
+
+              {!data.diagnostics.ollama.reachable && data.diagnostics.ollama.error ? (
+                <p className="rounded-2xl border border-rose-400/20 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+                  {data.diagnostics.ollama.error}
+                </p>
               ) : null}
             </section>
 
-            <section className="studio-panel rounded-2xl p-5 space-y-4">
-              <div className="flex items-center gap-2">
-                <Server className="h-4 w-4 text-violet-400" />
-                <h2 className="text-sm font-semibold text-slate-100">
-                  Bounded Concurrency Queues
-                </h2>
-              </div>
-              <div className="space-y-3">
-                {Object.values(data.diagnostics.queues).map((q) => (
-                  <div
-                    key={q.name}
-                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 font-mono text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold uppercase text-slate-200">{q.name}</p>
-                      <p className="text-[11px] text-slate-400">
-                        Max concurrent: {q.max_concurrent} · Queue cap: {q.max_waiting}
-                      </p>
-                    </div>
-                    <div className="text-right tabular-nums">
-                      <p className="text-emerald-300">Active: {q.active}</p>
-                      <p className="text-slate-400">Waiting: {q.waiting}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
-
-          {/* Intelligence RAG Index & Runtime Versions */}
-          <div className="grid gap-6 lg:grid-cols-2">
-            <section className="studio-panel rounded-2xl p-5 space-y-4">
+            {/* Worker Queues & Knowledge Index Widget */}
+            <section className="liquid-glass rounded-3xl p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Database className="h-4 w-4 text-sky-400" />
-                  <h2 className="text-sm font-semibold text-slate-100">
-                    Intelligence &amp; Hybrid RAG Index
-                  </h2>
+                <div className="flex items-center gap-2.5">
+                  <Database className="h-4 w-4 text-zinc-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">{t.system.ragTitle}</h2>
                 </div>
                 <button
                   type="button"
                   disabled={rebuilding}
                   onClick={() => void handleRebuild()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 motion-reduce:active:scale-100"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${rebuilding ? "animate-spin" : ""}`} />
-                  {rebuilding ? "Rebuilding..." : "Rebuild Index"}
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${rebuilding ? "animate-spin motion-reduce:animate-none" : ""}`}
+                  />
+                  {rebuilding ? t.system.rebuildingBtn : t.system.rebuildBtn}
                 </button>
               </div>
-              <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 font-mono text-xs tabular-nums">
-                <div>
-                  <dt className="text-slate-500">SQLite Schema</dt>
-                  <dd className="mt-0.5 text-slate-200">
-                    v{data.diagnostics.intelligence.schema_version} (WAL + FTS5)
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate-500">Embedding Backend</dt>
-                  <dd className="mt-0.5 text-sky-300">
-                    {data.diagnostics.intelligence.embedding.backend} (
-                    {data.diagnostics.intelligence.embedding.dims}d)
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate-500">Indexed Documents</dt>
-                  <dd className="mt-0.5 text-slate-100">
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="liquid-inset rounded-2xl p-4">
+                  <span className="text-xs text-zinc-400">{t.system.indexedDocs}</span>
+                  <p className="mt-1.5 text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">
                     {data.diagnostics.intelligence.rag_documents.toLocaleString("en-US")}
-                  </dd>
+                  </p>
                 </div>
-                <div>
-                  <dt className="text-slate-500">CPU Vectors</dt>
-                  <dd className="mt-0.5 text-slate-100">
+                <div className="liquid-inset rounded-2xl p-4">
+                  <span className="text-xs text-zinc-400">{t.system.cpuVectors}</span>
+                  <p className="mt-1.5 text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">
                     {data.diagnostics.intelligence.rag_embeddings.toLocaleString("en-US")}
-                  </dd>
+                  </p>
                 </div>
-              </dl>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+                  <Server className="h-3.5 w-3.5" />
+                  <span>{t.system.queuesTitle}</span>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  {Object.values(data.diagnostics.queues).map((q) => (
+                    <div
+                      key={q.name}
+                      className="liquid-inset flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs tabular-nums"
+                    >
+                      <span className="font-medium uppercase text-zinc-300">{q.name}</span>
+                      <span className="text-zinc-400">
+                        <strong className="text-zinc-100">{q.active}</strong>/{q.max_concurrent} ·{" "}
+                        {q.waiting}w
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               {rebuildError ? <ErrorBanner title="Rebuild failed" message={rebuildError} /> : null}
               {rebuildResult ? (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-3 font-mono text-xs text-emerald-200">
-                  Index rebuilt: {rebuildResult.total_documents} total docs (
-                  +{rebuildResult.documents_upserted} upserted, -{rebuildResult.documents_deleted}{" "}
-                  deleted, {rebuildResult.embeddings_upserted} embeddings on{" "}
-                  {rebuildResult.embedding_model_id}).
+                <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.08] px-4 py-2.5 text-xs text-emerald-200 tabular-nums">
+                  Rebuilt {rebuildResult.total_documents} docs (+{rebuildResult.documents_upserted} / -
+                  {rebuildResult.documents_deleted}, {rebuildResult.embeddings_upserted} vectors).
                 </div>
               ) : null}
             </section>
-
-            <section className="studio-panel rounded-2xl p-5">
-              <h2 className="text-sm font-semibold text-slate-100">Backend Runtime Metadata</h2>
-              <p className="mt-1 text-xs text-slate-400">
-                Read from package metadata (PyTorch is never imported inside FastAPI).
-              </p>
-              <div className="mt-3 grid grid-cols-2 gap-2.5 font-mono text-xs">
-                {Object.entries(data.diagnostics.runtime).map(([pkg, ver]) => (
-                  <div
-                    key={pkg}
-                    className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2"
-                  >
-                    <span className="text-slate-400">{pkg}</span>
-                    <span className="text-slate-100">{ver ?? "—"}</span>
-                  </div>
-                ))}
-              </div>
-            </section>
           </div>
+
+          {/* Compact Icon-Based Backend Runtime Row */}
+          <section className="liquid-glass flex flex-wrap items-center justify-between gap-4 rounded-3xl px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <Boxes className="h-4 w-4 text-emerald-300" />
+              <h2 className="text-xs font-semibold text-zinc-200">{t.system.runtimeTitle}</h2>
+              <span className="text-xs text-zinc-400">· {t.system.runtimeHint}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {Object.entries(data.diagnostics.runtime).map(([pkg, ver]) => (
+                <span
+                  key={pkg}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 font-mono text-[11px] text-zinc-300 tabular-nums"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400/80" />
+                  <span className="text-zinc-400">{pkg}</span>
+                  <span className="text-zinc-100">{ver ?? "—"}</span>
+                </span>
+              ))}
+            </div>
+          </section>
         </>
+      ) : loading ? (
+        <div className="grid gap-6 lg:grid-cols-2" aria-busy="true">
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className="liquid-glass h-48 animate-pulse rounded-3xl p-6 motion-reduce:animate-none"
+            />
+          ))}
+        </div>
       ) : null}
     </div>
   );

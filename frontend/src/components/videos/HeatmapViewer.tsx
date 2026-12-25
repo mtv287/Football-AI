@@ -112,30 +112,29 @@ export function HeatmapViewer({
   const panelId = `heatmap-panel-${jobId}`;
 
   return (
-    <section className="studio-panel rounded-2xl p-5 space-y-4">
+    <section className="liquid-glass rounded-3xl p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-100">Spatial Density Heatmap</h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-sm font-semibold text-zinc-100">Spatial Density Heatmap</h2>
             <ProvenanceBadge tag="estimated" compact />
-            <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.05] px-2.5 py-0.5 font-mono text-[10px] text-zinc-300">
               {gridData?.coordinate_space ?? "image_normalized"}
             </span>
           </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Rendered in uncalibrated broadcast frame space (not top-down pitch meters). Each scope
-            is max-normalized independently — do not compare brightness across Team 0 vs Team 1.
+          <p className="mt-1 text-xs text-zinc-400">
+            Broadcast frame space (max-normalized per scope, not top-down pitch meters).
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+        <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-1 text-xs">
           <button
             type="button"
             onClick={() => setMode("png")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-all duration-200 ${
               mode === "png"
-                ? "bg-emerald-500/20 text-emerald-200"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <ImageIcon className="h-3.5 w-3.5" />
@@ -144,10 +143,10 @@ export function HeatmapViewer({
           <button
             type="button"
             onClick={() => setMode("grid")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-all duration-200 ${
               mode === "grid"
-                ? "bg-emerald-500/20 text-emerald-200"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Grid3X3 className="h-3.5 w-3.5" />
@@ -169,10 +168,10 @@ export function HeatmapViewer({
             tabIndex={scope === s ? 0 : -1}
             onKeyDown={(e) => handleTabKeyDown(e, idx)}
             onClick={() => setScope(s)}
-            className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-200 active:scale-[0.98] motion-reduce:active:scale-100 ${
               scope === s
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
-                : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                ? "border-white/[0.16] bg-white/[0.12] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                : "border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200"
             }`}
           >
             {labelForScope(s)}
@@ -186,10 +185,10 @@ export function HeatmapViewer({
         id={panelId}
         role="tabpanel"
         aria-labelledby={`heatmap-tab-${scope}`}
-        className="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-950"
+        className="liquid-inset relative overflow-hidden rounded-2xl"
       >
         {loading ? (
-          <div className="flex aspect-video items-center justify-center font-mono text-xs text-slate-400">
+          <div className="flex aspect-video items-center justify-center text-xs text-zinc-400">
             Loading {labelForScope(scope)} heatmap...
           </div>
         ) : mode === "png" && blobUrl ? (
@@ -201,7 +200,7 @@ export function HeatmapViewer({
         ) : mode === "grid" && gridData ? (
           <div className="p-4">
             <div
-              className="grid aspect-video w-full gap-[1px] overflow-hidden rounded-lg bg-slate-900 p-1"
+              className="grid aspect-video w-full gap-[1px] overflow-hidden rounded-xl bg-black/40 p-1"
               style={{
                 gridTemplateColumns: `repeat(${gridData.grid_w}, minmax(0, 1fr))`,
               }}
@@ -210,13 +209,13 @@ export function HeatmapViewer({
               {gridData.grid.flatMap((row, rIdx) =>
                 row.map((val, cIdx) => {
                   const clamped = Math.max(0, Math.min(1, val));
-                  const alpha = clamped > 0 ? 0.12 + clamped * 0.88 : 0.04;
+                  const alpha = clamped > 0 ? 0.14 + clamped * 0.86 : 0.04;
                   const color =
                     clamped > 0.72
-                      ? `rgba(251, 191, 36, ${alpha})`
+                      ? `rgba(52, 211, 153, ${alpha})`
                       : clamped > 0.35
                         ? `rgba(16, 185, 129, ${alpha})`
-                        : `rgba(56, 189, 248, ${alpha})`;
+                        : `rgba(255, 255, 255, ${clamped > 0 ? alpha * 0.35 : 0.03})`;
                   return (
                     <div
                       key={`${rIdx}-${cIdx}`}
@@ -230,7 +229,7 @@ export function HeatmapViewer({
             </div>
           </div>
         ) : (
-          <div className="flex aspect-video items-center justify-center gap-2 text-xs text-slate-400">
+          <div className="flex aspect-video items-center justify-center gap-2 text-xs text-zinc-400">
             <AlertCircle className="h-4 w-4" />
             No heatmap artifact available for this scope.
           </div>
@@ -238,11 +237,11 @@ export function HeatmapViewer({
       </div>
 
       {!loading && gridData ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
           <span>
-            Samples: <strong className="text-slate-200">{gridData.sample_count}</strong>
+            Samples: <strong className="text-zinc-200">{gridData.sample_count}</strong>
           </span>
-          <span>
+          <span className="font-mono text-[11px]">
             Grid: {gridData.grid_w} × {gridData.grid_h} · Scope: {gridData.scope}
           </span>
         </div>

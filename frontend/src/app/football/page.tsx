@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, Trophy } from "lucide-react";
 import { isAbortError, listLeagues, listMatches, listSources, listSyncRuns } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type {
   LeagueResponse,
   MatchResponse,
@@ -13,7 +14,6 @@ import type {
 } from "@/lib/types";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { MatchesTable } from "@/components/football/MatchesTable";
 import { SourcesSyncPanel } from "@/components/football/SourcesSyncPanel";
 import { StandingsTable } from "@/components/football/StandingsTable";
@@ -21,6 +21,7 @@ import { StandingsTable } from "@/components/football/StandingsTable";
 const MATCH_PAGE_SIZE = 25;
 
 export default function FootballDataHubPage() {
+  const { t } = useI18n();
   const [sources, setSources] = useState<SourceMetadataResponse[]>([]);
   const [runs, setRuns] = useState<SyncRunResponse[]>([]);
   const [leagues, setLeagues] = useState<LeagueResponse[]>([]);
@@ -128,28 +129,25 @@ export default function FootballDataHubPage() {
   }, [hasActiveSync, loadHub]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-50">
-              Football Data Hub &amp; Standings
-            </h1>
-            <ProvenanceBadge tag="measured" compact />
-            <ProvenanceBadge tag="computed" compact />
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Sync keyless open football feeds, compare upstream vs derived standings, and drill into
-            match centers and club analytics.
+          <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">
+            {t.football.title}
+          </h1>
+          <p className="mt-1.5 text-sm text-zinc-400">
+            {t.football.subtitle}
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadHub(false)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/40"
+          className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.08] active:scale-[0.98] motion-reduce:active:scale-100"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
+          <RefreshCw
+            className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+          />
+          {t.common.refresh}
         </button>
       </div>
 
@@ -165,9 +163,9 @@ export default function FootballDataHubPage() {
 
       {/* Synced Leagues Selector */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-100">
-            Synced Competitions ({leagues.length})
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-zinc-100">
+            {t.football.syncedCompetitions} ({leagues.length})
           </h2>
           {leagues.length > 0 ? (
             <div className="flex flex-wrap gap-2">
@@ -176,10 +174,10 @@ export default function FootballDataHubPage() {
                   key={lg.id}
                   type="button"
                   onClick={() => setSelectedLeague(lg)}
-                  className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-200 active:scale-[0.98] motion-reduce:active:scale-100 ${
                     selectedLeague?.id === lg.id
-                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
-                      : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                      ? "border-white/[0.16] bg-white/[0.12] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
+                      : "border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200"
                   }`}
                 >
                   {lg.name} ({lg.season}) ·{" "}
@@ -195,22 +193,21 @@ export default function FootballDataHubPage() {
         ) : (
           <EmptyState
             icon={<Trophy className="h-5 w-5" />}
-            title="No leagues synced yet"
-            description="Click 'Sync openfootball' or 'Sync statsbomb' above to populate real football leagues, teams, and matches into your local SQLite database."
+            title={t.football.noLeaguesTitle}
+            description={t.football.noLeaguesDesc}
           />
         )}
       </section>
 
       {/* Matches Browser */}
-      <section className="studio-panel rounded-2xl p-5 space-y-4">
+      <section className="liquid-glass rounded-3xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-slate-100">
-              Matches Browser ({matchPage.total.toLocaleString("en-US")})
+            <h2 className="text-sm font-semibold text-zinc-100">
+              {t.football.matchesBrowser} ({matchPage.total.toLocaleString("en-US")})
             </h2>
-            <p className="text-xs text-slate-400">
-              Click any scoreline to open the full Match Center (analytics, H2H &amp; tactical
-              reports).
+            <p className="mt-0.5 text-xs text-zinc-400">
+              {t.football.matchesHint}
             </p>
           </div>
           <div className="flex flex-wrap gap-2 text-xs">
@@ -218,9 +215,9 @@ export default function FootballDataHubPage() {
               aria-label="Filter matches by source"
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+              className="liquid-input rounded-2xl px-3.5 py-2 text-zinc-100"
             >
-              <option value="">All Sources</option>
+              <option value="">{t.football.allSources}</option>
               {sources.map((s) => (
                 <option key={s.name} value={s.name}>
                   {s.name}
@@ -231,9 +228,9 @@ export default function FootballDataHubPage() {
               aria-label="Filter matches by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as MatchStatus | "")}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+              className="liquid-input rounded-2xl px-3.5 py-2 text-zinc-100"
             >
-              <option value="">All Statuses</option>
+              <option value="">{t.football.allStatuses}</option>
               <option value="finished">Finished</option>
               <option value="scheduled">Scheduled</option>
               <option value="in_play">Live</option>

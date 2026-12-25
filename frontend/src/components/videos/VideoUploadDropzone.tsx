@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Film, UploadCloud } from "lucide-react";
 import { isAbortError, uploadVideo } from "@/lib/api";
 import { ALLOWED_VIDEO_EXTENSIONS, formatBytes, validateVideoFile } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import type { VideoResponse } from "@/lib/types";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -13,6 +14,7 @@ interface VideoUploadDropzoneProps {
 }
 
 export function VideoUploadDropzone({ onUploaded }: VideoUploadDropzoneProps) {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -81,21 +83,24 @@ export function VideoUploadDropzone({ onUploaded }: VideoUploadDropzoneProps) {
           if (uploading) return;
           void handleFile(e.dataTransfer.files[0]);
         }}
-        className={`studio-panel tactical-grid flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition ${
+        className={`liquid-glass flex flex-col items-center justify-center rounded-3xl p-10 text-center transition-all duration-200 ${
           dragging
-            ? "border-emerald-400 bg-emerald-500/10"
-            : "border-slate-700/80 hover:border-emerald-500/45"
+            ? "border-emerald-400/50 bg-emerald-400/[0.08]"
+            : "hover:bg-white/[0.06]"
         }`}
       >
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-300">
-          {uploading ? <Film className="h-6 w-6 animate-pulse" /> : <UploadCloud className="h-6 w-6" />}
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.06] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]">
+          {uploading ? (
+            <Film className="h-6 w-6 animate-pulse motion-reduce:animate-none" />
+          ) : (
+            <UploadCloud className="h-6 w-6" />
+          )}
         </div>
-        <h2 className="mt-3 text-sm font-semibold text-slate-100">
-          {uploading ? `Uploading ${selectedName ?? "video"}...` : "Drop match video clip here"}
+        <h2 className="mt-4 text-sm font-semibold text-zinc-100">
+          {uploading ? `Uploading ${selectedName ?? "video"}...` : t.videos.dropTitle}
         </h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Supported: {ALLOWED_VIDEO_EXTENSIONS.join(", ").toUpperCase()} · Up to 250 MB · Validated
-          server-side via magic bytes + ffprobe.
+        <p className="mt-1 text-xs text-zinc-400">
+          {ALLOWED_VIDEO_EXTENSIONS.join(", ").toUpperCase()} · Max 250 MB · Magic-byte &amp; ffprobe verified
         </p>
 
         <input
@@ -111,17 +116,17 @@ export function VideoUploadDropzone({ onUploaded }: VideoUploadDropzoneProps) {
           type="button"
           disabled={uploading}
           onClick={() => inputRef.current?.click()}
-          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+          className="mt-5 inline-flex items-center gap-2 rounded-full bg-emerald-400 px-5 py-2 text-xs font-semibold text-zinc-950 shadow-[0_0_24px_-4px_rgba(52,211,153,0.45)] transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 motion-reduce:active:scale-100"
         >
           <UploadCloud className="h-4 w-4" />
-          {uploading ? `Uploading (${progress}%)` : "Choose Video File"}
+          {uploading ? `Uploading (${progress}%)` : t.videos.chooseFile}
         </button>
 
         {uploading ? (
-          <div className="mt-4 w-full max-w-md space-y-2">
+          <div className="mt-5 w-full max-w-md space-y-2">
             <ProgressBar value={progress} tone="emerald" label="Video upload progress" />
             <div className="flex items-center justify-between gap-2">
-              <p className="font-mono text-[11px] text-slate-400 tabular-nums">
+              <p className="text-[11px] text-zinc-400 tabular-nums">
                 {progress < 100
                   ? `${progress}% transferred`
                   : "Running ffprobe & SHA-256 verification..."}
@@ -134,9 +139,9 @@ export function VideoUploadDropzone({ onUploaded }: VideoUploadDropzoneProps) {
                   setSelectedName(null);
                   setProgress(0);
                 }}
-                className="font-mono text-[11px] text-rose-300 hover:underline"
+                className="text-[11px] font-medium text-rose-300 hover:underline"
               >
-                Cancel
+                {t.common.cancel}
               </button>
             </div>
           </div>

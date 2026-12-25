@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
+import { resetLocaleForTests } from "@/lib/i18n";
 import { AppShell } from "../layout/AppShell";
 
 vi.mock("next/navigation", () => ({
@@ -15,6 +16,10 @@ vi.mock("@/lib/api", () => ({
 }));
 
 describe("AppShell and TelemetryStrip", () => {
+  afterEach(() => {
+    resetLocaleForTests("en");
+  });
+
   it("renders sidebar navigation and live VRAM / Ollama telemetry pills", async () => {
     vi.mocked(api.getDiagnostics).mockResolvedValueOnce({
       system: {
@@ -82,6 +87,7 @@ describe("AppShell and TelemetryStrip", () => {
     );
 
     expect(screen.getByText("Workspace Content")).toBeInTheDocument();
+    expect(screen.queryByText(/Local-First Guarantee/i)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Video & CV Lab/i })).toHaveAttribute(
       "aria-current",
       "page",
@@ -108,5 +114,15 @@ describe("AppShell and TelemetryStrip", () => {
     expect(screen.getByRole("dialog", { name: /Navigation menu/i })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: /Navigation menu/i })).not.toBeInTheDocument();
+
+    // Switch EN -> VI -> JA via segmented Liquid Glass switcher
+    await user.click(screen.getByRole("button", { name: "VI" }));
+    expect(screen.getByRole("link", { name: /Phòng Lab Video & CV/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "JA" }));
+    expect(screen.getByRole("link", { name: /映像・CVラボ/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "EN" }));
+    expect(screen.getByRole("link", { name: /Video & CV Lab/i })).toBeInTheDocument();
   });
 });

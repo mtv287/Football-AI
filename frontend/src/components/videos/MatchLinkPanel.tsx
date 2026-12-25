@@ -119,38 +119,37 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
   const hasCurrentInOptions = Boolean(matchId) && matches.some((m) => m.id === matchId);
 
   return (
-    <section className="studio-panel rounded-2xl p-5 space-y-4">
+    <section className="liquid-glass rounded-3xl p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Link2 className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-slate-100">
+          <Link2 className="h-4 w-4 text-emerald-300" />
+          <h2 className="text-sm font-semibold text-zinc-100">
             Job-to-Match Link &amp; Team Mapping
           </h2>
         </div>
         {initialLink ? (
           <Link
             href={`/matches/${encodeURIComponent(initialLink.match_id)}`}
-            className="font-mono text-xs text-emerald-300 hover:underline"
+            className="text-xs font-medium text-emerald-300 hover:underline"
           >
             Open Linked Match →
           </Link>
         ) : null}
       </div>
 
-      <p className="text-xs text-slate-400">
-        Connect this CV clip to a synced football match and confirm which unsupervised jersey
-        cluster (<code className="text-slate-200">team_0</code> /{" "}
-        <code className="text-slate-200">team_1</code>) corresponds to Home vs Away.
+      <p className="text-xs text-zinc-400">
+        Map jersey clusters (<code className="text-zinc-200">team_0</code> /{" "}
+        <code className="text-zinc-200">team_1</code>) to a synced match&apos;s Home and Away sides.
       </p>
 
-      <form onSubmit={handleSave} className="space-y-3 text-xs">
-        <label className="block space-y-1">
-          <span className="font-medium text-slate-300">Synced Match</span>
+      <form onSubmit={handleSave} className="space-y-3.5 text-xs">
+        <label className="block space-y-1.5">
+          <span className="font-medium text-zinc-300">Synced Match</span>
           {matches.length > 0 ? (
             <select
               value={matchId}
               onChange={(e) => setMatchId(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+              className="liquid-input w-full rounded-2xl px-3.5 py-2.5 text-zinc-100"
             >
               <option value="">-- Select a synced match --</option>
               {matchId && !hasCurrentInOptions ? (
@@ -169,18 +168,18 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
               placeholder="Sync football matches first or enter match ID..."
               value={matchId}
               onChange={(e) => setMatchId(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+              className="liquid-input w-full rounded-2xl px-3.5 py-2.5 font-mono text-zinc-100"
             />
           )}
         </label>
 
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="block space-y-1">
-            <span className="font-medium text-slate-300">team_0 side</span>
+          <label className="block space-y-1.5">
+            <span className="font-medium text-zinc-300">team_0 side</span>
             <select
               value={team0Side}
               onChange={(e) => handleTeam0Change(e.target.value as MatchSide | "")}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+              className="liquid-input w-full rounded-2xl px-3 py-2 text-zinc-100"
             >
               <option value="">Unmapped</option>
               <option value="home">Home Team</option>
@@ -188,12 +187,12 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
             </select>
           </label>
 
-          <label className="block space-y-1">
-            <span className="font-medium text-slate-300">team_1 side</span>
+          <label className="block space-y-1.5">
+            <span className="font-medium text-zinc-300">team_1 side</span>
             <select
               value={team1Side}
               onChange={(e) => handleTeam1Change(e.target.value as MatchSide | "")}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+              className="liquid-input w-full rounded-2xl px-3 py-2 text-zinc-100"
             >
               <option value="">Unmapped</option>
               <option value="home">Home Team</option>
@@ -201,8 +200,8 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
             </select>
           </label>
 
-          <label className="block space-y-1">
-            <span className="font-medium text-slate-300">Clip Start Min (0–150)</span>
+          <label className="block space-y-1.5">
+            <span className="font-medium text-zinc-300">Clip Start Min (0–150)</span>
             <input
               type="number"
               min={0}
@@ -211,26 +210,26 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
               placeholder="Optional"
               value={clipMin}
               onChange={(e) => setClipMin(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100"
+              className="liquid-input w-full rounded-2xl px-3 py-2 font-mono text-zinc-100"
             />
           </label>
         </div>
 
-        <label className="block space-y-1">
-          <span className="font-medium text-slate-300">Analyst Notes (max 500 chars)</span>
+        <label className="block space-y-1.5">
+          <span className="font-medium text-zinc-300">Analyst Notes (max 500 chars)</span>
           <input
             type="text"
             maxLength={500}
             placeholder="e.g. Second-half high press sequence"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+            className="liquid-input w-full rounded-2xl px-3.5 py-2 text-zinc-100"
           />
         </label>
 
         {error ? <ErrorBanner title="Match link error" message={error} /> : null}
         {successMsg ? (
-          <p className="rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2 text-emerald-200">
+          <p className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.08] px-3.5 py-2.5 text-emerald-200">
             {successMsg}
           </p>
         ) : null}
@@ -241,7 +240,7 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
               type="button"
               disabled={saving}
               onClick={() => void handleDelete()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 font-medium text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/25 bg-rose-500/10 px-4 py-2 font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Unlink Match
@@ -252,7 +251,7 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
           <button
             type="submit"
             disabled={saving}
-            className="rounded-xl bg-emerald-500 px-4 py-2 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+            className="rounded-full bg-emerald-400 px-5 py-2 font-semibold text-zinc-950 transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 motion-reduce:active:scale-100"
           >
             {saving ? "Saving..." : initialLink ? "Update Match Link" : "Confirm Match Link"}
           </button>

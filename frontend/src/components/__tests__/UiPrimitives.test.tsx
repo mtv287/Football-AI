@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { DetailsDrawer } from "../ui/DetailsDrawer";
 import { EmptyState } from "../ui/EmptyState";
 import { ErrorBanner } from "../ui/ErrorBanner";
 import { FormPills } from "../ui/FormPills";
@@ -23,7 +24,7 @@ describe("UI primitives", () => {
     expect(screen.getByText("Estimated")).toBeInTheDocument();
 
     rerender(<ProvenanceBadge tag="llm_generated" />);
-    expect(screen.getByText("LLM Generated")).toBeInTheDocument();
+    expect(screen.getByText("AI Generated")).toBeInTheDocument();
 
     rerender(<ProvenanceBadge tag="abstained" />);
     expect(screen.getByText("Abstained")).toBeInTheDocument();
@@ -44,7 +45,6 @@ describe("UI primitives", () => {
           value="1200 MiB"
           subtext="RTX 3050"
           provenance="measured"
-          accent="amber"
         />
         <ProgressBar value={145} tone="rose" label="VRAM" />
         <FormPills form="WWDL" />
@@ -52,15 +52,18 @@ describe("UI primitives", () => {
       </div>,
     );
 
-    expect(screen.getByText("Succeeded")).toBeInTheDocument();
+    expect(screen.getByText("Succeeded")).toHaveClass("bg-white/[0.07]", "text-zinc-100");
     expect(screen.getByText("Running")).toBeInTheDocument();
     expect(screen.getByText("LLM Unavailable")).toBeInTheDocument();
     expect(screen.getByText("unknown_state")).toBeInTheDocument();
-    expect(screen.getByText("1200 MiB")).toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: "VRAM" })).toHaveAttribute(
-      "aria-valuenow",
-      "100",
+    expect(screen.getByText("1200 MiB")).toHaveClass(
+      "text-3xl",
+      "font-semibold",
+      "tracking-tight",
     );
+    const vramBar = screen.getByRole("progressbar", { name: "VRAM" });
+    expect(vramBar).toHaveAttribute("aria-valuenow", "100");
+    expect(vramBar).toHaveClass("h-1.5", "rounded-full", "bg-white/10");
     expect(screen.getByLabelText("Form W W D L")).toBeInTheDocument();
     expect(screen.getByText("—")).toBeInTheDocument();
   });
@@ -75,6 +78,7 @@ describe("UI primitives", () => {
         <ErrorBanner title="API Down" message="Connection refused" onRetry={onRetry} />
         <EmptyState title="No Data" description="Sync a source first" />
         <PaginationControls total={75} limit={25} offset={25} onChangeOffset={onOffset} />
+        <DetailsDrawer>Technical internals</DetailsDrawer>
         <TeamCrest name="Arsenal FC" badgeUrl="https://evil.example/bad.png" />
         <TeamCrest name="Chelsea FC" badgeUrl="https://crests.football-data.org/61.png" size="lg" />
       </div>,
