@@ -181,3 +181,53 @@ def test_cors_allows_only_configured_origins(client: TestClient) -> None:
     assert "access-control-allow-origin" not in evil.headers
     ok = client.get("/health", headers={"Origin": "http://localhost:3000"})
     assert ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    for desktop_origin in ("http://tauri.localhost", "tauri://localhost"):
+        resp = client.get("/health", headers={"Origin": desktop_origin})
+        assert resp.headers.get("access-control-allow-origin") == desktop_origin
+        assert resp.headers.get("cross-origin-resource-policy") == "same-origin"
+
+    preflight = client.options(
+        "/api/v1/chat",
+        headers={
+            "Origin": "http://tauri.localhost",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == "http://tauri.localhost"
+
+
+@pytest.mark.parametrize(
+    "blocked_origin",
+    [
+        "https://evil.example",
+        "null",
+        "https://tauri.localhost",
+        "http://tauri.localhost.evil.example",
+    ],
+)
+def test_cross_site_post_blocks_unapproved_origins(
+    client: TestClient, fake_ollama, blocked_origin: str
+) -> None:
+    resp = client.post(
+        "/api/v1/chat",
+        json=USER_HI,
+        headers={"Origin": blocked_origin, "Sec-Fetch-Site": "cross-site"},
+    )
+    assert resp.status_code == 403
+    assert fake_ollama.calls == []
+
+
+@pytest.mark.parametrize("desktop_origin", ["http://tauri.localhost", "tauri://localhost"])
+def test_tauri_origins_allowed_for_state_changing_post(
+    client: TestClient, fake_ollama, desktop_origin: str
+) -> None:
+    resp = client.post(
+        "/api/v1/chat",
+        json=USER_HI,
+        headers={"Origin": desktop_origin, "Sec-Fetch-Site": "cross-site"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == desktop_origin
+    assert len(fake_ollama.calls) == 1

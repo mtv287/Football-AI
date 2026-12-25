@@ -26,7 +26,8 @@ function resolveBackendOrigin(): string {
   return parsed.origin;
 }
 
-const backendOrigin = resolveBackendOrigin();
+const isDesktopExport = process.env.FAI_TAURI_BUILD === "1";
+const backendOrigin = isDesktopExport ? "" : resolveBackendOrigin();
 const isDev = process.env.NODE_ENV !== "production";
 
 // Next.js App Router static hydration requires 'unsafe-inline' for bootstrap scripts;
@@ -55,43 +56,78 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
-  experimental: {
-    // Accommodates local Ollama cold load (~48s) and FAI_OLLAMA_TIMEOUT_S=120s.
-    proxyTimeout: 130_000,
-    // Accommodates backend FAI_VIDEO_MAX_UPLOAD_BYTES (250 MB) + multipart envelope slack.
-    middlewareClientMaxBodySize: "260mb",
-  },
-  async rewrites() {
-    return [
-      {
-        source: "/health",
-        has: LOOPBACK_HOST_CONDITION,
-        destination: `${backendOrigin}/health`,
-      },
-      {
-        source: "/api/v1/:path*",
-        has: LOOPBACK_HOST_CONDITION,
-        destination: `${backendOrigin}/api/v1/:path*`,
-      },
-    ];
-  },
-  async headers() {
-    return [
-      {
-        // Exclude exact proxied FastAPI prefixes so backend headers stay untouched.
-        source: "/((?!api/v1(?:/|$)|health(?:/|$)).*)",
-        headers: [
-          { key: "Content-Security-Policy", value: cspDirectives },
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Referrer-Policy", value: "no-referrer" },
-          { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
-          { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-        ],
-      },
-    ];
-  },
+  ...(isDesktopExport
+    ? {
+        output: "export" as const,
+        trailingSlash: true,
+      }
+    : {
+        experimental: {
+          // Accommodates local Ollama cold load (~48s) and FAI_OLLAMA_TIMEOUT_S=120s.
+          proxyTimeout: 130_000,
+          // Accommodates backend FAI_VIDEO_MAX_UPLOAD_BYTES (250 MB) + multipart envelope slack.
+          middlewareClientMaxBodySize: "260mb",
+        },
+        async redirects() {
+          return [
+            {
+              source: "/videos/jobs/:jobId([A-Za-z0-9._:%-]+)",
+              has: LOOPBACK_HOST_CONDITION,
+              destination: "/videos/job?id=:jobId",
+              permanent: false,
+            },
+            {
+              source: "/matches/:matchId((?!detail(?:/|$))[A-Za-z0-9._:%-]+)",
+              has: LOOPBACK_HOST_CONDITION,
+              destination: "/matches/detail?id=:matchId",
+              permanent: false,
+            },
+            {
+              source: "/teams/:teamId((?!detail(?:/|$))[A-Za-z0-9._:%-]+)",
+              has: LOOPBACK_HOST_CONDITION,
+              destination: "/teams/detail?id=:teamId",
+              permanent: false,
+            },
+            {
+              source: "/players/:playerId((?!detail(?:/|$))[A-Za-z0-9._:%-]+)",
+              has: LOOPBACK_HOST_CONDITION,
+              destination: "/players/detail?id=:playerId",
+              permanent: false,
+            },
+          ];
+        },
+        async rewrites() {
+          return [
+            {
+              source: "/health",
+              has: LOOPBACK_HOST_CONDITION,
+              destination: `${backendOrigin}/health`,
+            },
+            {
+              source: "/api/v1/:path*",
+              has: LOOPBACK_HOST_CONDITION,
+              destination: `${backendOrigin}/api/v1/:path*`,
+            },
+          ];
+        },
+        async headers() {
+          return [
+            {
+              // Exclude exact proxied FastAPI prefixes so backend headers stay untouched.
+              source: "/((?!api/v1(?:/|$)|health(?:/|$)).*)",
+              headers: [
+                { key: "Content-Security-Policy", value: cspDirectives },
+                { key: "X-Content-Type-Options", value: "nosniff" },
+                { key: "X-Frame-Options", value: "DENY" },
+                { key: "Referrer-Policy", value: "no-referrer" },
+                { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+                { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+                { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+              ],
+            },
+          ];
+        },
+      }),
 };
 
 export default nextConfig;

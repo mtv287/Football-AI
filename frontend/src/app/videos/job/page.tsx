@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, FileText, RefreshCw } from "lucide-react";
 import {
   ApiError,
@@ -13,7 +13,8 @@ import {
   getMatchLink,
   isAbortError,
 } from "@/lib/api";
-import { formatDateTime, formatNumber, formatPercent, safeDecodeParam } from "@/lib/format";
+import { formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import { readDetailId } from "@/lib/routes";
 import type {
   CVTacticalSummary,
   JobResponse,
@@ -31,43 +32,47 @@ import { MatchLinkPanel } from "@/components/videos/MatchLinkPanel";
 
 const DET_LIMIT = 50;
 
-export default function JobDetailPage() {
-  const params = useParams<{ jobId: string }>();
+function JobDetailContent({ jobId }: { jobId: string | null }) {
   const router = useRouter();
-  const decodedJobId = safeDecodeParam(params.jobId);
 
   const [job, setJob] = useState<JobResponse | null>(null);
   const [summary, setSummary] = useState<CVTacticalSummary | null>(null);
   const [results, setResults] = useState<JobResultsResponse | null>(null);
   const [link, setLink] = useState<MatchLinkResponse | null>(null);
   const [detOffset, setDetOffset] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(jobId));
+  const [error, setError] = useState<string | null>(
+    jobId ? null : "Missing CV job identifier in URL.",
+  );
   const [creatingReport, setCreatingReport] = useState(false);
 
   const coreCtrlRef = useRef<AbortController | null>(null);
   const detCtrlRef = useRef<AbortController | null>(null);
+  const reportCtrlRef = useRef<AbortController | null>(null);
+  const pollInFlightRef = useRef(false);
 
   const loadJobCore = useCallback(
     async (silent = false) => {
-      if (!decodedJobId) {
-        setError("Malformed CV job identifier in URL.");
+      if (!jobId) {
+        setError("Missing CV job identifier in URL.");
         setLoading(false);
         return;
       }
+      if (silent && pollInFlightRef.current) return;
       coreCtrlRef.current?.abort();
       const controller = new AbortController();
       coreCtrlRef.current = controller;
+      pollInFlightRef.current = true;
       if (!silent) setLoading(true);
 
       try {
-        const currentJob = await getJob(decodedJobId, controller.signal);
+        const currentJob = await getJob(jobId, controller.signal);
         if (controller.signal.aborted) return;
         setJob(currentJob);
         setError(null);
 
         try {
-          const existingLink = await getMatchLink(decodedJobId, controller.signal);
+          const existingLink = await getMatchLink(jobId, controller.signal);
           if (!controller.signal.aborted) setLink(existingLink);
         } catch (linkErr) {
           if (isAbortError(linkErr)) throw linkErr;
@@ -79,7 +84,7 @@ export default function JobDetailPage() {
         }
 
         if (currentJob.status === "succeeded") {
-          const tactical = await getCVTacticalSummary(decodedJobId, controller.signal);
+          const tactical = await getCVTacticalSummary(jobId, controller.signal);
           if (!controller.signal.aborted) setSummary(tactical);
         }
       } catch (err) {
@@ -88,23 +93,26 @@ export default function JobDetailPage() {
           setError(err instanceof Error ? err.message : "Failed to load CV job");
         }
       } finally {
+        if (coreCtrlRef.current === controller) {
+          pollInFlightRef.current = false;
+        }
         if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
     },
-    [decodedJobId],
+    [jobId],
   );
 
   const loadDetections = useCallback(
     async (offset: number) => {
-      if (!decodedJobId) return;
+      if (!jobId) return;
       detCtrlRef.current?.abort();
       const controller = new AbortController();
       detCtrlRef.current = controller;
       try {
         const jobRes = await getJobResults(
-          decodedJobId,
+          jobId,
           { limit: DET_LIMIT, offset },
           controller.signal,
         );
@@ -116,21 +124,19 @@ export default function JobDetailPage() {
         }
       }
     },
-    [decodedJobId],
+    [jobId],
   );
 
   useEffect(() => {
-    setDetOffset(0);
-    setSummary(null);
-    setResults(null);
     void loadJobCore(false);
     return () => {
       coreCtrlRef.current?.abort();
       detCtrlRef.current?.abort();
+      reportCtrlRef.current?.abort();
     };
   }, [loadJobCore]);
 
-  const jobStatus = job?.status;
+  const jobStatus = job?.id === jobId ? job?.status : undefined;
 
   useEffect(() => {
     if (jobStatus === "succeeded") {
@@ -139,24 +145,33 @@ export default function JobDetailPage() {
   }, [jobStatus, detOffset, loadDetections]);
 
   useEffect(() => {
-    if (jobStatus !== "queued" && jobStatus !== "running") return;
+    if (!jobId || (jobStatus !== "queued" && jobStatus !== "running")) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void loadJobCore(true);
       }
     }, 2_000);
     return () => window.clearInterval(timer);
-  }, [jobStatus, loadJobCore]);
+  }, [jobId, jobStatus, loadJobCore]);
 
   const handleGenerateReport = async () => {
-    if (!decodedJobId) return;
+    if (!jobId) return;
+    reportCtrlRef.current?.abort();
+    const controller = new AbortController();
+    reportCtrlRef.current = controller;
+    setError(null);
     setCreatingReport(true);
     try {
-      await createReport({ job_id: decodedJobId, include_narrative: false });
-      router.push("/reports");
+      await createReport({ job_id: jobId, include_narrative: false }, controller.signal);
+      if (!controller.signal.aborted) {
+        router.push("/reports");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create CV report");
-      setCreatingReport(false);
+      if (isAbortError(err)) return;
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "Failed to create CV report");
+        setCreatingReport(false);
+      }
     }
   };
 
@@ -172,7 +187,7 @@ export default function JobDetailPage() {
           </Link>
           <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">
-              {summary?.video_name ?? `CV Job ${(decodedJobId ?? params.jobId).slice(0, 8)}`}
+              {summary?.video_name ?? (jobId ? `CV Job ${jobId.slice(0, 8)}` : "CV Job")}
             </h1>
             {job ? <StatusBadge status={job.status} /> : null}
           </div>
@@ -195,7 +210,7 @@ export default function JobDetailPage() {
             />
             Refresh
           </button>
-          {decodedJobId && job?.status === "succeeded" ? (
+          {jobId && job?.status === "succeeded" ? (
             <>
               <button
                 type="button"
@@ -207,7 +222,7 @@ export default function JobDetailPage() {
                 {creatingReport ? "Generating..." : "Create Report"}
               </button>
               <Link
-                href={`/chat?job_id=${encodeURIComponent(decodedJobId)}`}
+                href={`/chat?job_id=${encodeURIComponent(jobId)}`}
                 className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300"
               >
                 <Bot className="h-3.5 w-3.5" />
@@ -219,7 +234,11 @@ export default function JobDetailPage() {
       </div>
 
       {error ? (
-        <ErrorBanner title="CV Job Error" message={error} onRetry={() => void loadJobCore(false)} />
+        <ErrorBanner
+          title="CV Job Error"
+          message={error}
+          onRetry={jobId ? () => void loadJobCore(false) : undefined}
+        />
       ) : null}
 
       {job && (job.status === "queued" || job.status === "running") ? (
@@ -246,12 +265,12 @@ export default function JobDetailPage() {
         />
       ) : null}
 
-      {decodedJobId && job?.status === "succeeded" && summary ? (
+      {jobId && job?.status === "succeeded" && summary ? (
         <>
           <div className="grid gap-6 xl:grid-cols-12">
             <div className="xl:col-span-7">
               <HeatmapViewer
-                jobId={decodedJobId}
+                jobId={jobId}
                 availableScopes={
                   results?.available_heatmaps ?? ["all_players", "team_0", "team_1", "ball"]
                 }
@@ -261,7 +280,7 @@ export default function JobDetailPage() {
             </div>
             <div className="xl:col-span-5">
               <MatchLinkPanel
-                jobId={decodedJobId}
+                jobId={jobId}
                 initialLink={link}
                 onUpdated={(next) => {
                   setLink(next);
@@ -302,9 +321,9 @@ export default function JobDetailPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05] text-zinc-300">
-                    {results.detections.map((det) => (
+                    {results.detections.map((det, idx) => (
                       <tr
-                        key={`${det.frame_idx}-${det.object_class}-${det.track_id ?? "none"}-${det.cx_norm}-${det.cy_norm}`}
+                        key={`${det.frame_idx}-${det.object_class}-${det.track_id ?? "none"}-${idx}`}
                       >
                         <td className="py-2 pr-4">{det.frame_idx}</td>
                         <td className="py-2 pr-4">{det.timestamp_s.toFixed(2)}s</td>
@@ -336,5 +355,25 @@ export default function JobDetailPage() {
         </>
       ) : null}
     </div>
+  );
+}
+
+function JobDetailInner() {
+  const searchParams = useSearchParams();
+  const jobId = readDetailId(searchParams);
+  return <JobDetailContent key={jobId ?? "__missing__"} jobId={jobId} />;
+}
+
+export default function JobDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="liquid-glass rounded-3xl p-10 text-center text-xs text-zinc-400">
+          Loading CV job...
+        </div>
+      }
+    >
+      <JobDetailInner />
+    </Suspense>
   );
 }

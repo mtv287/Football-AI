@@ -38,8 +38,11 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Node (Phase 5+)
+# Node & Tauri (Phase 5+)
 node_modules/
 .next/
+frontend/out/
+frontend/src-tauri/target/
+frontend/src-tauri/gen/
 coverage/
 *.tsbuildinfo

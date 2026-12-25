@@ -2,6 +2,21 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [0.5.0] - 2026-12-25 (Phase 5b — Tauri v2 Desktop Shell)
+### Added
+- **Tauri v2 Windows Desktop Shell (`frontend/src-tauri/`, `D-021`):**
+  - Installed `@tauri-apps/cli` `2.13.1` and built the native Windows desktop shell (`football-ai-desktop.exe`, ~9.17 MB) embedding the statically exported Next.js Liquid Glass + EN/VI/JA studio.
+  - Zero-privilege capability model (`capabilities/default.json` with `permissions: []`, `withGlobalTauri: false`, `assetProtocol.enable: false`, no FS/shell/HTTP plugins), hardened desktop CSP (`connect-src 'self' http://127.0.0.1:8000`) + desktop security headers, strict `on_navigation` app-origin allowlist (denying external redirects without auto-opening), and rate-limited public-`https://` OS browser opening via `ShellExecuteW` in `on_new_window`.
+  - Managed local FastAPI supervisor (`src/backend.rs`, `src/win_job.rs`): probes `127.0.0.1:8000/health` (verifying `CORP: same-origin` + schema) to attach cleanly without taking ownership when already running, rejects foreign listeners on port `8000`, or spawns `backend/.venv/Scripts/python.exe -E -s -m app.desktop_runner` under `CREATE_NO_WINDOW` (exe-anchored discovery, never global Python 3.15) bound to a Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) for guaranteed zero-orphan Python/CUDA cleanup. Ollama remains external (`127.0.0.1:11434`).
+- **Managed Desktop Backend Entrypoint & Transport (`backend/app/desktop_runner.py`, `backend/app/config.py`):**
+  - Added headless `desktop_runner.py` with non-blocking Windows `PeekNamedPipe` stdin-EOF graceful shutdown (`timeout_graceful_shutdown=3.0`, `use_colors=False`, `proxy_headers=False`, loopback + `allowed_hosts` validation).
+  - Added `http://tauri.localhost` and `tauri://localhost` to default `Settings.cors_origins` while keeping `CORP: same-origin`, `TrustedHostMiddleware`, and external-origin `403` CSRF protection untouched.
+- **Static Export Routing & Dual-Mode Frontend Build (`frontend/`):**
+  - Migrated `jobs/[jobId]`, `matches/[matchId]`, `teams/[teamId]`, and `players/[playerId]` to `<Suspense>`-wrapped static query-param routes (`/videos/job?id=`, `/matches/detail?id=`, `/teams/detail?id=`, `/players/detail?id=`) via `src/lib/routes.ts` with clean `key`-remounted state isolation and dot-segment/length guards.
+  - Updated `next.config.ts` and added `scripts/build-desktop.mjs` (`npm run build:desktop`) for conditional `output: "export"` + `trailingSlash: true` while preserving web dev/server rewrites, headers, and loopback-guarded legacy redirects; updated `src/lib/api.ts` for strict `NEXT_PUBLIC_API_BASE_URL` validation and non-JSON 2xx `ApiError(502)` checks.
+- **Verification:**
+  - Parallel `security-reviewer`, `python-reviewer`, `typescript-reviewer`, and `code-reviewer` audits resolved; `225` backend unit tests (86% coverage, `ruff` clean), `41` frontend Vitest tests (93.8% lines / 84.0% funcs, `tsc`/`eslint`/`next build`/`build:desktop` clean), `8` Rust unit tests (`cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`), and live `football-ai-desktop.exe` auto-start + attach-mode smoke verification passed.
+
 ## [0.5.0-alpha] - 2026-12-24 (Phase 5a — Next.js Tactical Analytics Web Studio)
 ### Added
 - **Portable Node.js 22 LTS Toolchain (`D-019`):** Installed official SHA-256 verified `node-v22.24.0-win-x64.zip` (`npm 10.9.9`) into `%LOCALAPPDATA%\Programs\nodejs`, added to User PATH, and disabled Next.js telemetry.

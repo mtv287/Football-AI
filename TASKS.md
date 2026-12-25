@@ -53,7 +53,14 @@
 - [x] Run parallel `typescript-reviewer` and `security-reviewer` audits; fix all HIGH, MEDIUM, and actionable LOW findings (Blob leak guard, DNS-rebinding Host rewrite guard, strict PNG magic-byte verification, `AbortController` race guards, error boundaries, `ChatStudio` modular split)
 - [x] Verify 33/33 Vitest tests (91.9% lines / 82.9% functions), `tsc --noEmit`, `eslint .` (0 errors/0 warnings), production `next build`, live 10-step proxy + 23.8 MB upload + RTX 3050 GPU CV + OpenFootball sync E2E script, and live browser UI audit across 5 routes (0 console errors)
 
+## Phase 5b — Tauri v2 Desktop Shell (Completed)
+- [x] Inspect Windows Tauri v2 prerequisites (`rustc`/`cargo` `1.100.0`, MSVC Build Tools 2026 + Windows SDK, WebView2 `159.0.4402.78`, Node `22.24.0` / npm `10.9.9`, `backend/.venv` Python `3.13.6`) and install `@tauri-apps/cli` `2.13.1`
+- [x] Update backend default `cors_origins` for `http://tauri.localhost` / `tauri://localhost` (preserving `CORP: same-origin`, `TrustedHostMiddleware`, and external-origin `403` CSRF) and add `backend/app/desktop_runner.py` with non-blocking Windows `PeekNamedPipe` stdin-EOF graceful shutdown (`timeout_graceful_shutdown=3.0`, `use_colors=False`, `proxy_headers=False`)
+- [x] Migrate `jobs/[jobId]`, `matches/[matchId]`, `teams/[teamId]`, and `players/[playerId]` to `<Suspense>`-wrapped static query-param pages (`/videos/job?id=`, `/matches/detail?id=`, `/teams/detail?id=`, `/players/detail?id=`) with `src/lib/routes.ts`, clean `key`-remounted state isolation, `NEXT_PUBLIC_API_BASE_URL` loopback validation, and dual-mode `next.config.ts` + `scripts/build-desktop.mjs` (`output: "export"` + `trailingSlash: true`)
+- [x] Scaffold `frontend/src-tauri/` with zero-privilege `capabilities/default.json` (`permissions: []`), hardened CSP & desktop headers, `on_navigation` app-origin guard, rate-limited public-`https://` `on_new_window` OS browser launcher (`ShellExecuteW`), attach-or-spawn `BackendManager` (`backend/.venv` `-E -s`, exe-anchored discovery, `CREATE_NO_WINDOW`), and Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)
+- [x] Run parallel `security-reviewer`, `python-reviewer`, `typescript-reviewer`, and `code-reviewer` audits; resolve all HIGH, MEDIUM, and actionable LOW findings (including Windows `stdin` pipe kernel deadlock and `\\?\` verbatim path stripping)
+- [x] Verify all suites & live desktop smoke tests: `225` backend unit tests (86% coverage, `ruff` clean), `41` frontend Vitest tests (93.8% lines / 84.0% funcs, `tsc`/`eslint`/`next build`/`build:desktop` clean), `8` Rust unit tests (`cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`), release `football-ai-desktop.exe` build, and live auto-start (zero orphaned Python/CUDA processes, valid CORS/CORP/heatmap PNG) + attach-mode smoke tests
+
 ## Later Phases (Backlog)
-- [ ] Phase 5b: Desktop shell (Tauri)
 - [ ] Phase 6: Live stream ingestion & real-time sampled analysis
-- [ ] Phase 7: Optimization, nonce-CSP / dependency upgrades, optional PostgreSQL + `pgvector` server profile, security hardening, packaging & release
+- [ ] Phase 7: Optimization, nonce-CSP / dependency upgrades, optional PostgreSQL + `pgvector` server profile, security hardening, NSIS installer packaging & release

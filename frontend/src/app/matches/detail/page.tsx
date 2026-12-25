@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, ExternalLink, FileText, Sparkles } from "lucide-react";
 import {
   createReport,
@@ -16,9 +16,9 @@ import {
   formatDateTime,
   formatNumber,
   formatScore,
-  safeDecodeParam,
   toSafeExternalUrl,
 } from "@/lib/format";
+import { readDetailId, teamHref } from "@/lib/routes";
 import type {
   HeadToHeadResult,
   MatchReportResponse,
@@ -31,24 +31,24 @@ import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ReportViewer } from "@/components/intelligence/ReportViewer";
 
-export default function MatchCenterPage() {
-  const params = useParams<{ matchId: string }>();
-  const matchId = safeDecodeParam(params.matchId);
-
+function MatchCenterContent({ matchId }: { matchId: string | null }) {
   const [match, setMatch] = useState<MatchResponse | null>(null);
   const [homeAnalytics, setHomeAnalytics] = useState<TeamAnalyticsResult | null>(null);
   const [awayAnalytics, setAwayAnalytics] = useState<TeamAnalyticsResult | null>(null);
   const [h2h, setH2h] = useState<HeadToHeadResult | null>(null);
   const [reports, setReports] = useState<MatchReportResponse[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(matchId));
+  const [error, setError] = useState<string | null>(
+    matchId ? null : "Missing match identifier in URL.",
+  );
   const [generating, setGenerating] = useState(false);
 
   const controllerRef = useRef<AbortController | null>(null);
+  const reportCtrlRef = useRef<AbortController | null>(null);
 
   const loadMatch = useCallback(async () => {
     if (!matchId) {
-      setError("Malformed match identifier in URL.");
+      setError("Missing match identifier in URL.");
       setLoading(false);
       return;
     }
@@ -92,23 +92,37 @@ export default function MatchCenterPage() {
 
   useEffect(() => {
     void loadMatch();
-    return () => controllerRef.current?.abort();
+    return () => {
+      controllerRef.current?.abort();
+      reportCtrlRef.current?.abort();
+    };
   }, [loadMatch]);
 
   const handleGenerateReport = async (includeNarrative: boolean) => {
     if (!matchId) return;
+    reportCtrlRef.current?.abort();
+    const controller = new AbortController();
+    reportCtrlRef.current = controller;
     setGenerating(true);
     setError(null);
     try {
-      const created = await createReport({
-        match_id: matchId,
-        include_narrative: includeNarrative,
-      });
-      setReports((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      const created = await createReport(
+        {
+          match_id: matchId,
+          include_narrative: includeNarrative,
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setReports((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate match report");
+      if (isAbortError(err)) return;
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "Failed to generate match report");
+      }
     } finally {
-      setGenerating(false);
+      if (!controller.signal.aborted) setGenerating(false);
     }
   };
 
@@ -156,7 +170,11 @@ export default function MatchCenterPage() {
       </div>
 
       {error ? (
-        <ErrorBanner title="Match Center Error" message={error} onRetry={() => void loadMatch()} />
+        <ErrorBanner
+          title="Match Center Error"
+          message={error}
+          onRetry={matchId ? () => void loadMatch() : undefined}
+        />
       ) : null}
 
       {loading && !match ? (
@@ -176,7 +194,7 @@ export default function MatchCenterPage() {
             <div className="mt-6 grid items-center gap-5 md:grid-cols-3">
               <div className="md:text-right">
                 <Link
-                  href={`/teams/${encodeURIComponent(match.home_team_id)}`}
+                  href={teamHref(match.home_team_id)}
                   className="text-2xl font-semibold tracking-tight text-zinc-50 transition hover:text-emerald-300"
                 >
                   {match.home_team_name}
@@ -197,7 +215,7 @@ export default function MatchCenterPage() {
 
               <div className="md:text-left">
                 <Link
-                  href={`/teams/${encodeURIComponent(match.away_team_id)}`}
+                  href={teamHref(match.away_team_id)}
                   className="text-2xl font-semibold tracking-tight text-zinc-50 transition hover:text-emerald-300"
                 >
                   {match.away_team_name}
@@ -330,5 +348,25 @@ export default function MatchCenterPage() {
         </>
       ) : null}
     </div>
+  );
+}
+
+function MatchCenterInner() {
+  const searchParams = useSearchParams();
+  const matchId = readDetailId(searchParams);
+  return <MatchCenterContent key={matchId ?? "__missing__"} matchId={matchId} />;
+}
+
+export default function MatchCenterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="liquid-glass rounded-3xl p-10 text-center text-xs text-zinc-400">
+          Loading match...
+        </div>
+      }
+    >
+      <MatchCenterInner />
+    </Suspense>
   );
 }

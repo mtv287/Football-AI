@@ -39,7 +39,12 @@ class Settings(BaseSettings):
     enable_docs: bool = True
     allowed_hosts: list[str] = Field(default_factory=lambda: ["127.0.0.1", "localhost"])
     cors_origins: list[str] = Field(
-        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://tauri.localhost",
+            "tauri://localhost",
+        ]
     )
     max_body_bytes: int = Field(default=64 * 1024, gt=0)
 

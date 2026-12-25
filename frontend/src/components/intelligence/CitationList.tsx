@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { formatDateTime, toSafeExternalUrl } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { jobHref, matchHref, playerHref, teamHref } from "@/lib/routes";
 import type { CitationItem } from "@/lib/types";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 
@@ -13,17 +14,17 @@ interface CitationListProps {
 }
 
 function internalHrefForCitation(item: CitationItem): string | null {
+  const id = item.entity_id.trim();
+  if (!id || id === "." || id === "..") return null;
   switch (item.entity_type) {
     case "match":
-      return item.entity_id.startsWith("h2h:")
-        ? null
-        : `/matches/${encodeURIComponent(item.entity_id)}`;
+      return id.startsWith("h2h:") ? null : matchHref(id);
     case "team":
-      return `/teams/${encodeURIComponent(item.entity_id)}`;
+      return teamHref(id);
     case "player":
-      return `/players/${encodeURIComponent(item.entity_id)}`;
+      return playerHref(id);
     case "cv_job":
-      return `/videos/jobs/${encodeURIComponent(item.entity_id)}`;
+      return jobHref(id);
     default:
       return null;
   }

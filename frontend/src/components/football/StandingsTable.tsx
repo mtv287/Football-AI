@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getComputedStandings, getLeagueStandings, isAbortError } from "@/lib/api";
+import { teamHref } from "@/lib/routes";
 import type {
   ComputedStandingsResult,
   LeagueResponse,
@@ -220,7 +221,7 @@ export function StandingsTable({ league }: StandingsTableProps) {
                   <td className="py-2.5 pr-3 font-mono text-zinc-400">{row.position}</td>
                   <td className="py-2.5 pr-4">
                     <Link
-                      href={`/teams/${encodeURIComponent(row.teamId)}`}
+                      href={teamHref(row.teamId)}
                       className="inline-flex items-center gap-2.5 font-medium text-zinc-100 transition hover:text-emerald-300"
                     >
                       <TeamCrest name={row.teamName} badgeUrl={row.badgeUrl} size="sm" />

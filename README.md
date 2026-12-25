@@ -2,9 +2,9 @@
 
 A football (soccer) analysis platform that runs entirely on your own machine: computer vision on match video, football data, tactical intelligence, and a local AI chatbot. It uses **no paid AI APIs**. All inference runs locally on an RTX 3050 (6 GB).
 
-> **Status:** Phase 5a Complete (Next.js Tactical Analytics Web Studio; Phase 5b Tauri desktop shell next). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
+> **Status:** Phase 5b Complete (Tauri v2 Desktop Shell + Liquid Glass EN/VI/JA Tactical Studio; Phase 6 Live Analysis next). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
 
-## What works today (Phases 1–5a)
+## What works today (Phases 1–5b)
 - PyTorch 2.16 + CUDA 13.2 on the RTX 3050 (`scripts/verify_env.py`)
 - Local LLM: Ollama + Qwen3 1.7B Q4_K_M (`scripts/bench_llm.py`)
 - Computer Vision pipeline (`scripts/bench_cv_pipeline.py`):
@@ -24,9 +24,9 @@ A football (soccer) analysis platform that runs entirely on your own machine: co
   - Two-tier CPU-only embeddings (Tier 0 zero-download NumPy trigram default; Tier 1 optional `[intel]` CPU ONNX via `fastembed`, zero `torch` / zero VRAM) + SQL-first hybrid FTS5/Vector RRF retrieval
   - Grounded local Qwen3 1.7B chatbot with NFKC prompt-injection sanitization, isolated `<evidence_...>` user context, deterministic pre-LLM abstention, and post-LLM citation/CV claim validation
   - Two-layer persisted match/CV reports (deterministic JSON + optional `llm_generated` tactical narrative)
-- Next.js 15 Tactical Analytics Web Studio (`frontend/`, `http://127.0.0.1:3000`):
-  - Dark-first pitch-emerald / slate studio across 11 App Router routes (Command Center, Video & CV Lab with Blob PNG + JSON grid heatmaps & job-to-match linking, Football Data Hub with upstream vs computed standings, Match Center, Team Analytics + H2H, Player Directory & NULL-safe Scoped Stats, Two-Layer Reports & Hybrid Knowledge Search, Grounded RAG Chat with inline `[E#]` citations & abstention banners, and System Telemetry)
-  - Hardened loopback rewrite proxy (`next.config.ts`) keeping FastAPI security headers (`CORP: same-origin`, CSRF, TrustedHost) untouched while supporting 250 MB uploads and 120 s Ollama cold loads
+- Next.js 15 Tactical Analytics Studio & Tauri v2 Desktop Shell (`frontend/`, `frontend/src-tauri/`):
+  - Apple Liquid Glass pitch-emerald studio with EN/VI/JA i18n across 11 statically exportable App Router routes (Command Center, Video & CV Lab with Blob PNG + JSON grid heatmaps & job-to-match linking, Football Data Hub with upstream vs computed standings, Match Center, Team Analytics + H2H, Player Directory & NULL-safe Scoped Stats, Two-Layer Reports & Hybrid Knowledge Search, Grounded RAG Chat with inline `[E#]` citations & abstention banners, and System Telemetry)
+  - Dual-mode build: web server mode (`http://127.0.0.1:3000`) with hardened loopback rewrite proxy (`next.config.ts`) and native Windows desktop shell (`football-ai-desktop.exe` via Tauri v2 + WebView2) with zero-privilege capabilities, attach-or-spawn FastAPI supervision (`Win32 Job Object` + `PeekNamedPipe` graceful shutdown), and Ollama kept external
 - FastAPI backend (localhost only):
   - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/chat` (optional `grounding=true`)
   - `POST /api/v1/videos` · `GET /api/v1/videos` · `GET /api/v1/videos/{video_id}`
@@ -50,6 +50,7 @@ A football (soccer) analysis platform that runs entirely on your own machine: co
 | Ollama | 0.40.25 | Models stored in `F:\AI\ollama-models` |
 | Git | MinGit 2.56.1 | Per-user install |
 | Node.js | **22.24.0 LTS** (`npm 10.9.9`) | Per-user portable install in `%LOCALAPPDATA%\Programs\nodejs` |
+| Rust / Tauri v2 | **Rust 1.100.0** · `@tauri-apps/cli 2.13.1` | MSVC Build Tools 2026 + Windows WebView2 Runtime (`159.x`) |
 | FFmpeg | 9.1 | Video probing & later live phases |
 
 ## Setup (fresh machine)
@@ -72,6 +73,21 @@ ollama pull qwen3:1.7b
 ```
 
 ## Run
+### Desktop App (Tauri v2 — Recommended)
+```powershell
+# 1) Optional: start Ollama externally if you want Qwen3 chat/narratives
+ollama serve
+
+# 2) Launch the desktop app (dev mode or release binary)
+# Auto-starts backend/.venv FastAPI on 127.0.0.1:8000 (or attaches if already running)
+cd F:\FootballAI\frontend
+npm run tauri:dev                        # hot-reload desktop dev
+# Or build & launch release binary:
+npx tauri build --no-bundle
+.\src-tauri\target\release\football-ai-desktop.exe
+```
+
+### Web Studio (Browser Dev / Server Mode)
 ```powershell
 # 1) Start Ollama (Start menu "Ollama", or in a terminal: ollama serve)
 # 2) Start FastAPI backend on 127.0.0.1:8000
@@ -110,7 +126,9 @@ cd backend
 $env:FAI_RUN_INTEGRATION="1"; .\.venv\Scripts\python.exe -m pytest -m integration   # live GPU + Ollama tests
 cd ..\frontend
 npm run test:coverage                                       # frontend Vitest + RTL suite
-npm run typecheck; npm run lint; npm run build              # typecheck, ESLint, production build
+npm run typecheck; npm run lint; npm run build; npm run build:desktop
+cd src-tauri
+cargo fmt --check; cargo test --lib; cargo clippy --all-targets -- -D warnings
 ```
 More detail: [TESTING.md](TESTING.md).
 
@@ -129,4 +147,4 @@ More detail: [TESTING.md](TESTING.md).
 [ARCHITECTURE.md](ARCHITECTURE.md) · [ROADMAP.md](ROADMAP.md) · [TASKS.md](TASKS.md) · [CHANGELOG.md](CHANGELOG.md) · [TESTING.md](TESTING.md) · [HARDWARE_PROFILE.md](HARDWARE_PROFILE.md) · [DECISIONS.md](DECISIONS.md)
 
 ## Licenses of key components
-Ultralytics YOLO: **AGPL-3.0** (see DECISIONS.md D-003) · `lap`: BSD-2-Clause · `python-multipart`: Apache-2.0 · Qwen3: Apache-2.0 · Ollama: MIT · PyTorch: BSD-3 · FastAPI: MIT · OpenCV: Apache-2.0
+Ultralytics YOLO: **AGPL-3.0** (see DECISIONS.md D-003) · `lap`: BSD-2-Clause · `python-multipart`: Apache-2.0 · Qwen3: Apache-2.0 · Ollama: MIT · PyTorch: BSD-3 · FastAPI: MIT · OpenCV: Apache-2.0 · Tauri v2: Apache-2.0 / MIT

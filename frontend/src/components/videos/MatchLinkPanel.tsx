@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Link2, Trash2 } from "lucide-react";
 import { deleteMatchLink, listMatches, upsertMatchLink } from "@/lib/api";
 import { formatScore, formatShortDate } from "@/lib/format";
+import { matchHref } from "@/lib/routes";
 import type { MatchLinkResponse, MatchResponse, MatchSide } from "@/lib/types";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 
@@ -129,7 +130,7 @@ export function MatchLinkPanel({ jobId, initialLink, onUpdated }: MatchLinkPanel
         </div>
         {initialLink ? (
           <Link
-            href={`/matches/${encodeURIComponent(initialLink.match_id)}`}
+            href={matchHref(initialLink.match_id)}
             className="text-xs font-medium text-emerald-300 hover:underline"
           >
             Open Linked Match →

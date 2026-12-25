@@ -7,15 +7,20 @@
 - **Independent modules with clear interfaces.** The API layer depends on protocols (e.g. `LLMClient`), not concrete classes.
 - **Bound to 127.0.0.1.** Nothing is exposed publicly.
 
-## Phase 1–5a component view
+## Phase 1–5b component view
 ```mermaid
 flowchart LR
-    subgraph Client["Next.js 15 Tactical Studio (127.0.0.1:3000)"]
-        UI["App Router UI (Dark Pitch-Emerald Studio, 11 routes, Blob PNG Heatmaps)"]
-        PX["Next.js Loopback Rewrite Proxy (Host guard, 260MB body limit, 130s timeout)"]
+    subgraph Desktop["Tauri v2 Desktop Shell (Windows WebView2, http://tauri.localhost)"]
+        TW["Native Window (zero FS/shell/HTTP perms, on_navigation guard, public HTTPS on_new_window)"]
+        BM["BackendManager (attach-or-spawn venv Python -E -s, Win32 Job Object KILL_ON_JOB_CLOSE)"]
     end
-    subgraph Backend["FastAPI (127.0.0.1:8000, zero torch, untouched in 5a)"]
-        MW["Middleware: TrustedHost, CORS, StreamingBodyLimit, cross-site CSRF, headers"]
+    subgraph Client["Next.js 15 Tactical Studio (Web 127.0.0.1:3000 OR Static Export frontend/out)"]
+        UI["App Router UI (Liquid Glass + EN/VI/JA i18n, 11 static routes, Blob PNG Heatmaps)"]
+        PX["Next.js Loopback Rewrite Proxy (Web mode only: Host guard, 260MB body limit, 130s timeout)"]
+    end
+    subgraph Backend["FastAPI (127.0.0.1:8000, zero torch)"]
+        DR["desktop_runner.py (PeekNamedPipe stdin EOF graceful shutdown, 3s ceiling)"]
+        MW["Middleware: TrustedHost, CORS (+tauri.localhost), StreamingBodyLimit, cross-site CSRF, headers"]
         H["/health"]
         D["/api/v1/system/diagnostics"]
         C["/api/v1/chat (optional grounding)"]
@@ -33,7 +38,7 @@ flowchart LR
         GM["gpu_monitor (NVML)"]
     end
     subgraph Workers["Isolated GPU Processes"]
-        O["Ollama 127.0.0.1:11434 / qwen3:1.7b"]
+        O["Ollama 127.0.0.1:11434 / qwen3:1.7b (always external)"]
         W["python -m app.cv.worker (YOLO11n + ByteTrack + Teams + Heatmaps)"]
         G["RTX 3050 6 GB"]
     end
@@ -41,7 +46,10 @@ flowchart LR
         OF["OpenFootball (CC0) / StatsBomb Open Data / TheSportsDB (key 123)"]
         FD["football-data.org v4 (optional FAI_FOOTBALL_DATA_API_KEY)"]
     end
+    TW --> UI
+    TW --> BM --> DR --> MW
     UI --> PX --> MW --> H
+    UI -. "Desktop CORS fetch/XHR" .-> MW
     MW --> D --> SM
     D --> GM --> G
     D --> OC
@@ -66,6 +74,7 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `main.py` | `create_app()` factory: lifespan (atomic SQLite migrations, stale CV & sync recovery, limiters, `JobManager`, `FootballSyncManager`, Intelligence/RAG services), streaming body-limit + CSRF middleware, routers |
+| `desktop_runner.py` | Headless managed desktop entrypoint for Tauri: validates loopback + `allowed_hosts`, disables colors/`proxy_headers`, sets `timeout_graceful_shutdown=3.0`, and watches duplicated `stdin` fd via non-blocking Windows `PeekNamedPipe` for clean lifespan teardown |
 | `config.py` | `Settings` (pydantic-settings, `FAI_` prefix, loads `backend/.env`). Validates loopback host/Ollama URLs, `num_ctx`/`num_predict`/`rag_max_evidence_tokens` budgets, bare `.pt` model, `imgsz` stride, `SecretStr` API keys |
 | `logging_config.py` | Root logging setup. Chat content is never logged; `httpx`/`httpcore` silenced to `WARNING` to prevent URL/header key leaks |
 | `api/health.py` | Liveness |
@@ -117,16 +126,17 @@ flowchart LR
 - Qwen3 1.7B Q4 (`num_ctx=2048`) uses ~1,398 MiB model VRAM (~1.63 GB total GPU delta). YOLO11n FP16 uses `40.3–51.8 MB` in PyTorch allocations (`640–1280`) inside an isolated worker subprocess whose CUDA context is fully reclaimed by Windows on exit.
 - `JobManager` acquires `gpu_limiter` (max 1 concurrent GPU job) and optionally coordinates with `llm_limiter` to unload Ollama (`keep_alive=0`) before spawning the CV worker.
 
-## Frontend layout (`frontend/src`)
+## Frontend & Desktop layout (`frontend/src` & `frontend/src-tauri`)
 | Module | Responsibility |
 |---|---|
-| `next.config.ts` | Validates bare loopback `FAI_BACKEND_ORIGIN`, enforces Host-header DNS-rebinding guard on `/health` & `/api/v1/:path*` rewrites, `proxyTimeout: 130_000`, `middlewareClientMaxBodySize: "260mb"`, and CSP/CORP/COOP/XFO headers |
-| `lib/types.ts`, `lib/api.ts`, `lib/format.ts`, `lib/use-polling.ts` | Strict TS contracts matching Phase 1–4 FastAPI schemas, typed `fetch` + XHR upload progress/cancel client, sanitized `ApiError`, strict `image/png` + PNG magic-byte Blob URL loader, allowlisted HTTPS badge/link normalizers, safe citation tokenizer & route param decoder, visibility-aware polling |
-| `components/layout/*` & `components/ui/*` | Dark-first `AppShell` sidebar/drawer, live `TelemetryStrip` (GPU VRAM, Ollama, RAG docs, queues), `ProvenanceBadge`, `StatusBadge`, `MetricCard`, `TeamCrest`, `FormPills`, `ProgressBar`, `PaginationControls`, `ErrorBanner`, `EmptyState` |
+| `next.config.ts` & `scripts/build-desktop.mjs` | Dual-mode build: web server mode (loopback `FAI_BACKEND_ORIGIN` proxy, Host DNS-rebinding guard on rewrites & legacy redirects, 260 MB upload ceiling, 130 s timeout, CSP/CORP/COOP/XFO headers) vs. desktop static export (`FAI_TAURI_BUILD=1` → `output: "export"`, `trailingSlash: true`, strict `http://127.0.0.1:8000` validation) |
+| `lib/types.ts`, `lib/api.ts`, `lib/routes.ts`, `lib/format.ts`, `lib/i18n.ts`, `lib/use-polling.ts` | Strict TS contracts, typed `fetch` + XHR upload client (strict loopback `NEXT_PUBLIC_API_BASE_URL` validation, strict JSON check, verified PNG magic-byte Blob URL loader), static query-param route builders & ID validation, EN/VI/JA i18n, allowlisted HTTPS normalizers, safe citation tokenizer, visibility-aware polling |
+| `components/layout/*` & `components/ui/*` | Apple Liquid Glass `AppShell` sidebar/drawer, live `TelemetryStrip` (GPU VRAM, Ollama, RAG docs, queues), `LanguageSwitcher`, `ProvenanceBadge`, `StatusBadge`, `MetricCard`, `TeamCrest`, `FormPills`, `ProgressBar`, `PaginationControls`, `ErrorBanner`, `EmptyState` |
 | `components/videos/*` | `VideoUploadDropzone`, `CreateJobModal`, `HeatmapViewer` (Blob PNG + interactive 32×18 JSON grid + leak-free cleanup), `CVTacticalPanel` (honest disclosures & unavailable metrics), `MatchLinkPanel` |
 | `components/football/*` | `SourcesSyncPanel` (keyless & optional-key sync + RAG rebuild), `StandingsTable` (Computed vs Upstream + total/home/away), `MatchesTable` |
 | `components/intelligence/*` & `components/chat/*` | `ReportViewer` (Layer 1 deterministic facts/warnings/unavailable metrics + Layer 2 opt-in Qwen3 narrative), `CitationList`, `KnowledgeSearchPanel`, `ChatStudio` / `ChatScopeSidebar` / `ChatMessageBubble` |
-| `app/*` | 11 App Router routes (`/`, `/videos`, `/videos/jobs/[jobId]`, `/football`, `/matches/[matchId]`, `/teams/[teamId]`, `/players`, `/players/[playerId]`, `/reports`, `/chat`, `/system`) plus `error.tsx` and `not-found.tsx` |
+| `app/*` | 11 statically exportable App Router routes (`/`, `/videos`, `/videos/job?id=`, `/football`, `/matches/detail?id=`, `/teams/detail?id=`, `/players`, `/players/detail?id=`, `/reports`, `/chat`, `/system`) plus `error.tsx` and `not-found.tsx` |
+| `src-tauri/` (`lib.rs`, `backend.rs`, `security.rs`, `win_job.rs`, `tauri.conf.json`, `capabilities/default.json`) | Tauri v2 Windows desktop shell: zero-privilege capabilities (`permissions: []`, `withGlobalTauri: false`, `assetProtocol.enable: false`), CSP + security headers, `on_navigation` app-origin allowlist, rate-limited public-`https://` `on_new_window` OS browser launcher, attach-or-spawn `BackendManager` using `backend/.venv` (`-E -s`), and Win32 Job Object (`KILL_ON_JOB_CLOSE`) guaranteeing zero orphaned Python/CUDA processes |
 
 ## Planned modules (later phases)
-Tauri desktop shell (Phase 5b), Live stream ingestion (Phase 6), Optimization, optional PostgreSQL + `pgvector` server profile, & Release (Phase 7). See ROADMAP.md.
+Live stream ingestion (Phase 6), Optimization, optional PostgreSQL + `pgvector` server profile, & Release packaging/signing (Phase 7). See ROADMAP.md.

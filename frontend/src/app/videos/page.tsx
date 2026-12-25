@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ArrowRight, Film, Play, RefreshCw } from "lucide-react";
 import { listJobs, listVideos } from "@/lib/api";
 import { formatBytes, formatDateTime, formatDuration, formatPercent } from "@/lib/format";
+import { jobHref } from "@/lib/routes";
 import { useI18n } from "@/lib/i18n";
 import type { VideoResponse } from "@/lib/types";
 import { usePolling } from "@/lib/use-polling";
@@ -160,7 +161,7 @@ export default function VideosLabPage() {
               const videoName =
                 videoNamesById.get(job.video_id) ?? `Video ${job.video_id.slice(0, 8)}`;
               const pct = Math.round(job.progress * 100);
-              const jobHref = `/videos/jobs/${encodeURIComponent(job.id)}`;
+              const detailHref = jobHref(job.id);
               return (
                 <div
                   key={job.id}
@@ -170,7 +171,7 @@ export default function VideosLabPage() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <Link
-                          href={jobHref}
+                          href={detailHref}
                           className="text-sm font-semibold text-zinc-100 transition hover:text-emerald-300"
                         >
                           {videoName}
@@ -193,7 +194,7 @@ export default function VideosLabPage() {
                       ) : null}
                     </div>
                     <Link
-                      href={jobHref}
+                      href={detailHref}
                       className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-zinc-100 transition-all duration-200 hover:bg-white/[0.12] active:scale-[0.98] motion-reduce:active:scale-100"
                     >
                       {t.videos.inspectJob} <ArrowRight className="h-3.5 w-3.5" />

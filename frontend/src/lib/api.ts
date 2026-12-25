@@ -44,8 +44,14 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const MAX_ERROR_MESSAGE_LEN = 240;
 const UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
-function resolveApiBase(): string {
-  const raw = (process.env.NEXT_PUBLIC_API_BASE ?? "").trim();
+export function resolveApiBase(rawOverride?: string): string {
+  const raw = (
+    rawOverride !== undefined
+      ? rawOverride
+      : process.env.NEXT_PUBLIC_API_BASE_URL?.trim() ||
+        process.env.NEXT_PUBLIC_API_BASE?.trim() ||
+        ""
+  ).trim();
   if (!raw) return "";
   try {
     const parsed = new URL(raw);
@@ -55,7 +61,8 @@ function resolveApiBase(): string {
       !parsed.username &&
       !parsed.password &&
       !parsed.search &&
-      !parsed.hash
+      !parsed.hash &&
+      (parsed.pathname === "/" || parsed.pathname === "")
     ) {
       return parsed.origin;
     }
@@ -195,15 +202,20 @@ async function requestJson<T>(
   }
 
   let payload: unknown = null;
-  const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
-  if (contentType.includes("application/json")) {
+  const rawContentType = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const isJsonContent = rawContentType === "application/json" || rawContentType.endsWith("+json");
+  if (isJsonContent) {
     try {
       payload = await res.json();
     } catch {
+      if (res.ok) {
+        throw new ApiError(502, "Malformed JSON response from local backend.");
+      }
       payload = null;
     }
   } else if (res.ok) {
-    payload = null;
+    await res.text().catch(() => "");
+    throw new ApiError(502, "Unexpected non-JSON response from local backend.");
   } else {
     // Discard non-JSON error markup (e.g., HTML proxy error pages) and use safe status mapping.
     await res.text().catch(() => "");

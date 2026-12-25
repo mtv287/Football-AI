@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   createAnalysisJob,
@@ -34,6 +34,7 @@ import {
   listTeams,
   listVideos,
   rebuildRagIndex,
+  resolveApiBase,
   searchKnowledge,
   sendGeneralChat,
   sendGroundedChat,
@@ -55,6 +56,10 @@ describe("API client", () => {
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("fetches health and system diagnostics via same-origin proxy paths", async () => {
@@ -257,5 +262,35 @@ describe("API client", () => {
     expect(calledUrls).toContain("/api/v1/intelligence/teams/head-to-head?team_a=team%3A1&team_b=team%3A2&limit=5");
     expect(calledUrls).toContain("/api/v1/intelligence/search?q=Arsenal+form&limit=6&team_id=team%3A1");
     expect(calledUrls).toContain("/api/v1/intelligence/reports/r-1/narrative");
+  });
+
+  it("validates NEXT_PUBLIC_API_BASE_URL strictly to bare loopback http origins and falls back when empty", () => {
+    expect(resolveApiBase("")).toBe("");
+    expect(resolveApiBase("http://127.0.0.1:8000")).toBe("http://127.0.0.1:8000");
+    expect(resolveApiBase("http://localhost:8000/")).toBe("http://localhost:8000");
+    expect(resolveApiBase("https://127.0.0.1:8000")).toBe("");
+    expect(resolveApiBase("http://evil.example:8000")).toBe("");
+    expect(resolveApiBase("http://user:pass@127.0.0.1:8000")).toBe("");
+    expect(resolveApiBase("http://127.0.0.1:8000/api")).toBe("");
+    expect(resolveApiBase("http://127.0.0.1:8000?x=1")).toBe("");
+    expect(resolveApiBase("not-a-url")).toBe("");
+
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "   ");
+    vi.stubEnv("NEXT_PUBLIC_API_BASE", "http://127.0.0.1:8000");
+    expect(resolveApiBase()).toBe("http://127.0.0.1:8000");
+    vi.unstubAllEnvs();
+  });
+
+  it("throws ApiError(502) when a 2xx response returns non-JSON markup instead of JSON", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response("<html>fallback</html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      }),
+    );
+    await expect(getHealth()).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringContaining("non-JSON"),
+    });
   });
 });

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Zero-privilege capability for FOOTBALL AI desktop studio (no FS, shell, HTTP, or unused core permissions).",
+  "windows": ["main"],
+  "permissions": []
+}

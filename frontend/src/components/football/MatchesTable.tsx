@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { formatScore, formatShortDate } from "@/lib/format";
+import { matchHref, teamHref } from "@/lib/routes";
 import type { MatchResponse, PaginationInfo } from "@/lib/types";
 import { PaginationControls } from "@/components/ui/PaginationControls";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -50,7 +51,7 @@ export function MatchesTable({ matches, pagination, onChangeOffset }: MatchesTab
                 </td>
                 <td className="py-2.5 pr-3 text-right font-medium text-zinc-100">
                   <Link
-                    href={`/teams/${encodeURIComponent(m.home_team_id)}`}
+                    href={teamHref(m.home_team_id)}
                     className="transition hover:text-emerald-300"
                   >
                     {m.home_team_name}
@@ -58,7 +59,7 @@ export function MatchesTable({ matches, pagination, onChangeOffset }: MatchesTab
                 </td>
                 <td className="py-2.5 px-2 text-center whitespace-nowrap">
                   <Link
-                    href={`/matches/${encodeURIComponent(m.id)}`}
+                    href={matchHref(m.id)}
                     className="inline-block whitespace-nowrap rounded-full border border-white/[0.1] bg-white/[0.05] px-3 py-1 font-mono font-semibold text-zinc-100 tabular-nums transition-all duration-200 hover:border-emerald-400/40 hover:bg-white/[0.1]"
                   >
                     {formatScore(m.home_score, m.away_score)}
@@ -66,7 +67,7 @@ export function MatchesTable({ matches, pagination, onChangeOffset }: MatchesTab
                 </td>
                 <td className="py-2.5 pl-3 font-medium text-zinc-100">
                   <Link
-                    href={`/teams/${encodeURIComponent(m.away_team_id)}`}
+                    href={teamHref(m.away_team_id)}
                     className="transition hover:text-emerald-300"
                   >
                     {m.away_team_name}

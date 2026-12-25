@@ -23,6 +23,7 @@ import {
   listVideos,
 } from "@/lib/api";
 import { formatDateTime, formatDuration, formatPercent } from "@/lib/format";
+import { jobHref } from "@/lib/routes";
 import { useI18n } from "@/lib/i18n";
 import { usePolling } from "@/lib/use-polling";
 import { DetailsDrawer } from "@/components/ui/DetailsDrawer";
@@ -284,7 +285,7 @@ export default function CommandCenterPage() {
               {data.jobs.map((job) => (
                 <Link
                   key={job.id}
-                  href={`/videos/jobs/${encodeURIComponent(job.id)}`}
+                  href={jobHref(job.id)}
                   className="-mx-2.5 flex items-center justify-between gap-3 rounded-2xl px-3 py-2.5 text-xs transition-all duration-200 hover:bg-white/[0.05]"
                 >
                   <div className="min-w-0">

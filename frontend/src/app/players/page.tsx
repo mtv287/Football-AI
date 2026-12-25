@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, Users } from "lucide-react";
 import { isAbortError, listPlayers } from "@/lib/api";
+import { playerHref } from "@/lib/routes";
 import { useI18n } from "@/lib/i18n";
 import type { PaginationInfo, PlayerResponse } from "@/lib/types";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -135,7 +136,7 @@ export default function PlayersDirectoryPage() {
                   <tr key={p.id} className="transition-colors hover:bg-white/[0.03]">
                     <td className="py-2.5 pr-4 font-medium">
                       <Link
-                        href={`/players/${encodeURIComponent(p.id)}`}
+                        href={playerHref(p.id)}
                         className="text-zinc-100 transition hover:text-emerald-300"
                       >
                         {p.name}

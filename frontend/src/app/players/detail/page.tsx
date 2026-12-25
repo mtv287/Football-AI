@@ -1,34 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot } from "lucide-react";
 import { getPlayerStats, getPlayerSummary, isAbortError } from "@/lib/api";
-import { formatNumber, safeDecodeParam } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
+import { readDetailId, teamHref } from "@/lib/routes";
 import type { PlayerStatsResponse, PlayerSummaryResult } from "@/lib/types";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 
 const MIN_MINUTES_BOUNDS = { min: 1, max: 3000 } as const;
 
-export default function PlayerDetailPage() {
-  const params = useParams<{ playerId: string }>();
-  const playerId = safeDecodeParam(params.playerId);
-
+function PlayerDetailContent({ playerId }: { playerId: string | null }) {
   const [summary, setSummary] = useState<PlayerSummaryResult | null>(null);
   const [rawStats, setRawStats] = useState<PlayerStatsResponse | null>(null);
   const [minMinutesDraft, setMinMinutesDraft] = useState("180");
   const [minMinutes, setMinMinutes] = useState(180);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(playerId));
+  const [error, setError] = useState<string | null>(
+    playerId ? null : "Missing player identifier in URL.",
+  );
 
   const rawCtrlRef = useRef<AbortController | null>(null);
   const sumCtrlRef = useRef<AbortController | null>(null);
 
   const loadRawStats = useCallback(async () => {
     if (!playerId) {
-      setError("Malformed player identifier in URL.");
+      setError("Missing player identifier in URL.");
       setLoading(false);
       return;
     }
@@ -78,10 +78,14 @@ export default function PlayerDetailPage() {
 
   useEffect(() => {
     void loadSummary();
+    return () => {
+      sumCtrlRef.current?.abort();
+    };
   }, [loadSummary]);
 
   const applyMinMinutes = () => {
-    const parsed = Math.round(Number(minMinutesDraft));
+    const trimmed = minMinutesDraft.trim();
+    const parsed = trimmed ? Math.round(Number(trimmed)) : Number.NaN;
     const clamped = Number.isFinite(parsed)
       ? Math.max(MIN_MINUTES_BOUNDS.min, Math.min(MIN_MINUTES_BOUNDS.max, parsed))
       : 180;
@@ -115,10 +119,14 @@ export default function PlayerDetailPage() {
         <ErrorBanner
           title="Player Error"
           message={error}
-          onRetry={() => {
-            void loadRawStats();
-            void loadSummary();
-          }}
+          onRetry={
+            playerId
+              ? () => {
+                  void loadRawStats();
+                  void loadSummary();
+                }
+              : undefined
+          }
         />
       ) : null}
 
@@ -143,7 +151,7 @@ export default function PlayerDetailPage() {
               </div>
               {player.team_id ? (
                 <Link
-                  href={`/teams/${encodeURIComponent(player.team_id)}`}
+                  href={teamHref(player.team_id)}
                   className="rounded-full border border-white/[0.1] bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.1]"
                 >
                   View Team →
@@ -282,5 +290,25 @@ export default function PlayerDetailPage() {
         </>
       ) : null}
     </div>
+  );
+}
+
+function PlayerDetailInner() {
+  const searchParams = useSearchParams();
+  const playerId = readDetailId(searchParams);
+  return <PlayerDetailContent key={playerId ?? "__missing__"} playerId={playerId} />;
+}
+
+export default function PlayerDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="liquid-glass rounded-3xl p-10 text-center text-xs text-zinc-400">
+          Loading player...
+        </div>
+      }
+    >
+      <PlayerDetailInner />
+    </Suspense>
   );
 }

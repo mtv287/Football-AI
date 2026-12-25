@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, Swords } from "lucide-react";
 import {
   getHeadToHead,
@@ -11,7 +11,8 @@ import {
   isAbortError,
   listTeams,
 } from "@/lib/api";
-import { formatNumber, formatShortDate, safeDecodeParam } from "@/lib/format";
+import { formatNumber, formatShortDate } from "@/lib/format";
+import { matchHref, playerHref, readDetailId } from "@/lib/routes";
 import type {
   HeadToHeadResult,
   RecordSplit,
@@ -48,10 +49,7 @@ function SplitCard({ title, split }: { title: string; split: RecordSplit }) {
   );
 }
 
-export default function TeamDetailPage() {
-  const params = useParams<{ teamId: string }>();
-  const teamId = safeDecodeParam(params.teamId);
-
+function TeamDetailContent({ teamId }: { teamId: string | null }) {
   const [detail, setDetail] = useState<TeamDetailResponse | null>(null);
   const [analytics, setAnalytics] = useState<TeamAnalyticsResult | null>(null);
   const [formWindow, setFormWindow] = useState(5);
@@ -59,14 +57,16 @@ export default function TeamDetailPage() {
   const [opponentId, setOpponentId] = useState("");
   const [h2h, setH2h] = useState<HeadToHeadResult | null>(null);
   const [h2hError, setH2hError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(teamId));
+  const [error, setError] = useState<string | null>(
+    teamId ? null : "Missing team identifier in URL.",
+  );
 
   const detailCtrlRef = useRef<AbortController | null>(null);
 
   const loadDetail = useCallback(async () => {
     if (!teamId) {
-      setError("Malformed team identifier in URL.");
+      setError("Missing team identifier in URL.");
       setLoading(false);
       return;
     }
@@ -164,7 +164,11 @@ export default function TeamDetailPage() {
       </div>
 
       {error ? (
-        <ErrorBanner title="Team Error" message={error} onRetry={() => void loadDetail()} />
+        <ErrorBanner
+          title="Team Error"
+          message={error}
+          onRetry={teamId ? () => void loadDetail() : undefined}
+        />
       ) : null}
 
       {loading && !detail ? (
@@ -242,7 +246,7 @@ export default function TeamDetailPage() {
                     {analytics.recent_matches.map((rm) => (
                       <Link
                         key={rm.match_id}
-                        href={`/matches/${encodeURIComponent(rm.match_id)}`}
+                        href={matchHref(rm.match_id)}
                         className="liquid-inset flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs transition hover:bg-white/[0.06]"
                       >
                         <div className="min-w-0">
@@ -316,7 +320,7 @@ export default function TeamDetailPage() {
                 {detail.players.map((p) => (
                   <Link
                     key={p.id}
-                    href={`/players/${encodeURIComponent(p.id)}`}
+                    href={playerHref(p.id)}
                     className="liquid-inset flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs transition hover:bg-white/[0.06]"
                   >
                     <div className="min-w-0">
@@ -338,5 +342,25 @@ export default function TeamDetailPage() {
         </>
       ) : null}
     </div>
+  );
+}
+
+function TeamDetailInner() {
+  const searchParams = useSearchParams();
+  const teamId = readDetailId(searchParams);
+  return <TeamDetailContent key={teamId ?? "__missing__"} teamId={teamId} />;
+}
+
+export default function TeamDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="liquid-glass rounded-3xl p-10 text-center text-xs text-zinc-400">
+          Loading team...
+        </div>
+      }
+    >
+      <TeamDetailInner />
+    </Suspense>
   );
 }
