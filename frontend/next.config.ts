@@ -1,4 +1,11 @@
+import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
+
+const appVersion = (
+  JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+    version: string;
+  }
+).version;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
@@ -53,6 +60,9 @@ const LOOPBACK_HOST_CONDITION = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  env: {
+    NEXT_PUBLIC_APP_VERSION: appVersion,
+  },
   images: {
     unoptimized: true,
   },

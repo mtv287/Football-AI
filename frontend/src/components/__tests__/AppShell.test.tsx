@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
 import { resetLocaleForTests } from "@/lib/i18n";
+import packageJson from "../../../package.json";
 import { AppShell } from "../layout/AppShell";
 
 vi.mock("next/navigation", () => ({
@@ -87,6 +88,7 @@ describe("AppShell and TelemetryStrip", () => {
     );
 
     expect(screen.getByText("Workspace Content")).toBeInTheDocument();
+    expect(screen.getByTestId("app-version")).toHaveTextContent(`v${packageJson.version}`);
     expect(screen.queryByText(/Local-First Guarantee/i)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Video & CV Lab/i })).toHaveAttribute(
       "aria-current",

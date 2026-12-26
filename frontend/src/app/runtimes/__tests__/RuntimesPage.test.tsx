@@ -180,7 +180,7 @@ describe("RuntimesPage", () => {
     vi.mocked(tauri.startBackend).mockResolvedValue({
       mode: "managed",
       url: "http://127.0.0.1:8000",
-      version: "1.0.1",
+      version: "1.0.2",
       message: null,
     });
 
@@ -211,7 +211,7 @@ describe("RuntimesPage", () => {
     vi.mocked(tauri.getBackendStatus).mockResolvedValue({
       mode: "managed",
       url: "http://127.0.0.1:8000",
-      version: "1.0.1",
+      version: "1.0.2",
       message: null,
     });
     vi.mocked(tauri.checkRuntimes).mockResolvedValue(ALL_READY_REPORT);
@@ -237,5 +237,104 @@ describe("RuntimesPage", () => {
       resetLocaleForTests("ja");
     });
     expect(await screen.findByText("お使いのGPUに推奨")).toBeInTheDocument();
+  });
+
+  it("displays raw Tauri string errors instead of duplicate fallback titles", async () => {
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "error",
+      url: "http://127.0.0.1:8000",
+      version: null,
+      message: "backend/.venv missing",
+    });
+    vi.mocked(tauri.checkRuntimes).mockResolvedValue(MISSING_REPORT);
+    const rawTauriError =
+      "Step 'pip-torch' exited with status exit code: 1: ERROR: No matching distribution found";
+    vi.mocked(tauri.installRuntime).mockRejectedValueOnce(rawTauriError);
+
+    const user = userEvent.setup();
+    render(<RuntimesPage />);
+
+    await screen.findByText("Recommended for your GPU");
+    await user.click(screen.getByRole("button", { name: "Setup Missing" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(rawTauriError);
+    expect(alert).toHaveTextContent("Installation error");
+    expect(alert.querySelectorAll("p")[1]).toHaveTextContent(rawTauriError);
+  });
+
+  it("handles whitespace-only string rejections and Error instances cleanly", async () => {
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "error",
+      url: "http://127.0.0.1:8000",
+      version: null,
+      message: "backend/.venv missing",
+    });
+    vi.mocked(tauri.checkRuntimes).mockResolvedValue(MISSING_REPORT);
+    vi.mocked(tauri.installRuntime)
+      .mockRejectedValueOnce("   ")
+      .mockRejectedValueOnce(new Error("pip socket reset"));
+
+    const user = userEvent.setup();
+    render(<RuntimesPage />);
+
+    await screen.findByText("Recommended for your GPU");
+    await user.click(screen.getByRole("button", { name: "Setup Missing" }));
+
+    const firstAlert = await screen.findByRole("alert");
+    expect(firstAlert.querySelectorAll("p")[1]).toHaveTextContent("Installation error");
+
+    await user.click(screen.getByRole("button", { name: "Setup Missing" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").querySelectorAll("p")[1]).toHaveTextContent(
+        "pip socket reset",
+      );
+    });
+  });
+
+  it("skips redundant pytorch install when backend_venv already verified CUDA torch", async () => {
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "error",
+      url: "http://127.0.0.1:8000",
+      version: null,
+      message: "backend/.venv missing",
+    });
+    vi.mocked(tauri.checkRuntimes).mockResolvedValue(MISSING_REPORT);
+    vi.mocked(tauri.installRuntime).mockImplementation(async (id) => {
+      if (id === "backend_venv") {
+        return {
+          ...MISSING_REPORT,
+          recommended_verified: 3,
+          items: MISSING_REPORT.items.map((item) =>
+            item.id === "backend_venv" || item.id === "pytorch"
+              ? { ...item, status: "verified", can_install: false, version: "ok" }
+              : item,
+          ),
+        };
+      }
+      return ALL_READY_REPORT;
+    });
+    vi.mocked(tauri.startBackend).mockResolvedValue({
+      mode: "managed",
+      url: "http://127.0.0.1:8000",
+      version: "1.0.2",
+      message: null,
+    });
+
+    const user = userEvent.setup();
+    render(<RuntimesPage />);
+
+    await screen.findByText("Recommended for your GPU");
+    await user.click(screen.getByRole("button", { name: "Setup Missing" }));
+
+    await waitFor(() => {
+      expect(tauri.installRuntime).toHaveBeenCalledWith("backend_venv");
+      expect(tauri.installRuntime).toHaveBeenCalledWith("yolo_model");
+      expect(tauri.installRuntime).not.toHaveBeenCalledWith("pytorch");
+      expect(tauri.startBackend).toHaveBeenCalledTimes(1);
+    });
   });
 });

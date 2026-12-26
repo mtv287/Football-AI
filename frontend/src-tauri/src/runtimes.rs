@@ -29,7 +29,9 @@ use std::os::windows::io::AsHandle;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use crate::backend::{locate_backend_dir, resolve_app_root, venv_python_path};
+use crate::backend::{
+    locate_backend_dir, resolve_app_root, strip_windows_verbatim_prefix, venv_python_path,
+};
 #[cfg(windows)]
 use crate::win_job::WinJobObject;
 
@@ -48,7 +50,7 @@ const MAX_CAPTURE_BYTES: u64 = 64 * 1024;
 
 const PROBE_TIMEOUT_SHORT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT_VENV: Duration = Duration::from_secs(12);
-const PROBE_TIMEOUT_TORCH: Duration = Duration::from_secs(20);
+const PROBE_TIMEOUT_TORCH: Duration = Duration::from_secs(30);
 const MIN_YOLO_MODEL_BYTES: u64 = 1_000_000;
 const MAX_PROGRESS_LINE_CHARS: usize = 400;
 
@@ -651,10 +653,11 @@ fn stream_reader_lines<R: Read>(
     id: RuntimeId,
     stage: String,
     stream_name: &'static str,
-) {
+) -> Option<String> {
     let mut reader = reader;
     let mut buf = [0u8; 1024];
     let mut pending = Vec::<u8>::with_capacity(256);
+    let mut last_line: Option<String> = None;
 
     loop {
         match reader.read(&mut buf) {
@@ -667,6 +670,7 @@ fn stream_reader_lines<R: Read>(
                             let cleaned = sanitize_log_line(&raw);
                             if !cleaned.is_empty() {
                                 emit_progress(&app, id, &stage, &cleaned, stream_name, false, None);
+                                last_line = Some(cleaned);
                             }
                             pending.clear();
                         }
@@ -685,7 +689,20 @@ fn stream_reader_lines<R: Read>(
         let cleaned = sanitize_log_line(&raw);
         if !cleaned.is_empty() {
             emit_progress(&app, id, &stage, &cleaned, stream_name, false, None);
+            last_line = Some(cleaned);
         }
+    }
+
+    last_line
+}
+
+pub fn format_command_failure(stage: &str, exit_status: &str, last_stderr: Option<&str>) -> String {
+    if let Some(detail) = last_stderr.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("Step '{stage}' exited with status {exit_status}: {detail}")
+    } else {
+        format!(
+            "Step '{stage}' exited with status {exit_status}. Review the install log for details."
+        )
     }
 }
 
@@ -758,17 +775,17 @@ fn run_streaming_command(
     if let Some(h) = out_handle {
         let _ = h.join();
     }
-    if let Some(h) = err_handle {
-        let _ = h.join();
-    }
+    let last_stderr = err_handle.and_then(|h| h.join().ok()).flatten();
 
     let exit_status = status?;
     if manager.is_shutting_down() {
         return Err("Installation cancelled because the application is closing.".to_owned());
     }
     if !exit_status.success() {
-        return Err(format!(
-            "Step '{stage}' exited with status {exit_status}. Review the install log for details."
+        return Err(format_command_failure(
+            stage,
+            &exit_status.to_string(),
+            last_stderr.as_deref(),
         ));
     }
     Ok(())
@@ -1068,7 +1085,7 @@ fn verified_venv_python(backend_dir: &Path) -> Option<PathBuf> {
     if !canon_py.starts_with(&canon_venv) {
         return None;
     }
-    Some(canon_py)
+    Some(strip_windows_verbatim_prefix(canon_py))
 }
 
 // --- Individual Runtime Checks ---
@@ -1242,6 +1259,160 @@ fn evaluate_torch_status(probe: &TorchProbeOutput, gpu: &GpuHardwareInfo) -> Run
     }
 }
 
+fn probe_torch_in_venv(venv_py: &Path) -> Result<Option<TorchProbeOutput>, String> {
+    let mut cmd = Command::new(venv_py);
+    clear_python_env(&mut cmd);
+    cmd.args([
+        "-I",
+        "-c",
+        "import json, torch; print(json.dumps({'version': torch.__version__, 'cuda_available': bool(torch.cuda.is_available()), 'cuda_version': torch.version.cuda}))",
+    ]);
+
+    match run_command_capture(cmd, PROBE_TIMEOUT_TORCH) {
+        Ok((true, stdout, _)) => serde_json::from_str::<TorchProbeOutput>(stdout.trim())
+            .map(Some)
+            .map_err(|_| "Unexpected PyTorch probe response.".to_owned()),
+        Ok((false, _, _)) => Ok(None),
+        Err(err) => Err(format!("Failed to probe PyTorch: {err}")),
+    }
+}
+
+pub fn build_torch_cuda_pip_args(index_url: &str, force_reinstall: bool) -> Vec<&str> {
+    let mut args = vec![
+        "-I",
+        "-m",
+        "pip",
+        "install",
+        "--isolated",
+        "--disable-pip-version-check",
+        "--upgrade",
+    ];
+    if force_reinstall {
+        args.push("--force-reinstall");
+    }
+    args.extend(["torch", "torchvision", "--index-url", index_url]);
+    args
+}
+
+fn has_torch_site_package(backend_dir: &Path) -> bool {
+    let venv_dir = backend_dir.join(".venv");
+    #[cfg(windows)]
+    {
+        venv_dir
+            .join("Lib")
+            .join("site-packages")
+            .join("torch")
+            .exists()
+    }
+    #[cfg(not(windows))]
+    {
+        let lib_dir = venv_dir.join("lib");
+        let Ok(entries) = fs::read_dir(lib_dir) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            entry.file_name().to_string_lossy().starts_with("python")
+                && entry.path().join("site-packages").join("torch").exists()
+        })
+    }
+}
+
+fn should_force_reinstall_cuda_torch(
+    existing: Option<&TorchProbeOutput>,
+    torch_dir_present: bool,
+) -> bool {
+    match existing {
+        Some(probe) => !probe.cuda_available || probe.version.contains("+cpu"),
+        None => torch_dir_present,
+    }
+}
+
+fn verify_cuda_torch_available(venv_py: &Path) -> Result<TorchProbeOutput, String> {
+    match probe_torch_in_venv(venv_py)? {
+        Some(probe) if probe.cuda_available => Ok(probe),
+        Some(probe) => Err(format!(
+            "PyTorch {} installed, but torch.cuda.is_available() is False.",
+            sanitize_log_line(&probe.version)
+        )),
+        None => Err("PyTorch failed to import after CUDA installation.".to_owned()),
+    }
+}
+
+fn install_cuda_pytorch_wheels(
+    app: &AppHandle,
+    manager: &RuntimeManager,
+    id: RuntimeId,
+    backend_dir: &Path,
+    venv_py: &Path,
+    gpu: &GpuHardwareInfo,
+    initial_force_reinstall: bool,
+) -> Result<(), String> {
+    let indices = select_cuda_wheel_indices(gpu.driver_version.as_deref());
+    let mut last_err = String::new();
+    let mut force_reinstall = initial_force_reinstall;
+
+    for index_url in indices {
+        let mode_note = if force_reinstall {
+            " (force-reinstall)"
+        } else {
+            ""
+        };
+        emit_progress(
+            app,
+            id,
+            "pytorch-cuda",
+            &format!("Installing CUDA PyTorch from {index_url}{mode_note}..."),
+            "system",
+            false,
+            None,
+        );
+        let mut cmd = Command::new(venv_py);
+        clear_python_env(&mut cmd);
+        clear_pip_env(&mut cmd);
+        cmd.args(build_torch_cuda_pip_args(index_url, force_reinstall));
+        match run_streaming_command(app, manager, id, "pip-torch", cmd) {
+            Ok(()) => match verify_cuda_torch_available(venv_py) {
+                Ok(probe) => {
+                    let cuda_tag = probe
+                        .cuda_version
+                        .as_deref()
+                        .map(sanitize_log_line)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "enabled".to_owned());
+                    emit_progress(
+                        app,
+                        id,
+                        "pytorch-cuda",
+                        &format!(
+                            "Verified CUDA PyTorch {} (CUDA {cuda_tag}, torch.cuda.is_available() == True).",
+                            sanitize_log_line(&probe.version)
+                        ),
+                        "system",
+                        false,
+                        None,
+                    );
+                    return Ok(());
+                }
+                Err(verify_err) => {
+                    emit_progress(app, id, "pytorch-cuda", &verify_err, "stderr", false, None);
+                    last_err = verify_err;
+                    force_reinstall = true;
+                }
+            },
+            Err(err) => {
+                if manager.is_shutting_down() {
+                    return Err(err);
+                }
+                last_err = err;
+                if has_torch_site_package(backend_dir) {
+                    force_reinstall = true;
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
 fn check_pytorch_item(backend_dir: Option<&Path>, gpu: &GpuHardwareInfo) -> RuntimeItemReport {
     let Some(dir) = backend_dir else {
         return RuntimeItemReport {
@@ -1268,29 +1439,9 @@ fn check_pytorch_item(backend_dir: Option<&Path>, gpu: &GpuHardwareInfo) -> Runt
         };
     };
 
-    let mut cmd = Command::new(&venv_py);
-    clear_python_env(&mut cmd);
-    cmd.args([
-        "-I",
-        "-c",
-        "import json, torch; print(json.dumps({'version': torch.__version__, 'cuda_available': bool(torch.cuda.is_available()), 'cuda_version': torch.version.cuda}))",
-    ]);
-
-    match run_command_capture(cmd, PROBE_TIMEOUT_TORCH) {
-        Ok((true, stdout, _)) => match serde_json::from_str::<TorchProbeOutput>(stdout.trim()) {
-            Ok(probe) => evaluate_torch_status(&probe, gpu),
-            Err(_) => RuntimeItemReport {
-                id: RuntimeId::Pytorch,
-                group: RuntimeGroup::Recommended,
-                status: RuntimeStatus::Error,
-                required: true,
-                version: None,
-                detail: "Unexpected PyTorch probe response.".to_owned(),
-                can_install: true,
-                can_start: false,
-            },
-        },
-        Ok((false, _, _)) => RuntimeItemReport {
+    match probe_torch_in_venv(&venv_py) {
+        Ok(Some(probe)) => evaluate_torch_status(&probe, gpu),
+        Ok(None) => RuntimeItemReport {
             id: RuntimeId::Pytorch,
             group: RuntimeGroup::Recommended,
             status: RuntimeStatus::Missing,
@@ -1310,7 +1461,7 @@ fn check_pytorch_item(backend_dir: Option<&Path>, gpu: &GpuHardwareInfo) -> Runt
             status: RuntimeStatus::Error,
             required: true,
             version: None,
-            detail: format!("Failed to probe PyTorch: {err}"),
+            detail: err,
             can_install: true,
             can_start: false,
         },
@@ -1749,6 +1900,38 @@ fn install_backend_venv(app: &AppHandle, manager: &RuntimeManager) -> Result<(),
         pip_upgrade,
     )?;
 
+    // Install CUDA torch + torchvision BEFORE `pip install -e ".[cv]"` so ultralytics
+    // never downloads `torch+cpu` first on NVIDIA systems.
+    let gpu = detect_nvidia_gpu();
+    if gpu.available {
+        let existing = probe_torch_in_venv(&venv_py).ok().flatten();
+        if existing.as_ref().is_some_and(|p| p.cuda_available) {
+            emit_progress(
+                app,
+                RuntimeId::BackendVenv,
+                "pytorch-cuda",
+                "CUDA PyTorch already verified in backend/.venv; keeping existing build.",
+                "system",
+                false,
+                None,
+            );
+        } else {
+            let force = should_force_reinstall_cuda_torch(
+                existing.as_ref(),
+                has_torch_site_package(&backend_dir),
+            );
+            install_cuda_pytorch_wheels(
+                app,
+                manager,
+                RuntimeId::BackendVenv,
+                &backend_dir,
+                &venv_py,
+                &gpu,
+                force,
+            )?;
+        }
+    }
+
     let mut install_deps = Command::new(&venv_py);
     clear_python_env(&mut install_deps);
     clear_pip_env(&mut install_deps);
@@ -1779,45 +1962,20 @@ fn install_pytorch(app: &AppHandle, manager: &RuntimeManager) -> Result<(), Stri
     let gpu = detect_nvidia_gpu();
 
     if gpu.available {
-        let indices = select_cuda_wheel_indices(gpu.driver_version.as_deref());
-        let mut last_err = String::new();
-        for index_url in indices {
-            emit_progress(
-                app,
-                RuntimeId::Pytorch,
-                "pytorch-cuda",
-                &format!("Installing CUDA PyTorch from {index_url}..."),
-                "system",
-                false,
-                None,
-            );
-            let mut cmd = Command::new(&venv_py);
-            clear_python_env(&mut cmd);
-            clear_pip_env(&mut cmd);
-            cmd.args([
-                "-I",
-                "-m",
-                "pip",
-                "install",
-                "--isolated",
-                "--disable-pip-version-check",
-                "--upgrade",
-                "torch",
-                "torchvision",
-                "--index-url",
-                index_url,
-            ]);
-            match run_streaming_command(app, manager, RuntimeId::Pytorch, "pip-torch", cmd) {
-                Ok(()) => return Ok(()),
-                Err(err) => {
-                    if manager.is_shutting_down() {
-                        return Err(err);
-                    }
-                    last_err = err;
-                }
-            }
-        }
-        Err(last_err)
+        let existing = probe_torch_in_venv(&venv_py).ok().flatten();
+        let force = should_force_reinstall_cuda_torch(
+            existing.as_ref(),
+            has_torch_site_package(&backend_dir),
+        );
+        install_cuda_pytorch_wheels(
+            app,
+            manager,
+            RuntimeId::Pytorch,
+            &backend_dir,
+            &venv_py,
+            &gpu,
+            force,
+        )
     } else {
         emit_progress(
             app,
@@ -1846,6 +2004,24 @@ fn install_pytorch(app: &AppHandle, manager: &RuntimeManager) -> Result<(), Stri
     }
 }
 
+const YOLO_DOWNLOAD_SCRIPT: &str = concat!(
+    "import os, sys\n",
+    "from pathlib import Path\n",
+    "models_dir = Path(sys.argv[1]).resolve()\n",
+    "models_dir.mkdir(parents=True, exist_ok=True)\n",
+    "os.chdir(str(models_dir))\n",
+    "from ultralytics import YOLO, settings\n",
+    "try:\n",
+    "    settings.update({'sync': False})\n",
+    "except Exception:\n",
+    "    pass\n",
+    "YOLO('yolo11n.pt')\n",
+    "target = models_dir / 'yolo11n.pt'\n",
+    "if target.is_symlink() or not target.is_file() or target.resolve().parent != models_dir or target.stat().st_size < 1_000_000:\n",
+    "    raise RuntimeError('Downloaded yolo11n.pt missing, symlinked, or incomplete')\n",
+    "print(f'Verified {target.name} ({target.stat().st_size / (1024 * 1024):.1f} MB)')\n",
+);
+
 fn install_yolo_model(app: &AppHandle, manager: &RuntimeManager) -> Result<(), String> {
     let backend_dir = locate_backend_dir()?;
     let app_root = resolve_app_root(&backend_dir);
@@ -1869,27 +2045,11 @@ fn install_yolo_model(app: &AppHandle, manager: &RuntimeManager) -> Result<(), S
         "Install Backend Environment (.venv) before downloading yolo11n.pt.".to_owned()
     })?;
 
-    let script = "\
-import os, sys\n\
-from pathlib import Path\n\
-models_dir = Path(sys.argv[1]).resolve()\n\
-models_dir.mkdir(parents=True, exist_ok=True)\n\
-os.chdir(str(models_dir))\n\
-from ultralytics import YOLO, settings\n\
-try:\n\
-    settings.update({'sync': False})\n\
-except Exception:\n\
-    pass\n\
-YOLO('yolo11n.pt')\n\
-target = models_dir / 'yolo11n.pt'\n\
-if target.is_symlink() or not target.is_file() or target.resolve().parent != models_dir or target.stat().st_size < 1_000_000:\n\
-    raise RuntimeError('Downloaded yolo11n.pt missing, symlinked, or incomplete')\n\
-print(f'Verified {target.name} ({target.stat().st_size / (1024 * 1024):.1f} MB)')\n\
-";
-
+    let canon_models = strip_windows_verbatim_prefix(canon_models);
     let mut cmd = Command::new(&venv_py);
     clear_python_env(&mut cmd);
-    cmd.args(["-I", "-c", script]).arg(&canon_models);
+    cmd.args(["-I", "-c", YOLO_DOWNLOAD_SCRIPT])
+        .arg(&canon_models);
     run_streaming_command(app, manager, RuntimeId::YoloModel, "download-yolo", cmd)
 }
 
@@ -2030,5 +2190,74 @@ mod tests {
     fn sanitizes_ansi_and_control_characters_from_log_lines() {
         let raw = "\x1b[32mInstalling\x1b[0m\x07\x00 torch\x1b]0;title\x07 100%";
         assert_eq!(sanitize_log_line(raw), "Installing torch 100%");
+    }
+
+    #[test]
+    fn builds_cuda_torch_pip_args_with_and_without_force_reinstall() {
+        let fresh = build_torch_cuda_pip_args(TORCH_INDEX_CU132, false);
+        assert!(fresh.contains(&"--upgrade"));
+        assert!(!fresh.contains(&"--force-reinstall"));
+        assert!(!fresh.contains(&"--no-deps"));
+        assert!(fresh.contains(&"torch"));
+        assert!(fresh.contains(&"torchvision"));
+        assert!(fresh.contains(&"--index-url"));
+        assert!(fresh.contains(&TORCH_INDEX_CU132));
+
+        let forced = build_torch_cuda_pip_args(TORCH_INDEX_CU128, true);
+        assert!(forced.contains(&"--force-reinstall"));
+        assert!(!forced.contains(&"--no-deps"));
+        assert!(forced.contains(&TORCH_INDEX_CU128));
+    }
+
+    #[test]
+    fn determines_when_cuda_torch_requires_force_reinstall() {
+        let cpu_plus = TorchProbeOutput {
+            version: "2.16.0+cpu".to_owned(),
+            cuda_available: false,
+            cuda_version: None,
+        };
+        let cpu_pypi = TorchProbeOutput {
+            version: "2.16.0".to_owned(),
+            cuda_available: false,
+            cuda_version: None,
+        };
+        let cuda_ok = TorchProbeOutput {
+            version: "2.16.0+cu132".to_owned(),
+            cuda_available: true,
+            cuda_version: Some("13.2".to_owned()),
+        };
+
+        assert!(!should_force_reinstall_cuda_torch(None, false));
+        assert!(should_force_reinstall_cuda_torch(None, true));
+        assert!(should_force_reinstall_cuda_torch(Some(&cpu_plus), false));
+        assert!(should_force_reinstall_cuda_torch(Some(&cpu_pypi), false));
+        assert!(!should_force_reinstall_cuda_torch(Some(&cuda_ok), true));
+    }
+
+    #[test]
+    fn formats_command_failure_with_optional_stderr_tail() {
+        assert_eq!(
+            format_command_failure(
+                "pip-torch",
+                "exit code: 1",
+                Some("ERROR: No matching distribution found"),
+            ),
+            "Step 'pip-torch' exited with status exit code: 1: ERROR: No matching distribution found"
+        );
+        assert_eq!(
+            format_command_failure("pip-torch", "exit code: 1", Some("   ")),
+            "Step 'pip-torch' exited with status exit code: 1. Review the install log for details."
+        );
+        assert_eq!(
+            format_command_failure("pip-install", "exit code: 2", None),
+            "Step 'pip-install' exited with status exit code: 2. Review the install log for details."
+        );
+    }
+
+    #[test]
+    fn yolo_download_script_preserves_python_indentation() {
+        assert!(YOLO_DOWNLOAD_SCRIPT.contains("\ntry:\n    settings.update({'sync': False})\n"));
+        assert!(YOLO_DOWNLOAD_SCRIPT.contains("\nexcept Exception:\n    pass\n"));
+        assert!(YOLO_DOWNLOAD_SCRIPT.contains(":\n    raise RuntimeError("));
     }
 }

@@ -29,6 +29,7 @@ export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { t } = useI18n();
+  const appVersion = process.env.NEXT_PUBLIC_APP_VERSION;
 
   const navItems = [
     { href: "/", label: t.nav.commandCenter, icon: LayoutDashboard, exact: true },
@@ -115,6 +116,16 @@ export function AppShell({ children }: AppShellProps) {
           );
         })}
       </nav>
+      {appVersion ? (
+        <div className="border-t border-[#232b36] px-4 py-2.5">
+          <p
+            data-testid="app-version"
+            className="font-mono text-[11px] font-medium text-[#788496] tabular-nums"
+          >
+            v{appVersion}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 

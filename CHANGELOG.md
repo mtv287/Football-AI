@@ -2,6 +2,19 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [1.0.2] - 2026-12-26 (Runtimes Error Clarity, CUDA Install Order & Sidebar Version)
+### Fixed
+- **Surface real Tauri string errors on `/runtimes` (`frontend/src/app/runtimes/page.tsx`):** Added private `formatTauriError(err, fallback)` helper so string rejections from Tauri `invoke()` (plus `Error.message` and message-bearing objects) appear in the error banner instead of duplicating `"Installation error"`.
+- **CUDA-first `.venv` setup, CPU-to-CUDA replacement & stderr tail capture (`frontend/src-tauri/src/runtimes.rs`):**
+  - On NVIDIA hosts, `install_backend_venv` now installs CUDA `torch` + `torchvision` **before** running `pip install -e ".[cv]"` so `ultralytics` never downloads `torch+cpu` first.
+  - `install_pytorch` detects existing `+cpu` / non-CUDA installs (or leftover `torch` site-packages) and passes `--force-reinstall` (preserving CUDA wheel dependencies) to replace them, then verifies `torch.cuda.is_available() == True`.
+  - Streaming installer commands now capture the last non-empty stderr line and include it in the returned error string; stripped Windows verbatim `\\?\` prefixes before passing paths to Python/pip; raised torch probe timeout from `20s` to `30s`.
+  - Fixed `install_yolo_model` Python script indentation (Rust backslash line continuations previously stripped leading spaces inside `try`/`except`/`if`, causing `IndentationError` during clean-folder `yolo11n.pt` download).
+### Added
+- **Sidebar footer version label (`AppShell.tsx`):** Displays the muted current app version (`v1.0.2`) at the bottom-left of the sidebar, sourced from `frontend/package.json` via `next.config.ts` / `vitest.config.ts`.
+### Changed
+- Bumped version to **`1.0.2`** across `backend/app/__init__.py`, `backend/pyproject.toml`, `frontend/package.json` (+ `package-lock.json`), `frontend/src-tauri/Cargo.toml` (+ `Cargo.lock`), `frontend/src-tauri/tauri.conf.json`, and `scripts/build_release.ps1`.
+
 ## [1.0.1] - 2026-12-26 (Single-ZIP Portable Package & Built-In Runtimes Manager)
 ### Added
 - **Single-ZIP Portable Package (`scripts/build_release.ps1`):**

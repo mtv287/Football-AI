@@ -53,6 +53,27 @@ function isItemReady(item: RuntimeItemReport): boolean {
   return item.status === "verified" || item.status === "running";
 }
 
+function formatTauriError(err: unknown, fallback: string): string {
+  if (typeof err === "string") {
+    const trimmed = err.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  if (err instanceof Error) {
+    const trimmed = err.message.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  if (
+    err &&
+    typeof err === "object" &&
+    "message" in err &&
+    typeof (err as { message: unknown }).message === "string"
+  ) {
+    const trimmed = (err as { message: string }).message.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return fallback;
+}
+
 export default function RuntimesPage() {
   const { t } = useI18n();
   const router = useRouter();
@@ -104,7 +125,7 @@ export default function RuntimesPage() {
         }
       } catch (err) {
         if (!mountedRef.current) return;
-        setActionError(err instanceof Error ? err.message : t.runtimes.backendErrorTitle);
+        setActionError(formatTauriError(err, t.runtimes.backendErrorTitle));
       } finally {
         if (mountedRef.current) {
           setStartingBackend(false);
@@ -128,7 +149,7 @@ export default function RuntimesPage() {
       return { nextReport, nextBackend };
     } catch (err) {
       if (!mountedRef.current) return;
-      setCheckError(err instanceof Error ? err.message : t.runtimes.checkErrorTitle);
+      setCheckError(formatTauriError(err, t.runtimes.checkErrorTitle));
       return undefined;
     } finally {
       if (mountedRef.current) {
@@ -217,7 +238,7 @@ export default function RuntimesPage() {
       }
     } catch (err) {
       if (!mountedRef.current) return;
-      setActionError(err instanceof Error ? err.message : t.runtimes.installErrorTitle);
+      setActionError(formatTauriError(err, t.runtimes.installErrorTitle));
       await verifyAll();
     } finally {
       actionLockRef.current = false;
@@ -258,7 +279,7 @@ export default function RuntimesPage() {
       }
     } catch (err) {
       if (!mountedRef.current) return;
-      setActionError(err instanceof Error ? err.message : t.runtimes.installErrorTitle);
+      setActionError(formatTauriError(err, t.runtimes.installErrorTitle));
       await verifyAll();
     } finally {
       actionLockRef.current = false;
@@ -278,7 +299,7 @@ export default function RuntimesPage() {
       await verifyAll();
     } catch (err) {
       if (!mountedRef.current) return;
-      setActionError(err instanceof Error ? err.message : t.runtimes.installErrorTitle);
+      setActionError(formatTauriError(err, t.runtimes.installErrorTitle));
     } finally {
       if (mountedRef.current) {
         setStartingOllama(false);

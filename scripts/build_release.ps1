@@ -3,7 +3,7 @@
 param(
     [switch]$SkipTests,
     [switch]$IncludeNsis,
-    [string]$OutDir = "dist\release-v1.0.1"
+    [string]$OutDir = "dist\release-v1.0.2"
 )
 
 Set-StrictMode -Version Latest
@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$ExpectedVersion = "1.0.1"
+$ExpectedVersion = "1.0.2"
 $EscapedVersion = [regex]::Escape($ExpectedVersion)
 $PortableZipName = "FootballAI-v$ExpectedVersion-win-x64.zip"
 $PortableExeName = "FOOTBALL AI.exe"
