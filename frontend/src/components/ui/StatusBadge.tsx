@@ -62,6 +62,21 @@ const STATUS_STYLES: Record<string, StatusStyle> = {
   none: {
     className: "border border-white/[0.06] bg-white/[0.04] text-zinc-400",
   },
+  idle: {
+    className: "border border-white/[0.06] bg-white/[0.04] text-zinc-400",
+  },
+  starting: {
+    className:
+      "border border-amber-400/25 bg-amber-400/10 text-amber-200 animate-pulse motion-reduce:animate-none",
+    dotClass: "bg-amber-400",
+  },
+  stopping: {
+    className: "border border-amber-400/20 bg-amber-400/[0.08] text-amber-200",
+  },
+  error: {
+    className: "border border-rose-400/25 bg-rose-500/10 text-rose-200",
+    dotClass: "bg-rose-400",
+  },
 };
 
 interface StatusBadgeProps {

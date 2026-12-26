@@ -109,6 +109,16 @@ export interface QueueSnapshot {
   max_waiting: number;
 }
 
+export interface LiveDiagnosticsSummary {
+  active: boolean;
+  state: LiveSessionState;
+  session_id: string | null;
+  source_type: LiveSourceType | null;
+  frame_seq: number;
+  effective_fps: number | null;
+  sse_clients: number;
+}
+
 export interface DiagnosticsResponse {
   system: SystemStats;
   gpu: GpuStats;
@@ -119,6 +129,7 @@ export interface DiagnosticsResponse {
     gpu: QueueSnapshot;
     football_sync: QueueSnapshot;
   };
+  live?: LiveDiagnosticsSummary;
   runtime: Record<string, string | null>;
 }
 
@@ -789,4 +800,181 @@ export interface CreateReportRequest {
   match_id?: string;
   job_id?: string;
   include_narrative?: boolean;
+}
+
+// --- Phase 6: Live Stream Ingestion & Real-Time Sampled Analysis ---
+
+export type LiveSourceType = "file_replay" | "webcam" | "stream_url";
+export type LiveSessionState = "idle" | "starting" | "running" | "stopping" | "error";
+
+export interface LiveUploadedVideoOption {
+  id: string;
+  original_name: string;
+  duration_s: number;
+  width: number;
+  height: number;
+  fps: number;
+}
+
+export interface LiveSourcesResponse {
+  demo: {
+    available: boolean;
+    filename: string;
+    label: string;
+  };
+  uploaded_videos: LiveUploadedVideoOption[];
+  webcam: {
+    enabled: boolean;
+    max_device_index: number;
+  };
+  stream_url: {
+    enabled: boolean;
+    allow_private: boolean;
+    allowed_schemes: string[];
+  };
+  defaults: {
+    sample_fps: number;
+    imgsz: number;
+    window_s: number;
+    unload_ollama: boolean;
+    preview_width: number;
+  };
+}
+
+export interface StartLiveRequest {
+  source_type: LiveSourceType;
+  video_id?: string | null;
+  device_index?: number | null;
+  stream_url?: string | null;
+  loop?: boolean;
+  sample_fps?: number;
+  imgsz?: number;
+  window_s?: number;
+  overlay?: boolean;
+  unload_ollama?: boolean;
+}
+
+export interface LiveHistoryPoint {
+  frame_seq: number;
+  captured_at: string;
+  players_current: number;
+  effective_fps: number;
+  inference_ms_ema: number | null;
+  ball_detection_ratio: number;
+}
+
+export interface LiveMeasuredTelemetry {
+  source: "measured";
+  frames_processed: number;
+  window_frames: number;
+  window_capacity: number;
+  dropped_frames: number;
+  loop_count: number;
+  target_sample_fps: number;
+  effective_fps: number;
+  imgsz: number;
+  inference_ms_ema: number | null;
+  peak_torch_vram_mb: number | null;
+  players_current: number;
+  players_per_frame: {
+    min: number;
+    mean: number;
+    max: number;
+  };
+  unique_track_ids_window: number;
+  player_detections_session: number;
+  ball_detections_session: number;
+  ball_detections_window: number;
+  frames_with_ball_window: number;
+  ball_detection_ratio: number;
+  session_ball_detection_ratio: number;
+}
+
+export interface LiveEstimatedTelemetry {
+  source: "estimated";
+  coordinate_space: string;
+  team_detection_share: {
+    team_0_detections: number;
+    team_1_detections: number;
+    unknown_detections: number;
+    team_0_share: number;
+    team_1_share: number;
+    unknown_share: number;
+  };
+  team_spatial: {
+    team_0: TeamSpatialBlock;
+    team_1: TeamSpatialBlock;
+  };
+  inter_team_separation: {
+    frames_evaluated: number;
+    mean_euclidean_norm: number | null;
+    mean_horizontal_delta_t1_minus_t0: number | null;
+  };
+  ball_analytics: CVTacticalSummary["estimated"]["ball_analytics"];
+}
+
+export type ReliabilityLevel = "reliable" | "limited" | "insufficient";
+
+export interface LiveDataQuality {
+  overall_reliability: ReliabilityLevel;
+  metric_reliability: {
+    player_counts: ReliabilityLevel;
+    team_spatial: ReliabilityLevel;
+    ball_analytics: ReliabilityLevel;
+  };
+  warnings: string[];
+  unavailable_metrics: UnavailableMetric[];
+}
+
+export interface LiveTelemetry {
+  measured: LiveMeasuredTelemetry;
+  estimated: LiveEstimatedTelemetry;
+  data_quality: LiveDataQuality;
+}
+
+export interface LiveHeatmapResponse {
+  scope: HeatmapScope;
+  grid_w: number;
+  grid_h: number;
+  sample_count: number;
+  coordinate_space: string;
+  source: "estimated";
+  grid: number[][];
+}
+
+export interface LiveStatusResponse {
+  session_id: string | null;
+  state: LiveSessionState;
+  active: boolean;
+  started_at: string | null;
+  stopped_at: string | null;
+  source: {
+    source_type: LiveSourceType;
+    label: string;
+    redacted_target: string;
+    loop: boolean;
+  } | null;
+  config: {
+    source_type: LiveSourceType;
+    video_id: string | null;
+    device_index: number | null;
+    source_label: string | null;
+    loop: boolean;
+    sample_fps: number;
+    imgsz: number;
+    window_s: number;
+    player_conf: number;
+    ball_conf: number;
+    model_name: string;
+    preview_width: number;
+    jpeg_quality: number;
+    overlay: boolean;
+    unload_ollama: boolean;
+  } | null;
+  frame_seq: number;
+  has_frame: boolean;
+  last_captured_at: string | null;
+  telemetry: LiveTelemetry | null;
+  history: LiveHistoryPoint[];
+  error: { code: string; message: string } | null;
 }

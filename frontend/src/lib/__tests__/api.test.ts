@@ -5,6 +5,7 @@ import {
   createReport,
   deleteMatchLink,
   fetchHeatmapBlobUrl,
+  fetchLiveFrameBlobUrl,
   generateReportNarrative,
   getComputedStandings,
   getCVTacticalSummary,
@@ -15,6 +16,10 @@ import {
   getJob,
   getJobResults,
   getLeagueStandings,
+  getLiveEventsUrl,
+  getLiveHeatmapJson,
+  getLiveSources,
+  getLiveStatus,
   getMatch,
   getMatchLink,
   getPlayerStats,
@@ -38,6 +43,8 @@ import {
   searchKnowledge,
   sendGeneralChat,
   sendGroundedChat,
+  startLiveSession,
+  stopLiveSession,
   triggerSync,
   uploadVideo,
   upsertMatchLink,
@@ -292,5 +299,51 @@ describe("API client", () => {
       status: 502,
       message: expect.stringContaining("non-JSON"),
     });
+  });
+
+  it("validates live JPEG preview magic bytes, handles 204, and hits live endpoints", async () => {
+    const createObjUrl = vi.fn(() => "blob:http://localhost:3000/live-frame-1");
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjUrl,
+      revokeObjectURL: vi.fn(),
+    });
+
+    expect(getLiveEventsUrl()).toBe("/api/v1/live/events");
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect(await fetchLiveFrameBlobUrl(1)).toBeNull();
+
+    const validJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    fetchMock.mockResolvedValueOnce(
+      new Response(validJpeg, { status: 200, headers: { "Content-Type": "image/jpeg" } }),
+    );
+    expect(await fetchLiveFrameBlobUrl(2)).toBe("blob:http://localhost:3000/live-frame-1");
+
+    // Spoofed JPEG rejected
+    fetchMock.mockResolvedValueOnce(
+      new Response("not-a-jpeg", { status: 200, headers: { "Content-Type": "image/jpeg" } }),
+    );
+    await expect(fetchLiveFrameBlobUrl(3)).rejects.toMatchObject({ status: 502 });
+
+    // Non-JPEG MIME rejected
+    fetchMock.mockResolvedValueOnce(
+      new Response("<svg/>", { status: 200, headers: { "Content-Type": "image/svg+xml" } }),
+    );
+    await expect(fetchLiveFrameBlobUrl(4)).rejects.toMatchObject({ status: 502 });
+
+    fetchMock.mockImplementation(async () => mockJsonResponse({ state: "idle" }));
+    await getLiveSources();
+    await getLiveStatus();
+    await startLiveSession({ source_type: "file_replay", sample_fps: 3 });
+    await stopLiveSession();
+    await getLiveHeatmapJson("all_players");
+
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls).toContain("/api/v1/live/sources");
+    expect(urls).toContain("/api/v1/live/status");
+    expect(urls).toContain("/api/v1/live/start");
+    expect(urls).toContain("/api/v1/live/stop");
+    expect(urls).toContain("/api/v1/live/heatmaps/all_players");
   });
 });

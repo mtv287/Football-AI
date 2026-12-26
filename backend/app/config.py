@@ -132,6 +132,20 @@ class Settings(BaseSettings):
     )
     rag_auto_index_on_sync: bool = True
 
+    # Live Stream Ingestion & Real-Time Sampled Analysis (Phase 6)
+    live_default_sample_fps: float = Field(default=3.0, ge=1.0, le=5.0, allow_inf_nan=False)
+    live_default_imgsz: int = Field(default=640, ge=320, le=1280)
+    live_default_window_s: float = Field(default=60.0, ge=15.0, le=300.0, allow_inf_nan=False)
+    live_preview_width: int = Field(default=640, ge=320, le=960)
+    live_jpeg_quality: int = Field(default=75, ge=40, le=90)
+    live_allow_stream_url: bool = False
+    live_allow_private_streams: bool = False
+    live_stream_allowed_hosts: list[str] = Field(default_factory=list)
+    live_stream_open_timeout_ms: int = Field(default=5000, ge=1000, le=30000)
+    live_stream_read_timeout_ms: int = Field(default=5000, ge=1000, le=30000)
+    live_max_sse_clients: int = Field(default=4, ge=1, le=16)
+    live_sse_max_duration_s: float = Field(default=110.0, ge=10.0, le=120.0, allow_inf_nan=False)
+
     @property
     def resolved_db_path(self) -> Path:
         return self.db_path if self.db_path is not None else self.data_dir / "football_ai.db"
@@ -166,11 +180,11 @@ class Settings(BaseSettings):
             raise ValueError("cv_default_model must be a bare .pt filename inside models_dir")
         return value
 
-    @field_validator("cv_default_imgsz")
+    @field_validator("cv_default_imgsz", "live_default_imgsz")
     @classmethod
     def _validate_imgsz_stride(cls, value: int) -> int:
         if value % 32 != 0:
-            raise ValueError("cv_default_imgsz must be a multiple of 32")
+            raise ValueError("imgsz must be a multiple of 32")
         return value
 
     @field_validator("thesportsdb_api_key")

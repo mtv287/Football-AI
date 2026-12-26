@@ -93,5 +93,6 @@ async def diagnostics(request: Request) -> dict[str, Any]:
             "gpu": request.app.state.gpu_limiter.snapshot(),
             "football_sync": request.app.state.football_sync_limiter.snapshot(),
         },
+        "live": request.app.state.live_manager.diagnostics_summary(),
         "runtime": _runtime_info(),
     }

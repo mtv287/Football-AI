@@ -62,6 +62,20 @@ Model: `qwen3:1.7b` (Q4_K_M), `num_ctx=2048`, `think=false`, `OLLAMA_MAX_LOADED_
 | GPU VRAM delta (before load → loaded → after `keep_alive=0`) | 903 MiB → **2,537 MiB** → 1,009 MiB (`unload_frees_vram: true`) |
 | Backend FastAPI process RSS | 57.9 MB idle / 84.0 MB active (torch not imported) |
 
+### 5. Phase 6 Live Stream Real-Time Replay Benchmark (`data/football1.mp4` via `football-ai-desktop.exe`)
+Source: `data/football1.mp4` (`1920x1080`, `60 fps`, `30.02 s`, `file_replay`, `loop=true`) paced at `1.0x` real time, sampled at `3.0 FPS`, `imgsz=640`, FP16 `yolo11n.pt` + ByteTrack + online `RollingTeamClassifier` + `32×18` rolling heatmaps + `640px` Q75 annotated JPEG + live SSE (`Origin: http://tauri.localhost`).
+
+| Metric | Measured Value |
+|---|---|
+| Target / Effective Sampled FPS | `3.00` target → **`2.91–2.92` effective FPS** steady-state across loop wrap |
+| Warm Per-Frame Inference EMA (`640px` FP16) | **`20.3 – 22.7 ms`** (after cold CUDA init) |
+| Peak Torch VRAM inside `app.live.worker` | **`40.3 MB`** (~360–530 MiB total WDDM CUDA context delta) |
+| Annotated Preview JPEG Size (`640x360`, Q75) | **`55.1 – 55.5 KB`** |
+| Dropped Capture Frames (60 FPS → 3 FPS mailbox) | `1,873 – 1,979` dropped over ~34 s (1-slot mailbox, O(1) RAM) |
+| FastAPI Process RSS (during live stream) | **`75.0 → 77.8 MB`** (flat; `torch` never imported) |
+| Isolated Worker Process RSS (PyTorch + CUDA + OpenCV) | `~1.47 → 1.57 GB` steady across 30 s loop wrap |
+| Mid-Stream Tauri `WM_CLOSE` Teardown (SSE + CUDA active) | **`1.39 s`** desktop exit / **`1.40 s`** full tree clean (**0 orphaned processes**) |
+
 ## Observed Limitations & Tuning Guidance
 1. **Cold load spike:** The very first Ollama load after a reboot/cold cache took ~48 s; `FAI_OLLAMA_TIMEOUT_S=120` accommodates this safely. Subsequent reloads from OS cache take ~2.5 s.
 2. **VRAM accounting on Windows WDDM:** NVML `mem.used` reports ~140 MiB more than `nvidia-smi` (includes driver-reserved memory), while `vram_free_mb` matches `nvidia-smi` within 1 MiB.

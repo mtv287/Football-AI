@@ -20,7 +20,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import chat, football, health, intelligence, system, videos
+from app.api import chat, football, health, intelligence, live, system, videos
 from app.config import Settings, get_settings
 from app.cv.jobs import JobManager, SubprocessCVRunner
 from app.cv.protocols import CVRunner
@@ -30,6 +30,9 @@ from app.intelligence.embeddings import build_embedding_provider
 from app.intelligence.grounding import GroundedChatService
 from app.intelligence.rag import HybridRetriever, KnowledgeIndexer
 from app.intelligence.reports import MatchReportService
+from app.live.lifecycle import request_live_shutdown, reset_live_shutdown
+from app.live.manager import LiveSessionManager, SubprocessLiveRunner
+from app.live.models import LiveRunner
 from app.logging_config import setup_logging
 from app.services.limiter import ConcurrencyLimiter
 from app.services.ollama_client import LLMClient, OllamaClient
@@ -210,6 +213,7 @@ def create_app(
     video_prober: VideoProber | None = None,
     cv_runner: CVRunner | None = None,
     football_collectors: dict[str, FootballCollector] | None = None,
+    live_runner: LiveRunner | None = None,
 ) -> FastAPI:
     """Build the app. External clients/runners can be injected for isolated testing."""
     settings = settings if settings is not None else get_settings()
@@ -217,12 +221,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        reset_live_shutdown()
         app.state.settings = settings
         app.state.ollama = (
             ollama_client if ollama_client is not None else _build_ollama_client(settings)
         )
         football_sync: FootballSyncManager | None = None
         job_manager: JobManager | None = None
+        live_manager: LiveSessionManager | None = None
         try:
             app.state.llm_limiter = ConcurrencyLimiter(
                 "llm", settings.max_concurrent_llm, settings.llm_max_waiting
@@ -339,6 +345,18 @@ def create_app(
                 on_job_complete=_refresh_index_after_cv,
             )
             app.state.job_manager = job_manager
+            active_live_runner = (
+                live_runner if live_runner is not None else SubprocessLiveRunner(settings)
+            )
+            live_manager = LiveSessionManager(
+                repo=repo,
+                gpu_limiter=app.state.gpu_limiter,
+                llm_limiter=app.state.llm_limiter,
+                ollama=app.state.ollama,
+                runner=active_live_runner,
+                settings=settings,
+            )
+            app.state.live_manager = live_manager
             football_sync.start_auto_sync()
             logger.info(
                 "FOOTBALL AI backend %s starting (model=%s, ollama=%s, db=%s)",
@@ -346,6 +364,9 @@ def create_app(
             )
             yield
         finally:
+            request_live_shutdown()
+            if live_manager is not None:
+                await live_manager.shutdown()
             if football_sync is not None:
                 await football_sync.shutdown()
             if job_manager is not None:
@@ -367,6 +388,7 @@ def create_app(
     app.include_router(system.router)
     app.include_router(chat.router)
     app.include_router(videos.router)
+    app.include_router(live.router)
     app.include_router(football.router)
     app.include_router(intelligence.router)
     return app

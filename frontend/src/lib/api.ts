@@ -16,6 +16,9 @@ import type {
   JobResultsResponse,
   KnowledgeSearchResponse,
   LeagueResponse,
+  LiveHeatmapResponse,
+  LiveSourcesResponse,
+  LiveStatusResponse,
   MatchLinkResponse,
   MatchReportResponse,
   MatchResponse,
@@ -28,6 +31,7 @@ import type {
   ReportType,
   SourceMetadataResponse,
   StandingsResponse,
+  StartLiveRequest,
   SyncRequest,
   SyncRunResponse,
   TableType,
@@ -41,6 +45,8 @@ import type {
 
 const LOOPBACK_API_HOSTS = new Set(["127.0.0.1", "localhost"]);
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff] as const;
+const MAX_LIVE_FRAME_BYTES = 512 * 1024;
 const MAX_ERROR_MESSAGE_LEN = 240;
 const UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -86,6 +92,11 @@ function sanitizeErrorText(raw: string): string {
 function hasPngMagicBytes(bytes: Uint8Array): boolean {
   if (bytes.length < PNG_SIGNATURE.length) return false;
   return PNG_SIGNATURE.every((expected, idx) => bytes[idx] === expected);
+}
+
+function hasJpegMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < JPEG_SIGNATURE.length) return false;
+  return JPEG_SIGNATURE.every((expected, idx) => bytes[idx] === expected);
 }
 
 export function isAbortError(err: unknown): boolean {
@@ -783,4 +794,98 @@ export function generateReportNarrative(
     `/api/v1/intelligence/reports/${encodeSeg(reportId)}/narrative`,
     { method: "POST", signal },
   );
+}
+
+// --- Phase 6: Live Stream Ingestion & Real-Time Sampled Analysis ---
+
+export function getLiveEventsUrl(): string {
+  return `${API_BASE}/api/v1/live/events`;
+}
+
+export function getLiveSources(signal?: AbortSignal): Promise<LiveSourcesResponse> {
+  return requestJson<LiveSourcesResponse>("/api/v1/live/sources", { signal });
+}
+
+export function getLiveStatus(signal?: AbortSignal): Promise<LiveStatusResponse> {
+  return requestJson<LiveStatusResponse>("/api/v1/live/status", { signal });
+}
+
+export function startLiveSession(
+  body: StartLiveRequest,
+  signal?: AbortSignal,
+): Promise<LiveStatusResponse> {
+  return requestJson<LiveStatusResponse>("/api/v1/live/start", {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+export function stopLiveSession(signal?: AbortSignal): Promise<LiveStatusResponse> {
+  return requestJson<LiveStatusResponse>("/api/v1/live/stop", {
+    method: "POST",
+    signal,
+  });
+}
+
+export function getLiveHeatmapJson(
+  scope: HeatmapScope,
+  signal?: AbortSignal,
+): Promise<LiveHeatmapResponse> {
+  return requestJson<LiveHeatmapResponse>(`/api/v1/live/heatmaps/${encodeSeg(scope)}`, {
+    signal,
+  });
+}
+
+/**
+ * Fetch the latest live preview JPEG via CORS fetch() and verify JPEG SOI magic bytes
+ * before creating a Blob URL so backend CORP: same-origin remains intact on Web & Tauri.
+ * Caller MUST call URL.revokeObjectURL() on replace and unmount.
+ */
+export async function fetchLiveFrameBlobUrl(
+  seq?: number,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const qs = seq !== undefined ? `?seq=${encodeURIComponent(String(seq))}` : "";
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/v1/live/frame${qs}`, {
+      method: "GET",
+      cache: "no-store",
+      signal,
+    });
+  } catch (err) {
+    if (isAbortError(err)) {
+      throw err;
+    }
+    throw new ApiError(0, "Backend unreachable while fetching live preview frame.", err);
+  }
+  if (res.status === 204) {
+    return null;
+  }
+  if (!res.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await res.json();
+    } catch {
+      payload = null;
+    }
+    throw new ApiError(res.status, extractErrorMessage(res.status, payload), payload);
+  }
+  const rawMime = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (rawMime !== "image/jpeg") {
+    throw new ApiError(502, "Live frame response was not a valid JPEG image.");
+  }
+  const buffer = await res.arrayBuffer();
+  if (signal?.aborted) {
+    throw new DOMException("Live frame fetch aborted", "AbortError");
+  }
+  const bytes = new Uint8Array(buffer);
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_LIVE_FRAME_BYTES) {
+    throw new ApiError(502, "Live frame response exceeded safe JPEG size bounds.");
+  }
+  if (!hasJpegMagicBytes(bytes)) {
+    throw new ApiError(502, "Live frame response failed JPEG signature validation.");
+  }
+  return URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 }

@@ -7,7 +7,7 @@
 - **Independent modules with clear interfaces.** The API layer depends on protocols (e.g. `LLMClient`), not concrete classes.
 - **Bound to 127.0.0.1.** Nothing is exposed publicly.
 
-## Phase 1–5b component view
+## Phase 1–6 component view
 ```mermaid
 flowchart LR
     subgraph Desktop["Tauri v2 Desktop Shell (Windows WebView2, http://tauri.localhost)"]
@@ -15,7 +15,7 @@ flowchart LR
         BM["BackendManager (attach-or-spawn venv Python -E -s, Win32 Job Object KILL_ON_JOB_CLOSE)"]
     end
     subgraph Client["Next.js 15 Tactical Studio (Web 127.0.0.1:3000 OR Static Export frontend/out)"]
-        UI["App Router UI (Liquid Glass + EN/VI/JA i18n, 11 static routes, Blob PNG Heatmaps)"]
+        UI["App Router UI (Liquid Glass + EN/VI/JA i18n, 12 static routes, /live SSE + Blob JPEG/PNG)"]
         PX["Next.js Loopback Rewrite Proxy (Web mode only: Host guard, 260MB body limit, 130s timeout)"]
     end
     subgraph Backend["FastAPI (127.0.0.1:8000, zero torch)"]
@@ -25,10 +25,12 @@ flowchart LR
         D["/api/v1/system/diagnostics"]
         C["/api/v1/chat (optional grounding)"]
         V["/api/v1/videos & /api/v1/jobs"]
+        LV["/api/v1/live/* (sources, status, start/stop, SSE events, JPEG frame, rolling heatmaps)"]
         F["/api/v1/football/*"]
         I["/api/v1/intelligence/* (stats, CV tactics, links, RAG, chat, reports)"]
         L["ConcurrencyLimiters: llm (1+4), gpu (1+8), football_sync (1+4), rag_index (1+1)"]
         JM["JobManager + SubprocessCVRunner"]
+        LM["LiveSessionManager + SubprocessLiveRunner (in-memory bounded state, max 1 session)"]
         FS["FootballSyncManager + 4 Pluggable Collectors"]
         IE["Intelligence Engine: Stats + CV Analytics + Hybrid RAG + Reports"]
         EMB["CPU EmbeddingProvider (Tier 0 Trigram / Tier 1 ONNX)"]
@@ -39,7 +41,8 @@ flowchart LR
     end
     subgraph Workers["Isolated GPU Processes"]
         O["Ollama 127.0.0.1:11434 / qwen3:1.7b (always external)"]
-        W["python -m app.cv.worker (YOLO11n + ByteTrack + Teams + Heatmaps)"]
+        W["python -m app.cv.worker (Batch YOLO11n + ByteTrack + Teams + Heatmaps)"]
+        LW["python -m app.live.worker (1-slot mailbox, 2-5 FPS YOLO11n + Rolling Teams/Heatmaps, Framed IPC)"]
         G["RTX 3050 6 GB"]
     end
     subgraph Upstream["Permitted Free Football Sources (HTTPS allowlisted)"]
@@ -49,7 +52,7 @@ flowchart LR
     TW --> UI
     TW --> BM --> DR --> MW
     UI --> PX --> MW --> H
-    UI -. "Desktop CORS fetch/XHR" .-> MW
+    UI -. "Desktop CORS fetch/SSE" .-> MW
     MW --> D --> SM
     D --> GM --> G
     D --> OC
@@ -63,6 +66,9 @@ flowchart LR
     JM --> OC
     JM --> W --> G
     W --> REPO
+    MW --> LV --> LM --> L
+    LM --> OC
+    LM --> LW --> G
     MW --> F --> REPO
     F --> FS --> L
     FS --> REPO
@@ -81,6 +87,12 @@ flowchart LR
 | `api/system.py` | Diagnostics: CPU/RAM, GPU/VRAM (NVML), Ollama version + loaded models, intelligence/RAG index + embedding status, queue states (`llm`, `gpu`, `football_sync`), package versions (torch never imported in API) |
 | `api/chat.py` | Chat validation (`user`/`assistant`), context token budgeting, server system prompt, optional `grounding=true` RAG mode, shared `execute_grounded_chat`, 429/502/503 mapping |
 | `api/videos.py` | Video upload, list/detail, job submission/status, paginated detections & tracks, JSON/PNG heatmaps |
+| `api/live.py` | Live stream sources catalog, status, rate-limited start/stop, origin-checked SSE `/events` (110s recycle + immediate shutdown), JPEG `/frame` (`CORP: same-origin`), rolling `/heatmaps/{scope}` |
+| `live/models.py`, `lifecycle.py`, `ipc.py` | Immutable live configs, cooperative shutdown signal wired into `desktop_runner.py` & lifespan, and binary-framed `stdout`-isolated pipe IPC (`FL` header, bounded payload caps, full-write loop) |
+| `live/sources.py` | Safe source resolution (`file_replay` demo/uploaded UUID, `webcam` 0..8, opt-in `stream_url` with DNS/IP SSRF blocklist, parser-differential guard, `#EXTM3U` HLS inspection, redirect blocking, secret redaction, 4K dim cap) |
+| `live/analytics.py` | Bounded online `RollingTeamClassifier` (LRU 120 tracks, centroid-anchored CIELAB KMeans) + `RollingLiveAnalytics` (sliding window `deque`, `measured`/`estimated`/`image_normalized`, `ball_detection_ratio >= 0.15` & `>= 3` gating, unavailable-metric disclosures) |
+| `live/worker.py`, `manager.py` | Isolated `python -m app.live.worker` (stdin JSON config + `PeekNamedPipe` stop watch, 1-slot `LatestFrameMailbox` drop buffer, annotated JPEG preview) + `LiveSessionManager` behind `gpu_limiter` (max 1 session, serialized stop, zero DB churn) |
+| `services/stdio.py` | Dependency-free Win32 `PeekNamedPipe` (`WinDLL("kernel32", use_last_error=True)`) stdin reader shared by `desktop_runner.py` and `live/worker.py` |
 | `api/football.py` | Sources catalog, async sync triggers & run polling, paginated leagues, standings, teams/details, players/stats, matches (strict calendar date & offset bounds) |
 | `api/intelligence.py` | Job-to-match links (`PUT/GET/DELETE`), computed standings, team analytics, H2H, player summaries, CV tactical summaries, RAG index rebuild/search, dedicated grounded `/chat`, two-layer match reports & narratives |
 | `video/storage.py` | Async streaming upload, UUID4 naming, SHA-256, MP4/MOV/MKV/AVI magic-byte check, traversal guard |
@@ -132,11 +144,11 @@ flowchart LR
 | `next.config.ts` & `scripts/build-desktop.mjs` | Dual-mode build: web server mode (loopback `FAI_BACKEND_ORIGIN` proxy, Host DNS-rebinding guard on rewrites & legacy redirects, 260 MB upload ceiling, 130 s timeout, CSP/CORP/COOP/XFO headers) vs. desktop static export (`FAI_TAURI_BUILD=1` → `output: "export"`, `trailingSlash: true`, strict `http://127.0.0.1:8000` validation) |
 | `lib/types.ts`, `lib/api.ts`, `lib/routes.ts`, `lib/format.ts`, `lib/i18n.ts`, `lib/use-polling.ts` | Strict TS contracts, typed `fetch` + XHR upload client (strict loopback `NEXT_PUBLIC_API_BASE_URL` validation, strict JSON check, verified PNG magic-byte Blob URL loader), static query-param route builders & ID validation, EN/VI/JA i18n, allowlisted HTTPS normalizers, safe citation tokenizer, visibility-aware polling |
 | `components/layout/*` & `components/ui/*` | Apple Liquid Glass `AppShell` sidebar/drawer, live `TelemetryStrip` (GPU VRAM, Ollama, RAG docs, queues), `LanguageSwitcher`, `ProvenanceBadge`, `StatusBadge`, `MetricCard`, `TeamCrest`, `FormPills`, `ProgressBar`, `PaginationControls`, `ErrorBanner`, `EmptyState` |
-| `components/videos/*` | `VideoUploadDropzone`, `CreateJobModal`, `HeatmapViewer` (Blob PNG + interactive 32×18 JSON grid + leak-free cleanup), `CVTacticalPanel` (honest disclosures & unavailable metrics), `MatchLinkPanel` |
+| `components/videos/*` & `components/live/*` | `VideoUploadDropzone`, `CreateJobModal`, `HeatmapViewer` (Blob PNG + interactive 32×18 JSON grid + leak-free cleanup), `CVTacticalPanel`, `MatchLinkPanel`; Live Studio (`LiveControlPanel`, `LivePreviewViewport`, `LiveMetricsPanel` + `use-live-session.ts` SSE/polling fallback & JPEG magic-byte Blob loader) |
 | `components/football/*` | `SourcesSyncPanel` (keyless & optional-key sync + RAG rebuild), `StandingsTable` (Computed vs Upstream + total/home/away), `MatchesTable` |
 | `components/intelligence/*` & `components/chat/*` | `ReportViewer` (Layer 1 deterministic facts/warnings/unavailable metrics + Layer 2 opt-in Qwen3 narrative), `CitationList`, `KnowledgeSearchPanel`, `ChatStudio` / `ChatScopeSidebar` / `ChatMessageBubble` |
-| `app/*` | 11 statically exportable App Router routes (`/`, `/videos`, `/videos/job?id=`, `/football`, `/matches/detail?id=`, `/teams/detail?id=`, `/players`, `/players/detail?id=`, `/reports`, `/chat`, `/system`) plus `error.tsx` and `not-found.tsx` |
+| `app/*` | 12 statically exportable App Router routes (`/`, `/videos`, `/videos/job?id=`, `/live`, `/football`, `/matches/detail?id=`, `/teams/detail?id=`, `/players`, `/players/detail?id=`, `/reports`, `/chat`, `/system`) plus `error.tsx` and `not-found.tsx` |
 | `src-tauri/` (`lib.rs`, `backend.rs`, `security.rs`, `win_job.rs`, `tauri.conf.json`, `capabilities/default.json`) | Tauri v2 Windows desktop shell: zero-privilege capabilities (`permissions: []`, `withGlobalTauri: false`, `assetProtocol.enable: false`), CSP + security headers, `on_navigation` app-origin allowlist, rate-limited public-`https://` `on_new_window` OS browser launcher, attach-or-spawn `BackendManager` using `backend/.venv` (`-E -s`), and Win32 Job Object (`KILL_ON_JOB_CLOSE`) guaranteeing zero orphaned Python/CUDA processes |
 
 ## Planned modules (later phases)
-Live stream ingestion (Phase 6), Optimization, optional PostgreSQL + `pgvector` server profile, & Release packaging/signing (Phase 7). See ROADMAP.md.
+Optimization, nonce-CSP / dependency upgrades, optional PostgreSQL + `pgvector` server profile, & NSIS release packaging/signing (Phase 7). See ROADMAP.md.

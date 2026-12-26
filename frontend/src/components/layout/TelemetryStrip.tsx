@@ -77,7 +77,16 @@ export function TelemetryStrip() {
         RAG {data.intelligence.rag_documents} {t.telemetry.docs}
       </span>
 
-      {activeJobs > 0 ? (
+      {data.live?.active ? (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/15 px-3 py-1 text-emerald-200 tabular-nums">
+          <Radio
+            className="h-3.5 w-3.5 animate-pulse text-emerald-300 motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          {t.telemetry.liveBadge}
+          {data.live.effective_fps != null ? ` ${data.live.effective_fps.toFixed(1)} fps` : ""}
+        </span>
+      ) : activeJobs > 0 ? (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-emerald-200">
           <Radio
             className="h-3.5 w-3.5 animate-pulse text-emerald-300 motion-reduce:animate-none"

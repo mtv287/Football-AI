@@ -2,6 +2,19 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [0.6.0] - 2026-12-26 (Phase 6 — Live Stream Ingestion & Real-Time Sampled Analysis)
+### Added
+- **Isolated Live CV Pipeline & Framed IPC (`backend/app/live/`, `backend/app/services/stdio.py`, `D-022`):**
+  - Added isolated worker subprocess (`python -m app.live.worker`, zero `torch` in FastAPI) driven by `stdin` JSON startup config (keeping stream credentials out of OS argv) + non-blocking Windows `PeekNamedPipe` `"stop\n"`/EOF shutdown (`app/services/stdio.py`), with `fd 1` duplicated to a private binary-framed IPC stream (`ipc.py`) and a 1-slot `LatestFrameMailbox` drop buffer keeping RAM flat over long runs.
+  - Added `sources.py` supporting real-time paced looping `file_replay` (built-in `data/football1.mp4` or uploaded UUID, zero arbitrary host paths), local `webcam` (`0..8`, Windows `CAP_DSHOW`), and strictly opt-in `stream_url` (`FAI_LIVE_ALLOW_STREAM_URL=false` default) with scheme/parser-differential/optional-host-allowlist/DNS+IP SSRF checks, `#EXTM3U` HLS sniffing & 64 KiB cap, redirect blocking, credential scrubbing, and 4K resolution bounds.
+  - Added bounded online `RollingTeamClassifier` (LRU 120 tracks, centroid-anchored CIELAB KMeans) and `RollingLiveAnalytics` (`measured`/`estimated`, `image_normalized`, `ball_detection_ratio >= 0.15` & `>= 3` gating, rolling `32×18` density grids, unavailable-metric disclosures), plus `YoloByteTrackAnalyzer.reset_tracker()` for clean replay loop wraps.
+  - Added in-memory `LiveSessionManager` (`manager.py`) behind `gpu_limiter` (max 1 active live session, serialized stop, fail-fast `409`/`429`, optional Ollama unload) and `/api/v1/live/*` endpoints (`api/live.py`: `/sources`, `/status`, rate-limited `/start`, idempotent `/stop`, origin-checked SSE `/events` with `110 s` proxy-safe recycle & cooperative `desktop_runner.py` shutdown wakeup, `/frame` JPEG, `/heatmaps/{scope}`), plus `live` diagnostics summary in `/api/v1/system/diagnostics`.
+- **Live Studio UI & EN/VI/JA i18n (`frontend/`):**
+  - Added statically exportable `/live` route (`app/live/page.tsx`), `use-live-session.ts` (visibility-aware SSE with immediate `EventSource.CLOSED`/error polling fallback, non-self-aborting frame/heatmap fetches, and post-commit Blob URL revocation), `fetchLiveFrameBlobUrl` (strict `image/jpeg` + SOI magic-byte & 512 KiB validation preserving `CORP: same-origin`), `LiveControlPanel`, `LivePreviewViewport`, and `LiveMetricsPanel`.
+  - Linked `/live` from `AppShell`, added live indicator badge to `TelemetryStrip`, updated `StatusBadge`, and added complete EN/VI/JA localization.
+- **Verification:**
+  - Parallel `python-reviewer`, `typescript-reviewer`, and `security-reviewer` audits resolved; `268` backend unit tests (81% branch cov, `ruff` clean) + live RTX 3050 GPU `test_live_stream.py` (`12.04 s`), `45/45` frontend Vitest tests (93.1% lines / 85.0% funcs, `tsc`/`eslint`/`next build`/`build:desktop` clean), `8/8` Rust tests (`clippy`/`fmt` clean), and live `football-ai-desktop.exe` 30 s loop-wrap + `1.39 s` mid-stream `WM_CLOSE` zero-orphan verification passed.
+
 ## [0.5.0] - 2026-12-25 (Phase 5b — Tauri v2 Desktop Shell)
 ### Added
 - **Tauri v2 Windows Desktop Shell (`frontend/src-tauri/`, `D-021`):**

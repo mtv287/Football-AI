@@ -10,6 +10,7 @@ import {
   Film,
   LayoutDashboard,
   Menu,
+  Radio,
   Shield,
   Trophy,
   Users,
@@ -31,6 +32,7 @@ export function AppShell({ children }: AppShellProps) {
   const navItems = [
     { href: "/", label: t.nav.commandCenter, icon: LayoutDashboard, exact: true },
     { href: "/videos", label: t.nav.videos, icon: Film, exact: false },
+    { href: "/live", label: t.nav.live, icon: Radio, exact: false },
     { href: "/football", label: t.nav.football, icon: Trophy, exact: false },
     { href: "/players", label: t.nav.players, icon: Users, exact: false },
     { href: "/reports", label: t.nav.reports, icon: FileText, exact: false },

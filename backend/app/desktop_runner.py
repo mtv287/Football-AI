@@ -12,62 +12,21 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-import sys
 import threading
-import time
 from collections.abc import Callable, Sequence
 
 import uvicorn
 
 from app.config import LOOPBACK_HOSTS, Settings, get_settings
 from app.logging_config import setup_logging
+from app.services.stdio import duplicate_stdin_fd, read_fd_chunk
 
 logger = logging.getLogger(__name__)
 _STDIN_MAX_LINE_BYTES = 64
 _GRACEFUL_SHUTDOWN_TIMEOUT_S = 3.0
-_PIPE_POLL_INTERVAL_S = 0.1
-_WIN_FILE_TYPE_PIPE = 0x0003
 
-
-def _read_fd_chunk(fd: int, max_bytes: int) -> bytes:
-    """Read up to ``max_bytes`` from ``fd`` without deadlocking Windows stdin pipes.
-
-    On Windows, a blocking synchronous ``ReadFile`` on an anonymous pipe holds the
-    kernel file-object lock, serializing ``GetFileType``/``isatty`` probes during
-    Uvicorn startup. Polling with ``PeekNamedPipe`` ensures ``os.read`` is called
-    only when bytes are already buffered or the pipe has closed.
-    """
-    if sys.platform != "win32":
-        return os.read(fd, max_bytes)
-
-    import ctypes
-    import msvcrt
-
-    kernel32 = ctypes.windll.kernel32
-    kernel32.GetFileType.argtypes = [ctypes.c_void_p]
-    kernel32.GetFileType.restype = ctypes.c_uint32
-    kernel32.PeekNamedPipe.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_uint32),
-        ctypes.c_void_p,
-    ]
-    kernel32.PeekNamedPipe.restype = ctypes.c_int
-
-    handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
-    if int(kernel32.GetFileType(handle)) != _WIN_FILE_TYPE_PIPE:
-        return os.read(fd, max_bytes)
-
-    avail = ctypes.c_uint32(0)
-    while True:
-        ok = kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None)
-        if not ok:
-            return b""
-        if avail.value > 0:
-            return os.read(fd, min(int(avail.value), max_bytes))
-        time.sleep(_PIPE_POLL_INTERVAL_S)
+# Re-export private alias for backward compatibility with existing unit tests.
+_read_fd_chunk = read_fd_chunk
 
 
 def watch_fd_shutdown(
@@ -117,17 +76,6 @@ def start_stdin_watcher(
     )
     thread.start()
     return thread
-
-
-def duplicate_stdin_fd() -> int | None:
-    """Duplicate ``sys.stdin``'s OS file descriptor safely, or return ``None`` if unavailable."""
-    if sys.stdin is None:
-        return None
-    try:
-        return os.dup(sys.stdin.fileno())
-    except (AttributeError, OSError, ValueError) as exc:
-        logger.warning("Could not duplicate stdin fd for desktop shutdown watch: %s", exc)
-        return None
 
 
 def resolve_bind_target(
@@ -204,7 +152,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
 
             def _trigger_shutdown() -> None:
+                from app.live.lifecycle import request_live_shutdown
+
                 logger.info("Desktop parent closed stdin; requesting graceful Uvicorn shutdown")
+                request_live_shutdown()
                 server.should_exit = True
 
             start_stdin_watcher(dup_fd, _trigger_shutdown)

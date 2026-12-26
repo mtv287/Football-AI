@@ -1,0 +1,579 @@
+"""Isolated live CV worker subprocess entrypoint (``python -m app.live.worker``).
+
+Design guarantees:
+1. FastAPI never imports ``torch`` or ``ultralytics``; CUDA VRAM is reclaimed on exit.
+2. Startup config arrives as a single JSON line on ``stdin`` (keeping stream URLs/tokens
+   out of OS command-line listings), followed by non-blocking Windows ``PeekNamedPipe``
+   ``stop`` / EOF watching for clean teardown.
+3. ``fd 1`` is duplicated to a private binary-framed IPC stream and redirected to ``stderr``
+   before ML imports so stray prints never corrupt telemetry or JPEG packets.
+4. A 1-slot ``LatestFrameMailbox`` decouples source capture from GPU inference so RAM stays
+   strictly O(1) over multi-hour sessions.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, BinaryIO
+
+import cv2
+import numpy as np
+
+from app.cv.models import JobConfig, RawDetection, TeamId
+from app.cv.pipeline import YoloByteTrackAnalyzer
+from app.live.analytics import RollingLiveAnalytics, RollingTeamClassifier
+from app.live.ipc import (
+    MAX_JPEG_BYTES,
+    PACKET_ERROR,
+    PACKET_JPEG,
+    PACKET_TELEMETRY,
+    isolate_stdout_for_ipc,
+    write_bytes_packet,
+    write_json_packet,
+)
+from app.live.models import ResolvedSource
+from app.live.sources import (
+    MAX_FRAME_DIM,
+    LiveSourceError,
+    open_capture,
+    scrub_log_secrets,
+    validate_stream_url,
+)
+from app.logging_config import setup_logging
+from app.services.stdio import duplicate_stdin_fd, read_fd_chunk
+from app.video.storage import safe_resolve_under
+
+logger = logging.getLogger(__name__)
+MAX_CONFIG_LINE_BYTES = 16 * 1024
+MAX_CONSECUTIVE_READ_FAILURES = 30
+MAX_ROLLING_WINDOW_FRAMES = 600
+_TEAM_COLORS_BGR: dict[str, tuple[int, int, int]] = {
+    "team_0": (153, 211, 52),
+    "team_1": (248, 189, 56),
+    "unknown": (160, 160, 168),
+    "ball": (40, 225, 255),
+}
+
+
+@dataclass(frozen=True)
+class CapturedFrame:
+    capture_seq: int
+    loop_epoch: int
+    image: np.ndarray
+
+
+class LatestFrameMailbox:
+    """Thread-safe 1-slot latest-frame buffer that drops stale frames to keep RAM flat."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._frame: CapturedFrame | None = None
+        self._latest_seq = 0
+        self._dropped = 0
+        self._consumed_seq = 0
+        self._ended = False
+        self._error: tuple[str, str] | None = None
+
+    def put(self, image: np.ndarray, *, loop_epoch: int) -> None:
+        with self._lock:
+            if self._frame is not None and self._frame.capture_seq > self._consumed_seq:
+                self._dropped += 1
+            self._latest_seq += 1
+            self._frame = CapturedFrame(
+                capture_seq=self._latest_seq,
+                loop_epoch=loop_epoch,
+                image=image,
+            )
+
+    def take_latest(self) -> tuple[CapturedFrame | None, int]:
+        with self._lock:
+            frame = self._frame
+            if frame is None or frame.capture_seq <= self._consumed_seq:
+                return None, self._dropped
+            self._consumed_seq = frame.capture_seq
+            self._frame = None
+            return frame, self._dropped
+
+    def mark_ended(self, error: tuple[str, str] | None = None) -> None:
+        with self._lock:
+            self._ended = True
+            if error is not None:
+                self._error = error
+
+    def status(self) -> tuple[bool, tuple[str, str] | None, int]:
+        with self._lock:
+            return self._ended, self._error, self._dropped
+
+
+def _spawn_stdin_stop_watcher(
+    stdin_fd: int, leftover: bytes, stop_event: threading.Event
+) -> None:
+    def _watch_stop() -> None:
+        line = bytearray()
+        overlong = False
+        pending = leftover
+        try:
+            while not stop_event.is_set():
+                chunk = pending if pending else read_fd_chunk(stdin_fd, 64)
+                pending = b""
+                if not chunk:
+                    break
+                for byte in chunk:
+                    if byte == 0x0A:
+                        if not overlong and bytes(line).strip().lower() in (b"stop", b"shutdown"):
+                            return
+                        line.clear()
+                        overlong = False
+                    elif len(line) < 64:
+                        line.append(byte)
+                    else:
+                        overlong = True
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                os.close(stdin_fd)
+            except OSError:
+                pass
+            stop_event.set()
+
+    threading.Thread(target=_watch_stop, name="fai-live-stdin-watcher", daemon=True).start()
+
+
+def _read_startup_config_and_watch(
+    stdin_fd: int | None, stop_event: threading.Event
+) -> dict[str, Any]:
+    """Read one bounded JSON config line from ``stdin_fd``, then spawn stop/EOF watcher."""
+    if stdin_fd is None:
+        raise ValueError("stdin fd unavailable for live worker config")
+
+    handed_off = False
+    try:
+        buf = bytearray()
+        leftover = bytearray()
+        found_newline = False
+        while len(buf) <= MAX_CONFIG_LINE_BYTES:
+            remaining = MAX_CONFIG_LINE_BYTES - len(buf) + 1
+            chunk = read_fd_chunk(stdin_fd, min(4096, max(1, remaining)))
+            if not chunk:
+                break
+            nl = chunk.find(b"\n")
+            if nl != -1:
+                buf.extend(chunk[:nl])
+                leftover.extend(chunk[nl + 1 :])
+                found_newline = True
+                break
+            buf.extend(chunk)
+
+        if not found_newline or len(buf) > MAX_CONFIG_LINE_BYTES:
+            raise ValueError("invalid or oversized live worker startup config on stdin")
+
+        payload = json.loads(buf.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("live worker startup config must be a JSON object")
+
+        _spawn_stdin_stop_watcher(stdin_fd, bytes(leftover), stop_event)
+        handed_off = True
+        return payload
+    finally:
+        if not handed_off:
+            try:
+                os.close(stdin_fd)
+            except OSError:
+                pass
+
+
+def _capture_loop(
+    cap: Any,
+    *,
+    source_type: str,
+    loop_file: bool,
+    mailbox: LatestFrameMailbox,
+    stop_event: threading.Event,
+    raw_target: str | None = None,
+) -> None:
+    """Capture frames continuously (real-time paced for file replay) into a 1-slot mailbox."""
+    raw_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    src_fps = raw_fps if 1.0 <= raw_fps <= 120.0 else 30.0
+    frame_interval = 1.0 / src_fps
+    epoch = 0
+    frame_in_epoch = 0
+    epoch_start = time.monotonic()
+    consecutive_failures = 0
+
+    try:
+        while not stop_event.is_set():
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                if source_type == "file_replay" and loop_file:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    ok, frame = cap.read()
+                    if ok and frame is not None:
+                        epoch += 1
+                        frame_in_epoch = 0
+                        epoch_start = time.monotonic()
+                        consecutive_failures = 0
+                    else:
+                        mailbox.mark_ended(("replay_eof", "Replay video could not loop"))
+                        return
+                elif source_type == "file_replay":
+                    mailbox.mark_ended(None)
+                    return
+                else:
+                    consecutive_failures += 1
+                    if consecutive_failures >= MAX_CONSECUTIVE_READ_FAILURES:
+                        mailbox.mark_ended(
+                            ("stream_read_failed", "Live video source stopped producing frames")
+                        )
+                        return
+                    stop_event.wait(0.05)
+                    continue
+            else:
+                consecutive_failures = 0
+
+            fh, fw = frame.shape[:2]
+            if fw > MAX_FRAME_DIM or fh > MAX_FRAME_DIM:
+                mailbox.mark_ended(
+                    ("frame_too_large", f"Frame exceeds safe maximum ({MAX_FRAME_DIM}px)")
+                )
+                return
+
+            mailbox.put(frame, loop_epoch=epoch)
+            frame_in_epoch += 1
+
+            if source_type == "file_replay":
+                target_t = epoch_start + frame_in_epoch * frame_interval
+                sleep_s = target_t - time.monotonic()
+                if sleep_s > 0:
+                    stop_event.wait(min(sleep_s, 0.25))
+    except Exception as exc:
+        logger.warning("Capture thread error: %s", scrub_log_secrets(str(exc), raw_target))
+        mailbox.mark_ended(("capture_error", "Live capture source encountered an error"))
+    finally:
+        try:
+            cap.release()
+        except Exception as exc:
+            logger.debug(
+                "Ignoring capture release error: %s", scrub_log_secrets(str(exc), raw_target)
+            )
+
+
+def render_preview_jpeg(
+    frame_bgr: np.ndarray,
+    *,
+    detections: list[RawDetection],
+    team_by_track: dict[int, tuple[TeamId, float]],
+    preview_width: int,
+    jpeg_quality: int,
+    overlay: bool,
+) -> bytes:
+    """Resize frame, draw optional minimal overlays, and encode bounded in-memory JPEG."""
+    fh, fw = frame_bgr.shape[:2]
+    scale = min(1.0, preview_width / max(1, fw))
+    out_w = max(2, round(fw * scale))
+    out_h = max(2, round(fh * scale))
+    canvas = (
+        cv2.resize(frame_bgr, (out_w, out_h), interpolation=cv2.INTER_AREA)
+        if scale < 1.0
+        else frame_bgr.copy()
+    )
+
+    if overlay:
+        for det in detections:
+            x1, y1, x2, y2 = det.bbox
+            sx1, sy1 = round(x1 * scale), round(y1 * scale)
+            sx2, sy2 = round(x2 * scale), round(y2 * scale)
+            if det.object_class == "ball":
+                cx = (sx1 + sx2) // 2
+                cy = (sy1 + sy2) // 2
+                r = max(5, (sx2 - sx1) // 2 + 2)
+                cv2.circle(canvas, (cx, cy), r, _TEAM_COLORS_BGR["ball"], 2, cv2.LINE_AA)
+            else:
+                team = (
+                    team_by_track.get(det.track_id, ("unknown", 0.0))[0]
+                    if det.track_id is not None
+                    else "unknown"
+                )
+                color = _TEAM_COLORS_BGR[team]
+                cv2.rectangle(canvas, (sx1, sy1), (sx2, sy2), color, 1, cv2.LINE_AA)
+                if det.track_id is not None:
+                    cv2.putText(
+                        canvas,
+                        f"#{det.track_id}",
+                        (sx1, max(12, sy1 - 4)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.38,
+                        color,
+                        1,
+                        cv2.LINE_AA,
+                    )
+
+    for quality in (int(jpeg_quality), 60, 45, 30):
+        ok, encoded = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        if not ok:
+            raise OSError("failed to encode preview JPEG")
+        raw = encoded.tobytes()
+        if len(raw) <= MAX_JPEG_BYTES:
+            return raw
+    raise OSError("encoded preview JPEG exceeds safe IPC size limit")
+
+
+def _build_resolved_source(cfg: dict[str, Any]) -> ResolvedSource:
+    source_type = str(cfg["source_type"])
+    target: str | int = int(cfg["target"]) if source_type == "webcam" else str(cfg["target"])
+    if source_type == "stream_url":
+        if not bool(cfg.get("allow_stream_url", False)):
+            raise LiveSourceError(
+                "Remote stream URLs are disabled", status_code=403, code="stream_url_disabled"
+            )
+        cleaned, _ = validate_stream_url(
+            str(target),
+            allow_private=bool(cfg.get("allow_private_streams", False)),
+            allowed_hosts=list(cfg.get("allowed_hosts") or []),
+            timeout_s=int(cfg.get("open_timeout_ms", 5000)) / 1000.0,
+            skip_http_preflight=True,
+        )
+        target = cleaned
+
+    return ResolvedSource(
+        source_type=source_type,  # type: ignore[arg-type]
+        label=str(cfg.get("label", source_type)),
+        target=target,
+        redacted_target=str(cfg.get("redacted_target", source_type)),
+        loop=bool(cfg.get("loop", True)),
+    )
+
+
+def _read_current_vram_mb(analyzer: YoloByteTrackAnalyzer) -> float | None:
+    peak = analyzer.peak_vram_mb()
+    if peak is not None:
+        return peak
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return round(torch.cuda.max_memory_allocated() / 2**20, 1)
+    except Exception as exc:
+        logger.debug("Skipping live torch VRAM read: %s", exc)
+    return None
+
+
+def run_worker_session(
+    cfg: dict[str, Any], ipc_stream: BinaryIO, stop_event: threading.Event
+) -> int:
+    """Run the isolated live CV pipeline until ``stop_event`` or source termination."""
+    weights_path = safe_resolve_under(
+        Path(str(cfg["models_dir"])), str(cfg.get("model_name", "yolo11n.pt"))
+    )
+    resolved = _build_resolved_source(cfg)
+    raw_target = str(resolved.target) if resolved.source_type == "stream_url" else None
+
+    sample_fps = float(cfg.get("sample_fps", 3.0))
+    imgsz = int(cfg.get("imgsz", 640))
+    window_s = float(cfg.get("window_s", 60.0))
+    preview_width = int(cfg.get("preview_width", 640))
+    jpeg_quality = int(cfg.get("jpeg_quality", 75))
+    overlay = bool(cfg.get("overlay", True))
+    grid_w = int(cfg.get("grid_w", 32))
+    grid_h = int(cfg.get("grid_h", 18))
+
+    job_cfg = JobConfig(
+        model_name=weights_path.name,
+        imgsz=imgsz,
+        sample_fps=sample_fps,
+        player_conf=float(cfg.get("player_conf", 0.25)),
+        ball_conf=float(cfg.get("ball_conf", 0.15)),
+        chunk_frames=30,
+        grid_w=grid_w,
+        grid_h=grid_h,
+    )
+    cap = open_capture(
+        resolved,
+        open_timeout_ms=int(cfg.get("open_timeout_ms", 5000)),
+        read_timeout_ms=int(cfg.get("read_timeout_ms", 5000)),
+    )
+
+    mailbox = LatestFrameMailbox()
+    capture_thread = threading.Thread(
+        target=_capture_loop,
+        kwargs={
+            "cap": cap,
+            "source_type": resolved.source_type,
+            "loop_file": resolved.loop,
+            "mailbox": mailbox,
+            "stop_event": stop_event,
+            "raw_target": raw_target,
+        },
+        name="fai-live-capture",
+        daemon=True,
+    )
+    capture_thread.start()
+
+    analyzer = YoloByteTrackAnalyzer(weights_path=weights_path, config=job_cfg)
+    team_clf = RollingTeamClassifier()
+    requested_frames = max(30, round(window_s * sample_fps))
+    window_frames = min(MAX_ROLLING_WINDOW_FRAMES, requested_frames)
+    analytics = RollingLiveAnalytics(
+        window_frames=window_frames,
+        sample_fps=sample_fps,
+        imgsz=imgsz,
+        grid_w=grid_w,
+        grid_h=grid_h,
+        ball_min_ratio=float(cfg.get("ball_min_ratio", 0.15)),
+        window_capped=requested_frames > MAX_ROLLING_WINDOW_FRAMES,
+    )
+
+    tick_interval = 1.0 / max(0.5, sample_fps)
+    next_tick = time.monotonic()
+    last_epoch = 0
+    out_seq = 0
+
+    try:
+        while not stop_event.is_set():
+            now = time.monotonic()
+            if now < next_tick:
+                stop_event.wait(min(next_tick - now, 0.1))
+                continue
+
+            item, dropped = mailbox.take_latest()
+            if item is None:
+                ended, cap_err, _ = mailbox.status()
+                if ended:
+                    if cap_err is not None:
+                        write_json_packet(
+                            ipc_stream,
+                            PACKET_ERROR,
+                            out_seq,
+                            {"code": cap_err[0], "message": cap_err[1]},
+                        )
+                        return 1
+                    return 0
+                stop_event.wait(0.02)
+                continue
+
+            next_tick = max(now + tick_interval, next_tick + tick_interval)
+            if item.loop_epoch != last_epoch:
+                analyzer.reset_tracker()
+                team_clf.reset_tracks(keep_centers=True)
+                last_epoch = item.loop_epoch
+
+            t0 = time.perf_counter()
+            dets = analyzer.analyze_frame(item.image, frame_idx=out_seq)
+            inf_ms = (time.perf_counter() - t0) * 1000.0
+
+            for det in dets:
+                if det.object_class == "player" and det.track_id is not None:
+                    team_clf.add_sample(det.track_id, item.image, det.bbox)
+            team_clf.maybe_refit()
+
+            team_by_track: dict[int, tuple[TeamId, float]] = {}
+            for det in dets:
+                if det.object_class == "player" and det.track_id is not None:
+                    team_by_track.setdefault(det.track_id, team_clf.classify_track(det.track_id))
+
+            out_seq += 1
+            fh, fw = item.image.shape[:2]
+            analytics.record_frame(
+                seq=out_seq,
+                monotonic_now=time.monotonic(),
+                frame_w=fw,
+                frame_h=fh,
+                detections=dets,
+                team_by_track=team_by_track,
+                inference_ms=inf_ms,
+                loop_epoch=item.loop_epoch,
+            )
+            telemetry, heatmaps = analytics.snapshot(
+                dropped_frames=dropped,
+                loop_count=item.loop_epoch,
+                peak_torch_vram_mb=_read_current_vram_mb(analyzer),
+            )
+            jpeg_bytes = render_preview_jpeg(
+                item.image,
+                detections=dets,
+                team_by_track=team_by_track,
+                preview_width=preview_width,
+                jpeg_quality=jpeg_quality,
+                overlay=overlay,
+            )
+            write_bytes_packet(ipc_stream, PACKET_JPEG, out_seq, jpeg_bytes)
+            write_json_packet(
+                ipc_stream,
+                PACKET_TELEMETRY,
+                out_seq,
+                {
+                    "frame_seq": out_seq,
+                    "captured_at": datetime.now(UTC).isoformat(),
+                    "telemetry": telemetry,
+                    "heatmaps": heatmaps,
+                },
+            )
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        logger.info("Live worker IPC pipe closed by parent; stopping")
+        return 0
+    finally:
+        stop_event.set()
+        capture_thread.join(timeout=1.5)
+        analyzer.close()
+
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="FOOTBALL AI isolated live CV worker")
+    parser.add_argument("--log-level", default="INFO")
+    args = parser.parse_args(argv)
+
+    ipc_stream = isolate_stdout_for_ipc()
+    setup_logging(args.log_level)
+    stop_event = threading.Event()
+    raw_target: str | None = None
+
+    try:
+        stdin_fd = duplicate_stdin_fd()
+        cfg = _read_startup_config_and_watch(stdin_fd, stop_event)
+        if cfg.get("source_type") == "stream_url" and isinstance(cfg.get("target"), str):
+            raw_target = cfg["target"]
+        return run_worker_session(cfg, ipc_stream, stop_event)
+    except LiveSourceError as exc:
+        logger.warning("Live worker source error: %s", scrub_log_secrets(str(exc), raw_target))
+        try:
+            write_json_packet(
+                ipc_stream, PACKET_ERROR, 0, {"code": exc.code, "message": str(exc)}
+            )
+        except OSError:
+            pass
+        return 1
+    except Exception as exc:
+        logger.error(
+            "Live worker failed (%s): %s",
+            type(exc).__name__,
+            scrub_log_secrets(str(exc), raw_target),
+        )
+        try:
+            write_json_packet(
+                ipc_stream,
+                PACKET_ERROR,
+                0,
+                {"code": "worker_error", "message": "Live CV worker failed"},
+            )
+        except OSError:
+            pass
+        return 1
+    finally:
+        try:
+            ipc_stream.close()
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

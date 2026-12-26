@@ -60,6 +60,17 @@ class YoloByteTrackAnalyzer:
         self._use_fp16 = False
         self._peak_vram_mb: float | None = None
 
+    def _build_tracker(self) -> Any:
+        from ultralytics.trackers.byte_tracker import BYTETracker
+        from ultralytics.utils import YAML, IterableSimpleNamespace
+        from ultralytics.utils.checks import check_yaml
+
+        bt_cfg = IterableSimpleNamespace(**YAML.load(check_yaml("bytetrack.yaml")))
+        bt_cfg.track_high_thresh = max(0.25, self._config.player_conf)
+        bt_cfg.new_track_thresh = max(0.25, self._config.player_conf)
+        bt_cfg.track_buffer = max(10, round(self._config.sample_fps * 3.0))
+        return BYTETracker(bt_cfg)
+
     def _ensure_loaded(self) -> tuple[Any, Any]:
         if self._model is not None and self._tracker is not None:
             return self._model, self._tracker
@@ -69,9 +80,6 @@ class YoloByteTrackAnalyzer:
             )
         import torch
         from ultralytics import YOLO
-        from ultralytics.trackers.byte_tracker import BYTETracker
-        from ultralytics.utils import YAML, IterableSimpleNamespace
-        from ultralytics.utils.checks import check_yaml
 
         if torch.cuda.is_available():
             self._device = 0
@@ -83,11 +91,7 @@ class YoloByteTrackAnalyzer:
             logger.warning("CUDA unavailable in CV worker; falling back to CPU")
 
         self._model = YOLO(str(self._weights_path))
-        bt_cfg = IterableSimpleNamespace(**YAML.load(check_yaml("bytetrack.yaml")))
-        bt_cfg.track_high_thresh = max(0.25, self._config.player_conf)
-        bt_cfg.new_track_thresh = max(0.25, self._config.player_conf)
-        bt_cfg.track_buffer = max(10, round(self._config.sample_fps * 3.0))
-        self._tracker = BYTETracker(bt_cfg)
+        self._tracker = self._build_tracker()
         return self._model, self._tracker
 
     def analyze_frame(self, image: Any, *, frame_idx: int) -> list[RawDetection]:
@@ -143,6 +147,12 @@ class YoloByteTrackAnalyzer:
 
     def peak_vram_mb(self) -> float | None:
         return self._peak_vram_mb
+
+    def reset_tracker(self) -> None:
+        """Reset ByteTrack state (e.g. on looped replay wrap) without reloading YOLO weights."""
+        if self._tracker is None:
+            return
+        self._tracker = self._build_tracker()
 
     def close(self) -> None:
         if self._model is None:

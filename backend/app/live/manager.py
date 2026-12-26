@@ -1,0 +1,654 @@
+"""Async live CV session manager and isolated subprocess runner."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import subprocess
+import sys
+import uuid
+from collections import deque
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import UTC, datetime
+from typing import Any
+
+from app.config import Settings
+from app.cv.jobs import UnloadableLLM
+from app.live.ipc import (
+    PACKET_ERROR,
+    PACKET_JPEG,
+    PACKET_TELEMETRY,
+    IPCProtocolError,
+    read_packet,
+)
+from app.live.lifecycle import request_live_shutdown
+from app.live.models import (
+    ErrorCallback,
+    FrameCallback,
+    LiveConfig,
+    LiveFramePacket,
+    LiveRunner,
+    LiveSessionState,
+    LiveWorkerHandle,
+    ResolvedSource,
+    TelemetryCallback,
+)
+from app.live.sources import resolve_live_source, scrub_log_secrets
+from app.services.limiter import ConcurrencyLimiter, QueueFullError, QueueTimeoutError
+from app.storage.repository import AnalysisRepository
+
+logger = logging.getLogger(__name__)
+MAX_STDERR_BYTES = 32 * 1024
+HISTORY_MAX_POINTS = 60
+SSE_QUEUE_MAXSIZE = 2
+
+
+class LiveSessionConflictError(Exception):
+    """Raised when attempting to start a second concurrent live session (-> HTTP 409)."""
+
+
+class LiveGpuBusyError(Exception):
+    """Raised when the single-GPU slot is currently occupied by a batch CV job (-> HTTP 429)."""
+
+
+class TooManySseClientsError(Exception):
+    """Raised when the concurrent live SSE subscriber limit is reached (-> HTTP 429)."""
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _clean_log_line(text: str, raw_target: str | None = None) -> str:
+    redacted = scrub_log_secrets(text, raw_target)
+    return "".join(ch if ch.isprintable() else " " for ch in redacted).strip()[:200]
+
+
+async def _kill_and_reap(proc: asyncio.subprocess.Process, *, timeout_s: float = 0.8) -> None:
+    if proc.returncode is not None:
+        return
+    with suppress(ProcessLookupError):
+        proc.kill()
+    with suppress(TimeoutError, OSError):
+        await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+
+
+class _SubprocessLiveHandle:
+    """Manages an isolated ``python -m app.live.worker`` process and its pipe reader tasks."""
+
+    def __init__(
+        self,
+        proc: asyncio.subprocess.Process,
+        ipc_task: asyncio.Task[None],
+        stderr_task: asyncio.Task[str],
+        *,
+        raw_target: str | None = None,
+    ) -> None:
+        self._proc = proc
+        self._ipc_task = ipc_task
+        self._stderr_task = stderr_task
+        self._raw_target = raw_target
+        self._stop_lock = asyncio.Lock()
+        self._stopped = False
+
+    async def stop(self, *, timeout_s: float = 1.0) -> None:
+        """Stop worker serially so concurrent callers wait until exit and CUDA reclamation."""
+        async with self._stop_lock:
+            if self._stopped:
+                return
+            try:
+                if self._proc.returncode is None and self._proc.stdin is not None:
+                    try:
+                        self._proc.stdin.write(b"stop\n")
+                        await asyncio.wait_for(self._proc.stdin.drain(), timeout=0.4)
+                    except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                        pass
+                    finally:
+                        with suppress(OSError):
+                            self._proc.stdin.close()
+
+                if self._proc.returncode is None:
+                    try:
+                        await asyncio.wait_for(self._proc.wait(), timeout=timeout_s)
+                    except TimeoutError:
+                        await _kill_and_reap(self._proc, timeout_s=0.8)
+            except asyncio.CancelledError:
+                await _kill_and_reap(self._proc, timeout_s=0.8)
+                await self._await_readers(cancel_immediately=True)
+                self._stopped = True
+                raise
+
+            await self._await_readers(cancel_immediately=False)
+            self._stopped = True
+
+    async def wait(self) -> int:
+        rc = await self._proc.wait()
+        await self._await_readers(cancel_immediately=False)
+        return rc
+
+    async def _await_readers(self, *, cancel_immediately: bool) -> None:
+        tasks = [self._ipc_task, self._stderr_task]
+        pending = [t for t in tasks if not t.done()]
+        if pending and not cancel_immediately:
+            _, still_pending = await asyncio.wait(pending, timeout=0.5)
+            pending = list(still_pending)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+        if self._stderr_task.done() and not self._stderr_task.cancelled():
+            with suppress(Exception):
+                tail = self._stderr_task.result()
+                if tail and self._proc.returncode not in (0, None):
+                    logger.warning(
+                        "Live worker stderr tail: %s", _clean_log_line(tail, self._raw_target)
+                    )
+
+
+class SubprocessLiveRunner:
+    """Spawns ``python -m app.live.worker`` without a shell and streams framed IPC packets."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    async def start(
+        self,
+        *,
+        session_id: str,
+        resolved: ResolvedSource,
+        config: LiveConfig,
+        on_telemetry: TelemetryCallback,
+        on_frame: FrameCallback,
+        on_error: ErrorCallback,
+    ) -> LiveWorkerHandle:
+        cmd = [
+            sys.executable,
+            "-m",
+            "app.live.worker",
+            "--log-level",
+            self._settings.log_level,
+        ]
+        kwargs: dict[str, Any] = {}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **kwargs,
+        )
+        raw_target = str(resolved.target) if resolved.source_type == "stream_url" else None
+
+        try:
+            if proc.stdin is None or proc.stdout is None or proc.stderr is None:
+                raise RuntimeError("Live worker subprocess pipes unavailable")
+            worker_cfg = {
+                "session_id": session_id,
+                "models_dir": str(self._settings.models_dir),
+                "model_name": config.model_name,
+                "source_type": resolved.source_type,
+                "label": resolved.label,
+                "target": resolved.target,
+                "redacted_target": resolved.redacted_target,
+                "loop": resolved.loop,
+                "sample_fps": config.sample_fps,
+                "imgsz": config.imgsz,
+                "window_s": config.window_s,
+                "player_conf": config.player_conf,
+                "ball_conf": config.ball_conf,
+                "preview_width": config.preview_width,
+                "jpeg_quality": config.jpeg_quality,
+                "overlay": config.overlay,
+                "grid_w": config.grid_w,
+                "grid_h": config.grid_h,
+                "ball_min_ratio": config.ball_min_ratio,
+                "allow_stream_url": self._settings.live_allow_stream_url,
+                "allow_private_streams": self._settings.live_allow_private_streams,
+                "allowed_hosts": list(self._settings.live_stream_allowed_hosts),
+                "open_timeout_ms": self._settings.live_stream_open_timeout_ms,
+                "read_timeout_ms": self._settings.live_stream_read_timeout_ms,
+            }
+            line = json.dumps(worker_cfg, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            proc.stdin.write(line + b"\n")
+            await asyncio.wait_for(proc.stdin.drain(), timeout=2.0)
+
+            ipc_task = asyncio.create_task(
+                self._read_ipc(
+                    proc.stdout,
+                    on_telemetry=on_telemetry,
+                    on_frame=on_frame,
+                    on_error=on_error,
+                    raw_target=raw_target,
+                )
+            )
+            stderr_task = asyncio.create_task(self._drain_stderr(proc.stderr, raw_target))
+        except BaseException:
+            await _kill_and_reap(proc, timeout_s=1.0)
+            raise
+
+        return _SubprocessLiveHandle(proc, ipc_task, stderr_task, raw_target=raw_target)
+
+    @staticmethod
+    async def _read_ipc(
+        reader: asyncio.StreamReader,
+        *,
+        on_telemetry: TelemetryCallback,
+        on_frame: FrameCallback,
+        on_error: ErrorCallback,
+        raw_target: str | None = None,
+    ) -> None:
+        try:
+            while True:
+                pkt = await read_packet(reader)
+                if pkt is None:
+                    return
+                pkt_type, seq, payload = pkt
+                if pkt_type == PACKET_JPEG:
+                    await on_frame(
+                        LiveFramePacket(seq=seq, captured_at=_now_iso(), jpeg_bytes=payload)
+                    )
+                elif pkt_type == PACKET_TELEMETRY:
+                    data = json.loads(payload.decode("utf-8"))
+                    if isinstance(data, dict):
+                        await on_telemetry(data)
+                elif pkt_type == PACKET_ERROR:
+                    err = json.loads(payload.decode("utf-8"))
+                    if isinstance(err, dict):
+                        code = str(err.get("code", "worker_error"))
+                        msg = scrub_log_secrets(
+                            str(err.get("message", "Live CV worker reported an error")), raw_target
+                        )
+                    else:
+                        code, msg = "worker_error", "Live CV worker reported an error"
+                    await on_error(code, msg)
+        except (IPCProtocolError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "Live worker IPC framing error: %s", _clean_log_line(str(exc), raw_target)
+            )
+            await on_error("ipc_error", "Live CV worker telemetry stream was interrupted")
+        except asyncio.CancelledError:
+            raise
+
+    @staticmethod
+    async def _drain_stderr(reader: asyncio.StreamReader, raw_target: str | None = None) -> str:
+        ring: deque[bytes] = deque()
+        size = 0
+        while True:
+            chunk = await reader.read(4096)
+            if not chunk:
+                break
+            ring.append(chunk)
+            size += len(chunk)
+            while size > MAX_STDERR_BYTES and ring:
+                size -= len(ring.popleft())
+        text = b"".join(ring).decode("utf-8", errors="replace").strip()
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        return _clean_log_line(lines[-1], raw_target) if lines else ""
+
+
+class LiveSessionManager:
+    """Owns the single in-memory live CV session behind ``gpu_limiter``."""
+
+    def __init__(
+        self,
+        *,
+        repo: AnalysisRepository,
+        gpu_limiter: ConcurrencyLimiter,
+        ollama: UnloadableLLM,
+        runner: LiveRunner,
+        settings: Settings,
+        llm_limiter: ConcurrencyLimiter | None = None,
+    ) -> None:
+        self._repo = repo
+        self._gpu_limiter = gpu_limiter
+        self._llm_limiter = llm_limiter
+        self._ollama = ollama
+        self._runner = runner
+        self._settings = settings
+
+        self._lock = asyncio.Lock()
+        self._state: LiveSessionState = "idle"
+        self._session_id: str | None = None
+        self._started_at: str | None = None
+        self._stopped_at: str | None = None
+        self._config: LiveConfig | None = None
+        self._resolved: ResolvedSource | None = None
+        self._telemetry: dict[str, Any] | None = None
+        self._heatmaps: dict[str, dict[str, Any]] = {}
+        self._latest_frame: LiveFramePacket | None = None
+        self._frame_seq: int = 0
+        self._last_captured_at: str | None = None
+        self._history: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAX_POINTS)
+        self._error: dict[str, str] | None = None
+
+        self._handle: LiveWorkerHandle | None = None
+        self._session_task: asyncio.Task[None] | None = None
+        self._stop_requested = False
+        self._sse_queues: set[asyncio.Queue[dict[str, Any] | None]] = set()
+
+    def _reset_session_fields(
+        self,
+        *,
+        state: LiveSessionState,
+        session_id: str | None = None,
+        config: LiveConfig | None = None,
+        resolved: ResolvedSource | None = None,
+        started_at: str | None = None,
+    ) -> None:
+        self._state = state
+        self._session_id = session_id
+        self._started_at = started_at
+        self._stopped_at = None
+        self._config = config
+        self._resolved = resolved
+        self._telemetry = None
+        self._heatmaps = {}
+        self._latest_frame = None
+        self._frame_seq = 0
+        self._last_captured_at = None
+        self._history.clear()
+        self._error = None
+        self._stop_requested = False
+
+    async def start(self, config: LiveConfig) -> dict[str, Any]:
+        """Validate source outside lock, acquire single-GPU slot, and launch live worker."""
+        if self._state in ("starting", "running", "stopping"):
+            raise LiveSessionConflictError(
+                "A live analysis session is already active; stop it before starting another."
+            )
+
+        # Resolve/preflight outside self._lock so slow DNS/HTTP checks never stall stop/shutdown.
+        resolved = await asyncio.to_thread(
+            resolve_live_source,
+            config,
+            settings=self._settings,
+            repo=self._repo,
+        )
+
+        ready_event = asyncio.Event()
+        start_error: list[BaseException] = []
+
+        async with self._lock:
+            if self._state in ("starting", "running", "stopping"):
+                raise LiveSessionConflictError(
+                    "A live analysis session is already active; stop it before starting another."
+                )
+            session_id = str(uuid.uuid4())
+            self._reset_session_fields(
+                state="starting",
+                session_id=session_id,
+                config=config,
+                resolved=resolved,
+                started_at=_now_iso(),
+            )
+            task = asyncio.create_task(
+                self._run_session(session_id, resolved, config, ready_event, start_error)
+            )
+            self._session_task = task
+
+        await ready_event.wait()
+        if start_error:
+            with suppress(Exception):
+                await task
+            raise start_error[0]
+        return self.status_snapshot()
+
+    async def stop(self) -> dict[str, Any]:
+        """Gracefully stop the active live session and reclaim worker/GPU resources."""
+        async with self._lock:
+            task = self._session_task
+            handle = self._handle
+            if task is None and self._state in ("idle", "error"):
+                return self.status_snapshot()
+            self._stop_requested = True
+            if self._state in ("starting", "running"):
+                self._state = "stopping"
+                self._broadcast_status()
+
+        if handle is not None:
+            await handle.stop(timeout_s=1.0)
+        elif task is not None and not task.done():
+            task.cancel()
+
+        if task is not None:
+            with suppress(asyncio.CancelledError, Exception):
+                await task
+
+        return self.status_snapshot()
+
+    async def shutdown(self) -> None:
+        """Stop any running session and wake all SSE subscribers during app teardown."""
+        request_live_shutdown()
+        await self.stop()
+        for q in list(self._sse_queues):
+            self._enqueue_sse(q, None)
+
+    async def _unload_ollama_safely(self) -> None:
+        if self._llm_limiter is None:
+            await self._ollama.unload()
+            return
+        try:
+            async with self._llm_limiter.slot(timeout_s=5.0):
+                await self._ollama.unload()
+        except (QueueFullError, QueueTimeoutError):
+            logger.info("LLM busy during live CV startup; skipping Ollama unload")
+
+    def _make_callbacks(
+        self, session_id: str, error_flag: list[bool]
+    ) -> tuple[FrameCallback, TelemetryCallback, ErrorCallback]:
+        async def _on_frame(packet: LiveFramePacket) -> None:
+            if self._session_id != session_id or self._state not in ("starting", "running"):
+                return
+            self._latest_frame = packet
+
+        async def _on_telemetry(payload: dict[str, Any]) -> None:
+            if self._session_id != session_id or self._state not in ("starting", "running"):
+                return
+            seq = int(payload.get("frame_seq", self._frame_seq + 1))
+            captured_at = str(payload.get("captured_at") or _now_iso())
+            telemetry = payload.get("telemetry")
+            heatmaps = payload.get("heatmaps")
+            self._frame_seq = seq
+            self._last_captured_at = captured_at
+            if isinstance(telemetry, dict):
+                self._telemetry = telemetry
+                measured = telemetry.get("measured") or {}
+                self._history.append(
+                    {
+                        "frame_seq": seq,
+                        "captured_at": captured_at,
+                        "players_current": measured.get("players_current", 0),
+                        "effective_fps": measured.get("effective_fps", 0.0),
+                        "inference_ms_ema": measured.get("inference_ms_ema"),
+                        "ball_detection_ratio": measured.get("ball_detection_ratio", 0.0),
+                    }
+                )
+            if isinstance(heatmaps, dict):
+                self._heatmaps = heatmaps
+            self._broadcast_status()
+
+        async def _on_error(code: str, message: str) -> None:
+            if self._session_id != session_id:
+                return
+            error_flag[0] = True
+            self._error = {"code": code, "message": message}
+
+        return _on_frame, _on_telemetry, _on_error
+
+    async def _run_session(
+        self,
+        session_id: str,
+        resolved: ResolvedSource,
+        config: LiveConfig,
+        ready_event: asyncio.Event,
+        start_error: list[BaseException],
+    ) -> None:
+        error_flag = [False]
+        on_frame, on_telemetry, on_error = self._make_callbacks(session_id, error_flag)
+
+        try:
+            try:
+                async with self._gpu_limiter.slot(timeout_s=0.1):
+                    try:
+                        if config.unload_ollama:
+                            await self._unload_ollama_safely()
+
+                        handle = await self._runner.start(
+                            session_id=session_id,
+                            resolved=resolved,
+                            config=config,
+                            on_telemetry=on_telemetry,
+                            on_frame=on_frame,
+                            on_error=on_error,
+                        )
+                        self._handle = handle
+                        if not self._stop_requested:
+                            self._state = "running"
+                            ready_event.set()
+                            self._broadcast_status()
+                            rc = await handle.wait()
+                            if rc != 0 and not self._stop_requested and not error_flag[0]:
+                                self._error = {
+                                    "code": "worker_exited",
+                                    "message": "Live CV worker exited unexpectedly",
+                                }
+                                error_flag[0] = True
+                        else:
+                            ready_event.set()
+                    except asyncio.CancelledError:
+                        if self._handle is not None:
+                            await self._handle.stop(timeout_s=1.0)
+                        raise
+                    except Exception as exc:
+                        if not ready_event.is_set():
+                            start_error.append(exc)
+                            ready_event.set()
+                        else:
+                            self._error = {
+                                "code": "worker_error",
+                                "message": "Live CV worker encountered an error",
+                            }
+                            error_flag[0] = True
+                    finally:
+                        handle_to_stop = self._handle
+                        self._handle = None
+                        if handle_to_stop is not None:
+                            with suppress(BaseException):
+                                await handle_to_stop.stop(timeout_s=1.0)
+                        self._stopped_at = _now_iso()
+                        if start_error:
+                            self._reset_session_fields(state="idle")
+                        elif error_flag[0] and not self._stop_requested:
+                            self._state = "error"
+                        else:
+                            self._state = "idle"
+                        self._session_task = None
+                        self._broadcast_status()
+            except (QueueFullError, QueueTimeoutError):
+                self._reset_session_fields(state="idle")
+                self._session_task = None
+                start_error.append(
+                    LiveGpuBusyError(
+                        "GPU slot is currently busy with a video analysis job; retry shortly."
+                    )
+                )
+                ready_event.set()
+        finally:
+            if not ready_event.is_set():
+                ready_event.set()
+
+    def status_snapshot(self) -> dict[str, Any]:
+        """Return an immutable JSON-serializable view of current live session state."""
+        return {
+            "session_id": self._session_id,
+            "state": self._state,
+            "active": self._state in ("starting", "running", "stopping"),
+            "started_at": self._started_at,
+            "stopped_at": self._stopped_at,
+            "source": (
+                {
+                    "source_type": self._resolved.source_type,
+                    "label": self._resolved.label,
+                    "redacted_target": self._resolved.redacted_target,
+                    "loop": self._resolved.loop,
+                }
+                if self._resolved is not None
+                else None
+            ),
+            "config": (
+                self._config.to_public_dict(
+                    redacted_source=self._resolved.label if self._resolved else None
+                )
+                if self._config is not None
+                else None
+            ),
+            "frame_seq": self._frame_seq,
+            "has_frame": self._latest_frame is not None,
+            "last_captured_at": self._last_captured_at,
+            "telemetry": self._telemetry,
+            "history": list(self._history),
+            "error": dict(self._error) if self._error is not None else None,
+        }
+
+    def diagnostics_summary(self) -> dict[str, Any]:
+        """Compact summary included in ``/api/v1/system/diagnostics``."""
+        eff_fps = None
+        if self._telemetry and isinstance(self._telemetry.get("measured"), dict):
+            eff_fps = self._telemetry["measured"].get("effective_fps")
+        return {
+            "active": self._state in ("starting", "running", "stopping"),
+            "state": self._state,
+            "session_id": self._session_id,
+            "source_type": self._resolved.source_type if self._resolved else None,
+            "frame_seq": self._frame_seq,
+            "effective_fps": eff_fps,
+            "sse_clients": len(self._sse_queues),
+        }
+
+    def latest_frame(self) -> tuple[str | None, LiveFramePacket | None]:
+        return self._session_id, self._latest_frame
+
+    def get_heatmap(self, scope: str) -> dict[str, Any] | None:
+        item = self._heatmaps.get(scope)
+        return dict(item) if item is not None else None
+
+    @staticmethod
+    def _enqueue_sse(
+        queue: asyncio.Queue[dict[str, Any] | None], item: dict[str, Any] | None
+    ) -> None:
+        if queue.full():
+            with suppress(asyncio.QueueEmpty):
+                queue.get_nowait()
+        with suppress(asyncio.QueueFull):
+            queue.put_nowait(item)
+
+    def _broadcast_status(self) -> None:
+        if not self._sse_queues:
+            return
+        snap = self.status_snapshot()
+        for q in list(self._sse_queues):
+            self._enqueue_sse(q, snap)
+
+    def open_sse_subscription(
+        self,
+    ) -> tuple[asyncio.Queue[dict[str, Any] | None], Callable[[], None]]:
+        """Atomically reserve an SSE subscriber slot and return ``(queue, idempotent_release)``."""
+        if len(self._sse_queues) >= self._settings.live_max_sse_clients:
+            raise TooManySseClientsError("Maximum concurrent live telemetry streams reached")
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
+        self._sse_queues.add(queue)
+        self._enqueue_sse(queue, self.status_snapshot())
+        released = False
+
+        def _release() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                self._sse_queues.discard(queue)
+
+        return queue, _release
