@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
@@ -14,6 +14,7 @@ vi.mock("@/lib/api", () => ({
   isAbortError: (err: unknown) =>
     Boolean(err && typeof err === "object" && "name" in err && (err as { name: unknown }).name === "AbortError"),
   getDiagnostics: vi.fn(),
+  checkForUpdates: vi.fn(),
 }));
 
 describe("AppShell and TelemetryStrip", () => {
@@ -126,5 +127,66 @@ describe("AppShell and TelemetryStrip", () => {
 
     await user.click(screen.getByRole("button", { name: "EN" }));
     expect(screen.getByRole("link", { name: /Video & CV Lab/i })).toBeInTheDocument();
+  });
+
+  it("opens sidebar version popover, checks for updates manually, handles errors, and closes on Escape / outside click", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDiagnostics).mockRejectedValue(new Error("offline"));
+    vi.mocked(api.checkForUpdates)
+      .mockResolvedValueOnce({
+        status: "update_available",
+        current_version: packageJson.version,
+        latest_version: "2.0.0",
+        release_name: "v2.0.0",
+        release_url: "https://github.com/mtv287/Football-AI/releases/tag/v2.0.0",
+        published_at: "2026-12-27T00:00:00Z",
+        checked_at: "2026-12-27T00:00:00Z",
+        repository: "mtv287/Football-AI",
+        cached: false,
+        message: `Version v2.0.0 is available (installed v${packageJson.version}).`,
+      })
+      .mockRejectedValueOnce(new Error("GitHub unreachable"));
+
+    render(
+      <AppShell>
+        <div>Outside Target</div>
+      </AppShell>,
+    );
+
+    const trigger = screen.getByRole("button", { name: new RegExp(`v${packageJson.version}`) });
+    expect(trigger).toHaveTextContent("Check for updates");
+    expect(api.checkForUpdates).not.toHaveBeenCalled();
+
+    await user.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: /App version and updates/i });
+    expect(within(dialog).getByText(`Installed v${packageJson.version}`)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: /Other versions/i })).toHaveAttribute(
+      "href",
+      "https://github.com/mtv287/Football-AI/releases",
+    );
+    expect(api.checkForUpdates).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: /Check for updates/i }));
+    expect(api.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(await within(dialog).findByTestId("version-popover-status")).toHaveTextContent(
+      /Update available/i,
+    );
+    expect(within(dialog).getByRole("link", { name: /View Release on GitHub/i })).toHaveAttribute(
+      "href",
+      "https://github.com/mtv287/Football-AI/releases/tag/v2.0.0",
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: /Check for updates/i }));
+    expect(await within(dialog).findByTestId("version-popover-status")).toHaveTextContent(
+      "GitHub unreachable",
+    );
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /App version and updates/i })).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: /App version and updates/i })).toBeInTheDocument();
+    await user.click(screen.getByText("Outside Target"));
+    expect(screen.queryByRole("dialog", { name: /App version and updates/i })).not.toBeInTheDocument();
   });
 });

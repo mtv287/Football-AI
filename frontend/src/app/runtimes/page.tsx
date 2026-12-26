@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import {
   ArrowRight,
   ChevronDown,
@@ -20,177 +20,46 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useI18n } from "@/lib/i18n";
 import {
-  RECOMMENDED_INSTALL_ORDER,
-  checkRuntimes,
-  getBackendStatus,
-  installRuntime,
-  isTauriDesktop,
-  listenRuntimeProgress,
-  startBackend,
-  startOllama,
-  type BackendStatusSnapshot,
-  type RuntimeCheckReport,
-  type RuntimeId,
-  type RuntimeItemReport,
-  type RuntimeProgressEvent,
-} from "@/lib/tauri";
-
-const MAX_LOG_LINES = 500;
-
-interface LogEntry {
-  seq: number;
-  id: RuntimeId;
-  stage: string;
-  stream: string;
-  line: string;
-}
-
-function isBackendOnline(status: BackendStatusSnapshot | null): boolean {
-  return status?.mode === "managed" || status?.mode === "attached";
-}
-
-function isItemReady(item: RuntimeItemReport): boolean {
-  return item.status === "verified" || item.status === "running";
-}
-
-function formatTauriError(err: unknown, fallback: string): string {
-  if (typeof err === "string") {
-    const trimmed = err.trim();
-    if (trimmed.length > 0) return trimmed;
-  }
-  if (err instanceof Error) {
-    const trimmed = err.message.trim();
-    if (trimmed.length > 0) return trimmed;
-  }
-  if (
-    err &&
-    typeof err === "object" &&
-    "message" in err &&
-    typeof (err as { message: unknown }).message === "string"
-  ) {
-    const trimmed = (err as { message: string }).message.trim();
-    if (trimmed.length > 0) return trimmed;
-  }
-  return fallback;
-}
+  isBackendOnline,
+  isRuntimeItemReady,
+  useRuntimes,
+} from "@/lib/runtimes-context";
+import type { RuntimeItemReport } from "@/lib/tauri";
 
 export default function RuntimesPage() {
   const { t } = useI18n();
   const router = useRouter();
-  const [desktopMode, setDesktopMode] = useState<boolean | null>(null);
-  const [report, setReport] = useState<RuntimeCheckReport | null>(null);
-  const [backendStatus, setBackendStatus] = useState<BackendStatusSnapshot | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [installingId, setInstallingId] = useState<RuntimeId | null>(null);
-  const [batchRunning, setBatchRunning] = useState(false);
-  const [startingOllama, setStartingOllama] = useState(false);
-  const [startingBackend, setStartingBackend] = useState(false);
-  const [checkError, setCheckError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [logOpen, setLogOpen] = useState(false);
+  const {
+    desktopMode,
+    report,
+    backendStatus,
+    checking,
+    installingId,
+    batchRunning,
+    startingOllama,
+    startingBackend,
+    checkError,
+    actionError,
+    logs,
+    logOpen,
+    startedOffline,
+    autoStartAttempted,
+    setLogOpen,
+    clearLogs,
+    markAutoStartAttempted,
+    ensureChecked,
+    verifyAll,
+    installOne,
+    setupMissing,
+    handleStartOllama,
+    handleStartBackend,
+  } = useRuntimes();
 
-  const logSeqRef = useRef(0);
   const logEndRef = useRef<HTMLPreElement | null>(null);
-  const mountedRef = useRef(true);
-  const startedOfflineRef = useRef<boolean | null>(null);
-  const autoStartAttemptedRef = useRef(false);
-  const actionLockRef = useRef(false);
-
-  const appendLog = useCallback((ev: RuntimeProgressEvent) => {
-    logSeqRef.current += 1;
-    const entry: LogEntry = {
-      seq: logSeqRef.current,
-      id: ev.id,
-      stage: ev.stage,
-      stream: ev.stream,
-      line: ev.line,
-    };
-    setLogs((prev) => {
-      const next = [...prev, entry];
-      return next.length > MAX_LOG_LINES ? next.slice(next.length - MAX_LOG_LINES) : next;
-    });
-  }, []);
-
-  const triggerBackendStartAndResume = useCallback(
-    async (redirectToHome: boolean) => {
-      setStartingBackend(true);
-      setActionError(null);
-      try {
-        const snap = await startBackend();
-        if (!mountedRef.current) return;
-        setBackendStatus(snap);
-        if (redirectToHome && isBackendOnline(snap)) {
-          router.push("/");
-        }
-      } catch (err) {
-        if (!mountedRef.current) return;
-        setActionError(formatTauriError(err, t.runtimes.backendErrorTitle));
-      } finally {
-        if (mountedRef.current) {
-          setStartingBackend(false);
-        }
-      }
-    },
-    [router, t.runtimes.backendErrorTitle],
-  );
-
-  const verifyAll = useCallback(async () => {
-    setChecking(true);
-    setCheckError(null);
-    try {
-      const [nextReport, nextBackend] = await Promise.all([checkRuntimes(), getBackendStatus()]);
-      if (!mountedRef.current) return;
-      if (startedOfflineRef.current === null) {
-        startedOfflineRef.current = !isBackendOnline(nextBackend);
-      }
-      setReport(nextReport);
-      setBackendStatus(nextBackend);
-      return { nextReport, nextBackend };
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setCheckError(formatTauriError(err, t.runtimes.checkErrorTitle));
-      return undefined;
-    } finally {
-      if (mountedRef.current) {
-        setChecking(false);
-      }
-    }
-  }, [t.runtimes.checkErrorTitle]);
 
   useEffect(() => {
-    mountedRef.current = true;
-    const isDesktop = isTauriDesktop();
-    setDesktopMode(isDesktop);
-    if (!isDesktop) {
-      return () => {
-        mountedRef.current = false;
-      };
-    }
-
-    let unlisten: (() => void) | null = null;
-    listenRuntimeProgress((ev) => {
-      if (!mountedRef.current) return;
-      appendLog(ev);
-    })
-      .then((fn) => {
-        if (mountedRef.current) {
-          unlisten = fn;
-        } else {
-          fn();
-        }
-      })
-      .catch(() => {
-        // Ignore event subscription errors in non-desktop environments.
-      });
-
-    void verifyAll();
-
-    return () => {
-      mountedRef.current = false;
-      if (unlisten) unlisten();
-    };
-  }, [appendLog, verifyAll]);
+    void ensureChecked(t.runtimes.checkErrorTitle);
+  }, [ensureChecked, t.runtimes.checkErrorTitle]);
 
   // First-run auto-resume: if the app opened here because runtimes were missing / backend was
   // offline, automatically start the backend and transition to `/` once all required items pass.
@@ -198,23 +67,32 @@ export default function RuntimesPage() {
     if (
       !desktopMode ||
       !report?.all_required_ready ||
-      !startedOfflineRef.current ||
-      autoStartAttemptedRef.current ||
+      !startedOffline ||
+      autoStartAttempted ||
       installingId !== null ||
       batchRunning ||
       isBackendOnline(backendStatus)
     ) {
       return;
     }
-    autoStartAttemptedRef.current = true;
-    void triggerBackendStartAndResume(true);
+    markAutoStartAttempted();
+    void handleStartBackend(t.runtimes.backendErrorTitle).then((snap) => {
+      if (snap && isBackendOnline(snap)) {
+        router.push("/");
+      }
+    });
   }, [
+    autoStartAttempted,
     backendStatus,
     batchRunning,
     desktopMode,
+    handleStartBackend,
     installingId,
+    markAutoStartAttempted,
     report,
-    triggerBackendStartAndResume,
+    router,
+    startedOffline,
+    t.runtimes.backendErrorTitle,
   ]);
 
   useEffect(() => {
@@ -223,94 +101,10 @@ export default function RuntimesPage() {
     }
   }, [logOpen, logs.length]);
 
-  const handleInstallOne = async (id: RuntimeId) => {
-    if (actionLockRef.current || installingId !== null || batchRunning) return;
-    actionLockRef.current = true;
-    setActionError(null);
-    setLogOpen(true);
-    setInstallingId(id);
-    try {
-      const updated = await installRuntime(id);
-      if (!mountedRef.current) return;
-      setReport(updated);
-      if (updated.all_required_ready && startedOfflineRef.current) {
-        autoStartAttemptedRef.current = false;
-      }
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setActionError(formatTauriError(err, t.runtimes.installErrorTitle));
-      await verifyAll();
-    } finally {
-      actionLockRef.current = false;
-      if (mountedRef.current) {
-        setInstallingId(null);
-      }
-    }
-  };
-
-  const handleSetupMissing = async () => {
-    if (!report || actionLockRef.current || installingId !== null || batchRunning) return;
-    const missingOrder = RECOMMENDED_INSTALL_ORDER.filter((id) => {
-      const item = report.items.find((entry) => entry.id === id);
-      return item && !isItemReady(item);
-    });
-    if (missingOrder.length === 0) return;
-
-    actionLockRef.current = true;
-    setBatchRunning(true);
-    setActionError(null);
-    setLogOpen(true);
-
-    try {
-      let currentReport = report;
-      for (const id of missingOrder) {
-        if (!mountedRef.current) return;
-        const currentItem = currentReport.items.find((entry) => entry.id === id);
-        if (currentItem && isItemReady(currentItem)) {
-          continue;
-        }
-        setInstallingId(id);
-        currentReport = await installRuntime(id);
-        if (!mountedRef.current) return;
-        setReport(currentReport);
-      }
-      if (currentReport.all_required_ready && startedOfflineRef.current) {
-        autoStartAttemptedRef.current = false;
-      }
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setActionError(formatTauriError(err, t.runtimes.installErrorTitle));
-      await verifyAll();
-    } finally {
-      actionLockRef.current = false;
-      if (mountedRef.current) {
-        setInstallingId(null);
-        setBatchRunning(false);
-      }
-    }
-  };
-
-  const handleStartOllama = async () => {
-    if (startingOllama) return;
-    setStartingOllama(true);
-    setActionError(null);
-    try {
-      await startOllama();
-      await verifyAll();
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setActionError(formatTauriError(err, t.runtimes.installErrorTitle));
-    } finally {
-      if (mountedRef.current) {
-        setStartingOllama(false);
-      }
-    }
-  };
-
   const isBusy = checking || installingId !== null || batchRunning || startingBackend;
   const recommendedItems = report?.items.filter((i) => i.group === "recommended") ?? [];
   const optionalItems = report?.items.filter((i) => i.group === "optional") ?? [];
-  const hasMissingRecommended = recommendedItems.some((i) => !isItemReady(i));
+  const hasMissingRecommended = recommendedItems.some((i) => !isRuntimeItemReady(i));
   const backendOnline = isBackendOnline(backendStatus);
 
   const renderRuntimeRow = (item: RuntimeItemReport) => {
@@ -318,7 +112,7 @@ export default function RuntimesPage() {
       ? t.runtimes.items[item.id]
       : { name: item.id, desc: item.detail };
     const effectiveStatus = installingId === item.id ? "installing" : item.status;
-    const ready = isItemReady(item);
+    const ready = isRuntimeItemReady(item);
     const showInstall = !ready && item.can_install;
     const showStartOllama = item.id === "ollama" && item.status === "verified" && item.can_start;
 
@@ -350,7 +144,9 @@ export default function RuntimesPage() {
             <button
               type="button"
               disabled={startingOllama || installingId !== null || batchRunning}
-              onClick={() => void handleStartOllama()}
+              onClick={() =>
+                void handleStartOllama(t.runtimes.installErrorTitle, t.runtimes.checkErrorTitle)
+              }
               className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
@@ -361,7 +157,9 @@ export default function RuntimesPage() {
             <button
               type="button"
               disabled={installingId !== null || batchRunning}
-              onClick={() => void handleInstallOne(item.id)}
+              onClick={() =>
+                void installOne(item.id, t.runtimes.installErrorTitle, t.runtimes.checkErrorTitle)
+              }
               className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5 text-[#788496]" aria-hidden="true" />
@@ -444,7 +242,7 @@ export default function RuntimesPage() {
           <button
             type="button"
             disabled={isBusy}
-            onClick={() => void verifyAll()}
+            onClick={() => void verifyAll(t.runtimes.checkErrorTitle)}
             className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#303b4a] hover:bg-[#161b22] disabled:opacity-50"
           >
             <RefreshCw
@@ -458,7 +256,9 @@ export default function RuntimesPage() {
             <button
               type="button"
               disabled={isBusy}
-              onClick={() => void handleSetupMissing()}
+              onClick={() =>
+                void setupMissing(t.runtimes.installErrorTitle, t.runtimes.checkErrorTitle)
+              }
               className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors hover:bg-emerald-400 disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -468,7 +268,7 @@ export default function RuntimesPage() {
             <button
               type="button"
               disabled={startingBackend}
-              onClick={() => void triggerBackendStartAndResume(false)}
+              onClick={() => void handleStartBackend(t.runtimes.backendErrorTitle)}
               className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors hover:bg-emerald-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -496,7 +296,7 @@ export default function RuntimesPage() {
         <ErrorBanner
           title={t.runtimes.checkErrorTitle}
           message={checkError}
-          onRetry={() => void verifyAll()}
+          onRetry={() => void verifyAll(t.runtimes.checkErrorTitle)}
         />
       ) : null}
 
@@ -564,7 +364,7 @@ export default function RuntimesPage() {
             {logs.length > 0 ? (
               <button
                 type="button"
-                onClick={() => setLogs([])}
+                onClick={clearLogs}
                 className="inline-flex items-center gap-1 rounded border border-[#232b36] bg-[#161b22] px-2 py-1 text-[11px] font-medium text-[#9ca8b8] transition-colors hover:border-[#303b4a] hover:text-slate-100"
               >
                 <Trash2 className="h-3 w-3" aria-hidden="true" />

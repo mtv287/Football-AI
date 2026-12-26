@@ -98,6 +98,9 @@ const MESSAGES = {
       closeMenu: "Close navigation menu",
       menuDialog: "Navigation menu",
       languageLabel: "Interface language",
+      checkUpdatesHint: "Check for updates",
+      otherVersions: "Other versions",
+      versionPopoverLabel: "App version and updates",
     },
     telemetry: {
       apiLocal: "API Local",
@@ -435,7 +438,7 @@ const MESSAGES = {
       screenFullOption: "Full Screen (Primary Monitor)",
       screenRefreshBtn: "Refresh",
       screenHint:
-        "Captures the selected window directly (even when FOOTBALL AI sits on top, like Discord). Keep it unminimized.",
+        "Captures the selected window directly, even when covered by other windows. Keep it unminimized.",
       clipSelectLabel: "Replay Clip",
       demoOption: "Built-in Demo (football1.mp4)",
       demoUnavailable: "Demo clip not found in data/",
@@ -526,6 +529,9 @@ const MESSAGES = {
       closeMenu: "Đóng menu điều hướng",
       menuDialog: "Menu điều hướng",
       languageLabel: "Ngôn ngữ giao diện",
+      checkUpdatesHint: "Kiểm tra cập nhật",
+      otherVersions: "Các phiên bản khác",
+      versionPopoverLabel: "Phiên bản ứng dụng và cập nhật",
     },
     telemetry: {
       apiLocal: "API Cục bộ",
@@ -863,7 +869,7 @@ const MESSAGES = {
       screenFullOption: "Toàn màn hình (Màn chính)",
       screenRefreshBtn: "Làm mới",
       screenHint:
-        "Bắt trực tiếp cửa sổ đã chọn (kể cả khi FOOTBALL AI đè lên trên, giống Discord). Chỉ cần không thu nhỏ cửa sổ đó.",
+        "Bắt trực tiếp cửa sổ đã chọn, kể cả khi bị cửa sổ khác che lên trên. Chỉ cần không thu nhỏ cửa sổ đó.",
       clipSelectLabel: "Clip Phát lại",
       demoOption: "Demo Có sẵn (football1.mp4)",
       demoUnavailable: "Không tìm thấy clip demo trong data/",
@@ -954,6 +960,9 @@ const MESSAGES = {
       closeMenu: "ナビゲーションを閉じる",
       menuDialog: "ナビゲーションメニュー",
       languageLabel: "表示言語",
+      checkUpdatesHint: "更新を確認",
+      otherVersions: "他のバージョン",
+      versionPopoverLabel: "バージョンと更新",
     },
     telemetry: {
       apiLocal: "ローカルAPI",
@@ -1291,7 +1300,7 @@ const MESSAGES = {
       screenFullOption: "全画面（メインモニター）",
       screenRefreshBtn: "更新",
       screenHint:
-        "選択したウィンドウを直接取得します（Discordのように背面に隠れていてもOK）。最小化しないでください。",
+        "選択したウィンドウを直接取得します（他のウィンドウに隠れていても動作します）。最小化しないでください。",
       clipSelectLabel: "再生クリップ",
       demoOption: "内蔵デモ (football1.mp4)",
       demoUnavailable: "data/ にデモ映像が見つかりません",

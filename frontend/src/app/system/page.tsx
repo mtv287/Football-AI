@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { Boxes, Cpu, Database, ExternalLink, Flame, HardDrive, RefreshCw, Server } from "lucide-react";
-import { checkForUpdates, getDiagnostics, getHealth, isAbortError, rebuildRagIndex } from "@/lib/api";
+import { getDiagnostics, getHealth, rebuildRagIndex } from "@/lib/api";
 import { formatShortDate, toSafeGitHubReleaseUrl } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import type { IndexRebuildSummary, UpdateCheckResponse } from "@/lib/types";
+import type { IndexRebuildSummary } from "@/lib/types";
 import { usePolling } from "@/lib/use-polling";
+import { useUpdateCheck } from "@/lib/use-update-check";
 import { DetailsDrawer } from "@/components/ui/DetailsDrawer";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -17,17 +18,12 @@ export default function SystemTelemetryPage() {
   const [rebuilding, setRebuilding] = useState(false);
   const [rebuildResult, setRebuildResult] = useState<IndexRebuildSummary | null>(null);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResponse | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const updateAbortRef = useRef<AbortController | null>(null);
-  const updateInFlightRef = useRef(false);
-
-  useEffect(() => {
-    return () => {
-      updateAbortRef.current?.abort();
-    };
-  }, []);
+  const {
+    checking: checkingUpdates,
+    result: updateResult,
+    error: updateError,
+    checkUpdates: handleCheckUpdates,
+  } = useUpdateCheck(t.system.updateCheckFailed);
 
   const loadSystem = useCallback(async (signal: AbortSignal) => {
     const [health, diagnostics] = await Promise.all([getHealth(signal), getDiagnostics(signal)]);
@@ -47,39 +43,6 @@ export default function SystemTelemetryPage() {
       setRebuildError(err instanceof Error ? err.message : "Index rebuild failed");
     } finally {
       setRebuilding(false);
-    }
-  };
-
-  const handleCheckUpdates = async () => {
-    if (updateInFlightRef.current) return;
-    updateInFlightRef.current = true;
-    setCheckingUpdates(true);
-    setUpdateError(null);
-    const controller = new AbortController();
-    updateAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 20_000);
-    try {
-      const res = await checkForUpdates(controller.signal);
-      if (updateAbortRef.current === controller) {
-        setUpdateResult(res);
-      }
-    } catch (err) {
-      if (isAbortError(err)) {
-        if (updateAbortRef.current === controller) {
-          setUpdateResult(null);
-          setUpdateError(t.system.updateCheckFailed);
-        }
-        return;
-      }
-      setUpdateResult(null);
-      setUpdateError(err instanceof Error ? err.message : t.system.updateCheckFailed);
-    } finally {
-      window.clearTimeout(timeoutId);
-      if (updateAbortRef.current === controller) {
-        updateAbortRef.current = null;
-        updateInFlightRef.current = false;
-        setCheckingUpdates(false);
-      }
     }
   };
 

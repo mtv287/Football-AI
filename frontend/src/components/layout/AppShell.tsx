@@ -18,8 +18,10 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { RuntimesProvider } from "@/lib/runtimes-context";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { TelemetryStrip } from "./TelemetryStrip";
+import { VersionUpdateCard } from "./VersionUpdateCard";
 
 interface AppShellProps {
   children: ReactNode;
@@ -116,21 +118,13 @@ export function AppShell({ children }: AppShellProps) {
           );
         })}
       </nav>
-      {appVersion ? (
-        <div className="border-t border-[#232b36] px-4 py-2.5">
-          <p
-            data-testid="app-version"
-            className="font-mono text-[11px] font-medium text-[#788496] tabular-nums"
-          >
-            v{appVersion}
-          </p>
-        </div>
-      ) : null}
+      {appVersion ? <VersionUpdateCard appVersion={appVersion} /> : null}
     </div>
   );
 
   return (
-    <div className="flex min-h-screen">
+    <RuntimesProvider>
+      <div className="flex min-h-screen">
       {/* Desktop Sidebar */}
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-[#232b36] bg-rail lg:block">
         {navContent}
@@ -182,6 +176,7 @@ export function AppShell({ children }: AppShellProps) {
           {children}
         </main>
       </div>
-    </div>
+      </div>
+    </RuntimesProvider>
   );
 }

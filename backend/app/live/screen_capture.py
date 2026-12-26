@@ -1,4 +1,4 @@
-"""Lightweight Windows screen and Discord-style window capture adapter.
+"""Lightweight Windows screen and window capture adapter.
 
 Uses Win32 ``PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT)`` for specific windows so the
 target browser/YouTube window is captured cleanly *even when covered by FOOTBALL AI* (zero

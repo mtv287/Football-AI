@@ -3,8 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import RuntimesPage from "@/app/runtimes/page";
 import { resetLocaleForTests } from "@/lib/i18n";
+import { RuntimesProvider } from "@/lib/runtimes-context";
 import * as tauri from "@/lib/tauri";
 import type { RuntimeCheckReport, RuntimeProgressEvent } from "@/lib/tauri";
+
+function renderWithProvider() {
+  return render(
+    <RuntimesProvider>
+      <RuntimesPage />
+    </RuntimesProvider>,
+  );
+}
 
 const pushMock = vi.fn();
 
@@ -135,7 +144,7 @@ describe("RuntimesPage", () => {
 
   it("shows a clean web-mode fallback outside Tauri desktop", async () => {
     vi.mocked(tauri.isTauriDesktop).mockReturnValue(false);
-    render(<RuntimesPage />);
+    renderWithProvider();
     expect(await screen.findByText("Desktop Runtimes Manager")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open System Telemetry/i })).toHaveAttribute(
       "href",
@@ -185,7 +194,7 @@ describe("RuntimesPage", () => {
     });
 
     const user = userEvent.setup();
-    render(<RuntimesPage />);
+    renderWithProvider();
 
     expect(await screen.findByText("Recommended for your GPU")).toBeInTheDocument();
     expect(screen.getByText("1/4 Verified")).toBeInTheDocument();
@@ -218,7 +227,7 @@ describe("RuntimesPage", () => {
     vi.mocked(tauri.startOllama).mockResolvedValue(undefined);
 
     const user = userEvent.setup();
-    render(<RuntimesPage />);
+    renderWithProvider();
 
     const startOllamaBtn = await screen.findByRole("button", { name: "Start Ollama" });
     await user.click(startOllamaBtn);
@@ -253,7 +262,7 @@ describe("RuntimesPage", () => {
     vi.mocked(tauri.installRuntime).mockRejectedValueOnce(rawTauriError);
 
     const user = userEvent.setup();
-    render(<RuntimesPage />);
+    renderWithProvider();
 
     await screen.findByText("Recommended for your GPU");
     await user.click(screen.getByRole("button", { name: "Setup Missing" }));
@@ -278,7 +287,7 @@ describe("RuntimesPage", () => {
       .mockRejectedValueOnce(new Error("pip socket reset"));
 
     const user = userEvent.setup();
-    render(<RuntimesPage />);
+    renderWithProvider();
 
     await screen.findByText("Recommended for your GPU");
     await user.click(screen.getByRole("button", { name: "Setup Missing" }));
@@ -325,7 +334,7 @@ describe("RuntimesPage", () => {
     });
 
     const user = userEvent.setup();
-    render(<RuntimesPage />);
+    renderWithProvider();
 
     await screen.findByText("Recommended for your GPU");
     await user.click(screen.getByRole("button", { name: "Setup Missing" }));
@@ -335,6 +344,95 @@ describe("RuntimesPage", () => {
       expect(tauri.installRuntime).toHaveBeenCalledWith("yolo_model");
       expect(tauri.installRuntime).not.toHaveBeenCalledWith("pytorch");
       expect(tauri.startBackend).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("persists report, active install state, and streamed logs across tab navigation without re-running checkRuntimes", async () => {
+    let progressHandler: ((ev: RuntimeProgressEvent) => void) | null = null;
+    let resolveInstall: ((r: RuntimeCheckReport) => void) | null = null;
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.listenRuntimeProgress).mockImplementation(async (cb) => {
+      progressHandler = cb;
+      return () => {};
+    });
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "managed",
+      url: "http://127.0.0.1:8000",
+      version: "1.0.2",
+      message: null,
+    });
+    vi.mocked(tauri.checkRuntimes).mockResolvedValue(MISSING_REPORT);
+    vi.mocked(tauri.installRuntime).mockImplementation(
+      () =>
+        new Promise<RuntimeCheckReport>((resolve) => {
+          resolveInstall = resolve;
+        }),
+    );
+
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    expect(await screen.findByText("Recommended for your GPU")).toBeInTheDocument();
+    expect(tauri.checkRuntimes).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Setup Missing" }));
+    act(() => {
+      progressHandler?.({
+        id: "backend_venv",
+        stage: "pip",
+        line: "Downloading wheels while on runtimes...",
+        stream: "stdout",
+        done: false,
+        ok: null,
+      });
+    });
+
+    // Switch away to another tab while install is running
+    rerender(
+      <RuntimesProvider>
+        <div>Other Tab</div>
+      </RuntimesProvider>,
+    );
+    expect(screen.getByText("Other Tab")).toBeInTheDocument();
+
+    act(() => {
+      progressHandler?.({
+        id: "backend_venv",
+        stage: "pip",
+        line: "Installing packages while away...",
+        stream: "stdout",
+        done: false,
+        ok: null,
+      });
+    });
+
+    // Switch back to /runtimes
+    rerender(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    // checkRuntimes must NOT re-run; logs & installing status must still be visible
+    expect(tauri.checkRuntimes).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("runtime-log-output")).toHaveTextContent(
+      "Downloading wheels while on runtimes...",
+    );
+    expect(screen.getByTestId("runtime-log-output")).toHaveTextContent(
+      "Installing packages while away...",
+    );
+    expect(screen.getByTestId("runtime-row-backend_venv")).toHaveTextContent("Installing");
+
+    // Complete install cleanly
+    act(() => {
+      resolveInstall?.(ALL_READY_REPORT);
+    });
+    await waitFor(() => {
+      expect(screen.getByText("4/4 Verified")).toBeInTheDocument();
     });
   });
 });
