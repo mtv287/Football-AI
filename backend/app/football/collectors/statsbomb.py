@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from app.football.collectors.base import SourceMetadata, reject_unknown_params
+from app.football.collectors.statsbomb_events import ATTRIBUTION, parse_statsbomb_events
 from app.football.http import (
     FootballHttpClient,
     InvalidSourceConfigError,
@@ -23,7 +24,9 @@ from app.football.normalize import (
 )
 from app.storage.football_models import (
     LeagueRecord,
+    MatchEventRecord,
     MatchRecord,
+    MatchTeamStatRecord,
     PlayerRecord,
     PlayerStatRecord,
     SyncBundle,
@@ -34,8 +37,8 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_HOST = "raw.githubusercontent.com"
 BASE_URL = "https://raw.githubusercontent.com/statsbomb/open-data/master/data"
-ATTRIBUTION = "StatsBomb Open Data (Hudl/StatsBomb attribution and logo required if published)"
 MAX_LINEUPS_CAP = 50
+MAX_EVENTS_CAP = 20
 
 
 def _nested_name(obj: Any) -> str | None:
@@ -100,13 +103,23 @@ class StatsBombCollector:
                 "season_id": 281,
                 "include_lineups": True,
                 "max_lineups": 5,
+                "include_events": True,
+                "max_events": 5,
             },
             notes="Example default: 1. Bundesliga 2023/2024 (competition_id=9, season_id=281).",
         )
 
     def validate_params(self, params: dict[str, Any]) -> dict[str, Any]:
         reject_unknown_params(
-            params, {"competition_id", "season_id", "include_lineups", "max_lineups"}
+            params,
+            {
+                "competition_id",
+                "season_id",
+                "include_lineups",
+                "max_lineups",
+                "include_events",
+                "max_events",
+            },
         )
         comp_id = parse_int(params.get("competition_id", 9), min_value=1, max_value=100_000)
         season_id = parse_int(params.get("season_id", 281), min_value=1, max_value=100_000)
@@ -122,11 +135,23 @@ class StatsBombCollector:
             raise InvalidSourceConfigError(
                 f"max_lineups must be an integer between 0 and {MAX_LINEUPS_CAP}"
             )
+        include_events = params.get("include_events", True)
+        if not isinstance(include_events, bool):
+            raise InvalidSourceConfigError("include_events must be a boolean")
+        max_events = parse_int(
+            params.get("max_events", 5), min_value=0, max_value=MAX_EVENTS_CAP
+        )
+        if max_events is None:
+            raise InvalidSourceConfigError(
+                f"max_events must be an integer between 0 and {MAX_EVENTS_CAP}"
+            )
         return {
             "competition_id": comp_id,
             "season_id": season_id,
             "include_lineups": include_lineups,
             "max_lineups": max_lineups,
+            "include_events": include_events,
+            "max_events": max_events,
         }
 
     async def collect(self, params: dict[str, Any]) -> SyncBundle:
@@ -145,6 +170,7 @@ class StatsBombCollector:
         league = self._build_league(comp_entry, comps_resp.url, comps_resp.retrieved_at)
         teams_by_id: dict[str, TeamRecord] = {}
         matches: list[MatchRecord] = []
+        matches_by_sb_id: dict[int, MatchRecord] = {}
         lineup_candidates: dict[int, str] = {}
 
         for raw in matches_resp.data:
@@ -156,6 +182,7 @@ class StatsBombCollector:
             if parsed is not None:
                 match_rec, sb_match_id = parsed
                 matches.append(match_rec)
+                matches_by_sb_id[sb_match_id] = match_rec
                 lineup_candidates[sb_match_id] = match_rec.kickoff_utc or ""
 
         players_by_id: dict[str, PlayerRecord] = {}
@@ -181,6 +208,42 @@ class StatsBombCollector:
                     lu_resp.retrieved_at,
                 )
 
+        match_team_stats: list[MatchTeamStatRecord] = []
+        match_events: list[MatchEventRecord] = []
+        if clean["include_events"] and clean["max_events"] > 0:
+            selected_events = [
+                mid
+                for mid, _ in sorted(
+                    lineup_candidates.items(), key=lambda kv: (kv[1], kv[0])
+                )[: clean["max_events"]]
+            ]
+            known_tids = set(teams_by_id)
+            known_pids = set(players_by_id)
+            for sb_mid in selected_events:
+                m_rec = matches_by_sb_id[sb_mid]
+                try:
+                    ev_resp = await self._http.get_json(f"{BASE_URL}/events/{sb_mid}.json")
+                except SourceResponseError as exc:
+                    logger.warning(
+                        "StatsBomb events fetch skipped for match %d: %s", sb_mid, exc
+                    )
+                    continue
+                source_urls.append(ev_resp.url)
+                t_stats, k_events = parse_statsbomb_events(
+                    ev_resp.data,
+                    sb_match_id=sb_mid,
+                    match_id=m_rec.id,
+                    home_team_id=m_rec.home_team_id,
+                    away_team_id=m_rec.away_team_id,
+                    known_team_ids=known_tids,
+                    known_player_ids=known_pids,
+                    source_name=self.name,
+                    source_url=ev_resp.url,
+                    retrieved_at=ev_resp.retrieved_at,
+                )
+                match_team_stats.extend(t_stats)
+                match_events.extend(k_events)
+
         teams = tuple(teams_by_id.values())
         return SyncBundle(
             source_name=self.name,
@@ -192,6 +255,8 @@ class StatsBombCollector:
             players=tuple(players_by_id.values()),
             matches=tuple(matches),
             player_stats=tuple(player_stats),
+            match_team_stats=tuple(match_team_stats),
+            match_events=tuple(match_events),
         )
 
     @staticmethod

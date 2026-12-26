@@ -21,6 +21,7 @@ from app.intelligence.football_stats import (
     compute_team_analytics,
 )
 from app.intelligence.grounding import fit_chat_messages_to_budget, validate_grounded_reply
+from app.intelligence.probabilities import compute_match_probabilities
 from app.intelligence.rag_indexer import KnowledgeIndexer, sanitize_rag_text
 from app.services.limiter import ConcurrencyLimiter, QueueFullError, QueueTimeoutError
 from app.services.ollama_client import LLMClient, OllamaResponseError, OllamaUnavailableError
@@ -144,7 +145,7 @@ class MatchReportService:
         match_item: MatchWithTeams,
         key_facts: list[dict[str, Any]],
         citations: list[dict[str, Any]],
-    ) -> tuple[dict[str, Any], bool, bool, bool]:
+    ) -> tuple[dict[str, Any], bool, bool, bool, bool, bool]:
         m = match_item.match
         score_txt = (
             f"{m.home_score}-{m.away_score}"
@@ -178,10 +179,14 @@ class MatchReportService:
         away_ta = compute_team_analytics(self._fb, m.away_team_id, league_id=m.league_id)
         h2h = compute_head_to_head(self._fb, m.home_team_id, m.away_team_id, limit=5)
         standings = compute_league_standings(self._fb, m.league_id)
+        probs = compute_match_probabilities(self._fb, m.id)
+        team_stats = self._fb.list_match_team_stats(m.id)
 
         has_home = bool(home_ta and home_ta.matches_analyzed > 0)
         has_away = bool(away_ta and away_ta.matches_analyzed > 0)
         has_h2h = bool(h2h and h2h.finished_matches > 0)
+        has_probs = bool(probs and probs.status == "computed")
+        has_event_stats = bool(team_stats)
 
         if has_home and home_ta is not None:
             ov = home_ta.overall
@@ -227,6 +232,44 @@ class MatchReportService:
                     ),
                 }
             )
+        if has_probs and probs is not None:
+            key_facts.append(
+                {
+                    "id": f"F{len(key_facts) + 1}",
+                    "tag": "computed",
+                    "text": sanitize_rag_text(
+                        f"Pre-match outcome probabilities (Dixon-Coles Poisson + Elo, "
+                        f"{probs.prior_matches_used} prior matches): "
+                        f"{match_item.home_team_name} win {probs.home_win_pct}%, "
+                        f"draw {probs.draw_pct}%, "
+                        f"{match_item.away_team_name} win {probs.away_win_pct}% "
+                        f"(lambda {probs.poisson_lambda_home}-{probs.poisson_lambda_away}).",
+                        max_len=320,
+                    ),
+                }
+            )
+        if has_event_stats:
+            by_tid = {s.team_id: s for s in team_stats}
+            hs = by_tid.get(m.home_team_id)
+            as_ = by_tid.get(m.away_team_id)
+            if hs is not None and as_ is not None:
+                key_facts.append(
+                    {
+                        "id": f"F{len(key_facts) + 1}",
+                        "tag": "measured",
+                        "text": sanitize_rag_text(
+                            f"StatsBomb events: {match_item.home_team_name} "
+                            f"xG {hs.xg}, shots {hs.shots} ({hs.shots_on_target} OT), "
+                            f"poss {hs.possession_pct}%, passes {hs.passes_completed}/"
+                            f"{hs.passes_attempted} ({hs.pass_accuracy_pct}%); "
+                            f"{match_item.away_team_name} "
+                            f"xG {as_.xg}, shots {as_.shots} ({as_.shots_on_target} OT), "
+                            f"poss {as_.possession_pct}%, passes {as_.passes_completed}/"
+                            f"{as_.passes_attempted} ({as_.pass_accuracy_pct}%).",
+                            max_len=320,
+                        ),
+                    }
+                )
 
         block = {
             "source": "computed",
@@ -259,8 +302,17 @@ class MatchReportService:
             }
             if standings
             else None,
+            "outcome_probabilities": asdict(probs) if probs else None,
+            "event_stats": [asdict(s) for s in team_stats] if has_event_stats else None,
         }
-        return block, has_home, has_away, has_h2h
+        return (
+            block,
+            has_home,
+            has_away,
+            has_h2h,
+            has_probs,
+            has_event_stats,
+        )
 
     def _build_deterministic_report(
         self, *, match_id: str | None, job_id: str | None
@@ -282,12 +334,17 @@ class MatchReportService:
         warnings: list[str] = []
         unavailable_metrics: list[dict[str, str]] = []
         football_block: dict[str, Any] | None = None
-        has_home = has_away = has_h2h = False
+        has_home = has_away = has_h2h = has_probs = has_event_stats = False
 
         if match_item is not None:
-            football_block, has_home, has_away, has_h2h = self._build_football_section(
-                match_item, key_facts, citations
-            )
+            (
+                football_block,
+                has_home,
+                has_away,
+                has_h2h,
+                has_probs,
+                has_event_stats,
+            ) = self._build_football_section(match_item, key_facts, citations)
 
         cv_block: dict[str, Any] | None = None
         has_confirmed_mapping = bool(
@@ -363,6 +420,8 @@ class MatchReportService:
                 "has_home_analytics": has_home,
                 "has_away_analytics": has_away,
                 "has_head_to_head": has_h2h,
+                "has_outcome_probabilities": has_probs,
+                "has_event_stats": has_event_stats,
                 "has_cv_analysis": cv_summary is not None,
                 "has_confirmed_team_mapping": has_confirmed_mapping,
             },

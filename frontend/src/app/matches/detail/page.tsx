@@ -8,6 +8,8 @@ import {
   createReport,
   getHeadToHead,
   getMatch,
+  getMatchEvents,
+  getMatchProbabilities,
   getTeamAnalytics,
   isAbortError,
   listReports,
@@ -16,10 +18,14 @@ import { formatDateTime, formatNumber, formatScore, toSafeExternalUrl } from "@/
 import { readDetailId, teamHref } from "@/lib/routes";
 import type {
   HeadToHeadResult,
+  MatchEventsBundleResponse,
+  MatchProbabilitiesResult,
   MatchReportResponse,
   MatchResponse,
   TeamAnalyticsResult,
 } from "@/lib/types";
+import { MatchEventsPanel } from "@/components/football/MatchEventsPanel";
+import { MatchProbabilitiesCard } from "@/components/football/MatchProbabilitiesCard";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { FormPills } from "@/components/ui/FormPills";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
@@ -31,6 +37,8 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
   const [homeAnalytics, setHomeAnalytics] = useState<TeamAnalyticsResult | null>(null);
   const [awayAnalytics, setAwayAnalytics] = useState<TeamAnalyticsResult | null>(null);
   const [h2h, setH2h] = useState<HeadToHeadResult | null>(null);
+  const [probabilities, setProbabilities] = useState<MatchProbabilitiesResult | null>(null);
+  const [eventsBundle, setEventsBundle] = useState<MatchEventsBundleResponse | null>(null);
   const [reports, setReports] = useState<MatchReportResponse[]>([]);
   const [loading, setLoading] = useState(Boolean(matchId));
   const [error, setError] = useState<string | null>(
@@ -56,6 +64,8 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
     setHomeAnalytics(null);
     setAwayAnalytics(null);
     setH2h(null);
+    setProbabilities(null);
+    setEventsBundle(null);
     setReports([]);
 
     try {
@@ -63,17 +73,21 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
       if (controller.signal.aborted) return;
       setMatch(m);
 
-      const [homeRes, awayRes, h2hRes, repRes] = await Promise.allSettled([
+      const [homeRes, awayRes, h2hRes, repRes, probRes, evRes] = await Promise.allSettled([
         getTeamAnalytics(m.home_team_id, { league_id: m.league_id }, controller.signal),
         getTeamAnalytics(m.away_team_id, { league_id: m.league_id }, controller.signal),
         getHeadToHead(m.home_team_id, m.away_team_id, 6, controller.signal),
         listReports({ match_id: m.id, limit: 10 }, controller.signal),
+        getMatchProbabilities(m.id, controller.signal),
+        getMatchEvents(m.id, { limit: 200 }, controller.signal),
       ]);
       if (controller.signal.aborted) return;
       if (homeRes.status === "fulfilled") setHomeAnalytics(homeRes.value);
       if (awayRes.status === "fulfilled") setAwayAnalytics(awayRes.value);
       if (h2hRes.status === "fulfilled") setH2h(h2hRes.value);
       if (repRes.status === "fulfilled") setReports(repRes.value.items);
+      if (probRes.status === "fulfilled") setProbabilities(probRes.value);
+      if (evRes.status === "fulfilled") setEventsBundle(evRes.value);
       setError(null);
     } catch (err) {
       if (isAbortError(err)) return;
@@ -291,6 +305,18 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
               </div>
             ))}
           </section>
+
+          {probabilities ? <MatchProbabilitiesCard probabilities={probabilities} /> : null}
+
+          {eventsBundle ? (
+            <MatchEventsPanel
+              bundle={eventsBundle}
+              homeTeamId={match.home_team_id}
+              homeTeamName={match.home_team_name}
+              awayTeamId={match.away_team_id}
+              awayTeamName={match.away_team_name}
+            />
+          ) : null}
 
           {h2h && h2h.finished_matches > 0 ? (
             <section className="tpr-panel overflow-hidden">

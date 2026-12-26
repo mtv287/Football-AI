@@ -350,6 +350,21 @@ class KnowledgeIndexer:
             if m.ht_home_score is not None and m.ht_away_score is not None
             else ""
         )
+        ev_stats = self._fb.list_match_team_stats(m.id)
+        ev_txt = ""
+        if ev_stats:
+            by_tid = {s.team_id: s for s in ev_stats}
+            hs = by_tid.get(m.home_team_id)
+            as_ = by_tid.get(m.away_team_id)
+            if hs is not None and as_ is not None:
+                ev_txt = (
+                    f" StatsBomb events: xG {hs.xg}-{as_.xg}, "
+                    f"shots {hs.shots}-{as_.shots} "
+                    f"(OT {hs.shots_on_target}-{as_.shots_on_target}), "
+                    f"possession {hs.possession_pct}%-{as_.possession_pct}%, "
+                    f"passes {hs.passes_completed}/{hs.passes_attempted}-"
+                    f"{as_.passes_completed}/{as_.passes_attempted}."
+                )
         return _make_doc(
             doc_id=f"match:{m.id}",
             entity_type="match",
@@ -364,7 +379,7 @@ class KnowledgeIndexer:
                 f"Match {item.home_team_name} vs {item.away_team_name} score {score_txt}{ht_txt}, "
                 f"status {m.status}, league {item.league_name} {m.season}, "
                 f"kickoff {m.kickoff_utc or 'TBD'}, venue {m.venue or 'unknown'}, "
-                f"source {m.source_name}."
+                f"source {m.source_name}.{ev_txt}"
             ),
             data_tag="measured",
             source_url=m.source_url,

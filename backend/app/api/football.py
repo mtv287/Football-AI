@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
 from app.football.collectors.base import SourceMetadata
+from app.football.collectors.statsbomb_events import ATTRIBUTION as STATSBOMB_ATTRIBUTION
 from app.football.http import (
     InvalidSourceConfigError,
     SourceNotConfiguredError,
@@ -20,6 +21,8 @@ from app.football.sync import UnknownSourceError
 from app.services.limiter import QueueFullError
 from app.storage.football_models import (
     LeagueRecord,
+    MatchEventRecord,
+    MatchTeamStatRecord,
     MatchWithTeams,
     PlayerRecord,
     PlayerStatRecord,
@@ -620,9 +623,159 @@ async def list_matches(
     )
 
 
+MatchEventTypeFilter = Literal["shot", "goal", "own_goal", "penalty", "card", "substitution"]
+
+
+class MatchTeamStatResponse(BaseModel):
+    match_id: str
+    team_id: str
+    shots: int | None
+    shots_on_target: int | None
+    xg: float | None
+    passes_attempted: int | None
+    passes_completed: int | None
+    pass_accuracy_pct: float | None
+    possession_pct: float | None
+    pressures: int | None
+    tackles: int | None
+    interceptions: int | None
+    fouls_committed: int | None
+    corners: int | None
+    yellow_cards: int | None
+    red_cards: int | None
+    source_name: str
+    source_url: str
+    retrieved_at: str
+    metadata: dict[str, Any]
+
+
+class MatchEventResponse(BaseModel):
+    id: str
+    match_id: str
+    team_id: str | None
+    player_id: str | None
+    player_name: str | None
+    event_index: int
+    period: int
+    minute: int
+    second: int
+    event_type: str
+    outcome: str | None
+    xg: float | None
+    location_x: float | None
+    location_y: float | None
+    end_x: float | None
+    end_y: float | None
+    body_part: str | None
+    technique: str | None
+    source_name: str
+    source_url: str
+    retrieved_at: str
+    extra: dict[str, Any]
+
+
+class MatchEventsBundleResponse(BaseModel):
+    match_id: str
+    available: bool
+    source: Literal["measured"] = "measured"
+    attribution: str | None
+    team_stats: list[MatchTeamStatResponse]
+    events: list[MatchEventResponse]
+    pagination: PaginationInfo
+
+
+def _mts_resp(s: MatchTeamStatRecord) -> MatchTeamStatResponse:
+    return MatchTeamStatResponse(
+        match_id=s.match_id,
+        team_id=s.team_id,
+        shots=s.shots,
+        shots_on_target=s.shots_on_target,
+        xg=s.xg,
+        passes_attempted=s.passes_attempted,
+        passes_completed=s.passes_completed,
+        pass_accuracy_pct=s.pass_accuracy_pct,
+        possession_pct=s.possession_pct,
+        pressures=s.pressures,
+        tackles=s.tackles,
+        interceptions=s.interceptions,
+        fouls_committed=s.fouls_committed,
+        corners=s.corners,
+        yellow_cards=s.yellow_cards,
+        red_cards=s.red_cards,
+        source_name=s.source_name,
+        source_url=s.source_url,
+        retrieved_at=s.retrieved_at,
+        metadata=s.metadata,
+    )
+
+
+def _event_resp(ev: MatchEventRecord) -> MatchEventResponse:
+    return MatchEventResponse(
+        id=ev.id,
+        match_id=ev.match_id,
+        team_id=ev.team_id,
+        player_id=ev.player_id,
+        player_name=ev.player_name,
+        event_index=ev.event_index,
+        period=ev.period,
+        minute=ev.minute,
+        second=ev.second,
+        event_type=ev.event_type,
+        outcome=ev.outcome,
+        xg=ev.xg,
+        location_x=ev.location_x,
+        location_y=ev.location_y,
+        end_x=ev.end_x,
+        end_y=ev.end_y,
+        body_part=ev.body_part,
+        technique=ev.technique,
+        source_name=ev.source_name,
+        source_url=ev.source_url,
+        retrieved_at=ev.retrieved_at,
+        extra=ev.extra,
+    )
+
+
 @router.get("/matches/{match_id}", response_model=MatchResponse)
 async def get_match(match_id: EntityIdPath, request: Request) -> MatchResponse:
     match = await asyncio.to_thread(request.app.state.football_repo.get_match, match_id)
     if match is None:
         raise HTTPException(status_code=404, detail="match not found")
     return _match_resp(match)
+
+
+@router.get("/matches/{match_id}/events", response_model=MatchEventsBundleResponse)
+async def get_match_events(
+    match_id: EntityIdPath,
+    request: Request,
+    event_type: MatchEventTypeFilter | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> MatchEventsBundleResponse:
+    repo = request.app.state.football_repo
+    match = await asyncio.to_thread(repo.get_match, match_id)
+    if match is None:
+        raise HTTPException(status_code=404, detail="match not found")
+    team_stats = await asyncio.to_thread(repo.list_match_team_stats, match_id)
+    events, total = await asyncio.to_thread(
+        repo.list_match_events_page,
+        match_id,
+        event_type=event_type,
+        limit=limit,
+        offset=offset,
+    )
+    available = bool(team_stats or events)
+    attribution = (
+        STATSBOMB_ATTRIBUTION
+        if any(s.source_name == "statsbomb" for s in team_stats)
+        or any(e.source_name == "statsbomb" for e in events)
+        else None
+    )
+    return MatchEventsBundleResponse(
+        match_id=match_id,
+        available=available,
+        attribution=attribution,
+        team_stats=[_mts_resp(s) for s in team_stats],
+        events=[_event_resp(e) for e in events],
+        pagination=PaginationInfo(total=total, limit=limit, offset=offset),
+    )

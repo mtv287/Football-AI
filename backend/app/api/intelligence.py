@@ -22,6 +22,10 @@ from app.intelligence.football_stats import (
     compute_player_summary,
     compute_team_analytics,
 )
+from app.intelligence.probabilities import (
+    compute_match_probabilities,
+    compute_matchup_probabilities,
+)
 from app.intelligence.rag import RetrievalScope, sanitize_rag_text
 from app.intelligence.reports import ReportInputError, ReportNotFoundError
 from app.services.limiter import QueueFullError, QueueTimeoutError
@@ -303,6 +307,43 @@ async def get_head_to_head(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="one or both teams not found")
+    return asdict(result)
+
+
+@router.get("/teams/predict")
+async def predict_matchup(
+    request: Request,
+    home_team_id: Annotated[str, Query(min_length=1, max_length=128)],
+    away_team_id: Annotated[str, Query(min_length=1, max_length=128)],
+    league_id: Annotated[str | None, Query(max_length=128)] = None,
+) -> dict[str, Any]:
+    """Compute same-source Dixon-Coles Poisson + Elo Win/Draw/Loss probabilities."""
+    clean_home = _require_non_blank(home_team_id, "home_team_id")
+    clean_away = _require_non_blank(away_team_id, "away_team_id")
+    try:
+        result = await asyncio.to_thread(
+            compute_matchup_probabilities,
+            request.app.state.football_repo,
+            clean_home,
+            clean_away,
+            league_id=_clean_opt(league_id),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="one or both teams not found")
+    return asdict(result)
+
+
+@router.get("/matches/{match_id}/probabilities")
+async def get_match_probabilities(match_id: EntityIdPath, request: Request) -> dict[str, Any]:
+    """Compute chronologically leakage-safe Win/Draw/Loss probabilities for a stored match."""
+    clean_mid = _require_non_blank(match_id, "match_id")
+    result = await asyncio.to_thread(
+        compute_match_probabilities, request.app.state.football_repo, clean_mid
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="match not found")
     return asdict(result)
 
 

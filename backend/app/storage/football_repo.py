@@ -18,6 +18,8 @@ from app.football.normalize import ascii_fold
 from app.storage.db import open_connection
 from app.storage.football_models import (
     LeagueRecord,
+    MatchEventRecord,
+    MatchTeamStatRecord,
     MatchWithTeams,
     PlayerRecord,
     PlayerStatRecord,
@@ -31,6 +33,8 @@ from app.storage.football_writers import (
     persist_prepared_on,
     prepare_bundle,
     row_to_league,
+    row_to_match_event,
+    row_to_match_team_stat,
     row_to_match_with_teams,
     row_to_player,
     row_to_player_stat,
@@ -781,3 +785,48 @@ class SQLiteFootballDataRepository:
                 (match_id,),
             ).fetchone()
         return row_to_match_with_teams(row) if row is not None else None
+
+    def list_match_team_stats(self, match_id: str) -> list[MatchTeamStatRecord]:
+        with open_connection(self.db_path, readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT match_id, team_id, shots, shots_on_target, xg,
+                       passes_attempted, passes_completed, pass_accuracy_pct, possession_pct,
+                       pressures, tackles, interceptions, fouls_committed, corners,
+                       yellow_cards, red_cards, source_name, source_url, retrieved_at,
+                       metadata_json
+                FROM match_team_stats
+                WHERE match_id = ?
+                ORDER BY team_id ASC
+                """,
+                (match_id,),
+            ).fetchall()
+        return [row_to_match_team_stat(r) for r in rows]
+
+    def list_match_events_page(
+        self,
+        match_id: str,
+        *,
+        event_type: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> tuple[list[MatchEventRecord], int]:
+        clauses = ["match_id = ?"]
+        params: list[Any] = [match_id]
+        if event_type is not None:
+            clauses.append("event_type = ?")
+            params.append(event_type)
+        where = _where(clauses)
+        count_sql = _assemble_sql("SELECT COUNT(*) FROM match_events", where)
+        data_sql = _assemble_sql(
+            "SELECT id, match_id, team_id, player_id, player_name, event_index, period,"
+            " minute, second, event_type, outcome, xg, location_x, location_y,"
+            " end_x, end_y, body_part, technique, source_name, source_url,"
+            " retrieved_at, extra_json FROM match_events",
+            where,
+            "ORDER BY period ASC, minute ASC, second ASC, event_index ASC LIMIT ? OFFSET ?",
+        )
+        with open_connection(self.db_path, readonly=True) as conn:
+            total = int(conn.execute(count_sql, params).fetchone()[0])
+            rows = conn.execute(data_sql, [*params, limit, offset]).fetchall()
+        return [row_to_match_event(r) for r in rows], total

@@ -1013,3 +1013,113 @@ export interface UpdateCheckResponse {
   cached: boolean;
   message: string;
 }
+
+// --- v2.0.0 Phase A: StatsBomb Events & Outcome Probabilities ---
+
+export type MatchEventType =
+  | "shot"
+  | "goal"
+  | "own_goal"
+  | "penalty"
+  | "card"
+  | "substitution";
+
+export interface MatchTeamStatResponse {
+  match_id: string;
+  team_id: string;
+  shots: number | null;
+  shots_on_target: number | null;
+  xg: number | null;
+  passes_attempted: number | null;
+  passes_completed: number | null;
+  pass_accuracy_pct: number | null;
+  possession_pct: number | null;
+  pressures: number | null;
+  tackles: number | null;
+  interceptions: number | null;
+  fouls_committed: number | null;
+  corners: number | null;
+  yellow_cards: number | null;
+  red_cards: number | null;
+  source_name: string;
+  source_url: string;
+  retrieved_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface MatchEventResponse {
+  id: string;
+  match_id: string;
+  team_id: string | null;
+  player_id: string | null;
+  player_name: string | null;
+  event_index: number;
+  period: number;
+  minute: number;
+  second: number;
+  event_type: MatchEventType;
+  outcome: string | null;
+  xg: number | null;
+  location_x: number | null;
+  location_y: number | null;
+  end_x: number | null;
+  end_y: number | null;
+  body_part: string | null;
+  technique: string | null;
+  source_name: string;
+  source_url: string;
+  retrieved_at: string;
+  extra: Record<string, unknown>;
+}
+
+export interface MatchEventsBundleResponse {
+  match_id: string;
+  available: boolean;
+  source: "measured";
+  attribution: string | null;
+  team_stats: MatchTeamStatResponse[];
+  events: MatchEventResponse[];
+  pagination: PaginationInfo;
+}
+
+export interface ProbabilityBreakdown {
+  home_win_pct: number;
+  draw_pct: number;
+  away_win_pct: number;
+}
+
+export interface ScorelineProbability {
+  home_goals: number;
+  away_goals: number;
+  probability_pct: number;
+}
+
+export interface MatchProbabilitiesResult {
+  status: "computed" | "insufficient_data";
+  match_id: string | null;
+  league_id: string | null;
+  home_team_id: string;
+  home_team_name: string;
+  away_team_id: string;
+  away_team_name: string;
+  source_name: string;
+  as_of_utc: string | null;
+  prior_matches_used: number;
+  home_prior_matches: number;
+  away_prior_matches: number;
+  reason: string | null;
+  home_win_pct: number | null;
+  draw_pct: number | null;
+  away_win_pct: number | null;
+  poisson_lambda_home: number | null;
+  poisson_lambda_away: number | null;
+  elo_home: number | null;
+  elo_away: number | null;
+  over_2_5_pct: number | null;
+  btts_pct: number | null;
+  top_scorelines: ScorelineProbability[];
+  poisson_model: ProbabilityBreakdown | null;
+  elo_model: ProbabilityBreakdown | null;
+  source: "computed";
+  method: string;
+}

@@ -19,7 +19,10 @@ import type {
   LiveHeatmapResponse,
   LiveSourcesResponse,
   LiveStatusResponse,
+  MatchEventsBundleResponse,
+  MatchEventType,
   MatchLinkResponse,
+  MatchProbabilitiesResult,
   MatchReportResponse,
   MatchResponse,
   MatchStatus,
@@ -591,6 +594,47 @@ export function listMatches(
 
 export function getMatch(matchId: string, signal?: AbortSignal): Promise<MatchResponse> {
   return requestJson<MatchResponse>(`/api/v1/football/matches/${encodeSeg(matchId)}`, { signal });
+}
+
+export function getMatchEvents(
+  matchId: string,
+  params?: { event_type?: MatchEventType | ""; limit?: number; offset?: number },
+  signal?: AbortSignal,
+): Promise<MatchEventsBundleResponse> {
+  return requestJson<MatchEventsBundleResponse>(
+    `/api/v1/football/matches/${encodeSeg(matchId)}/events${buildQuery({
+      event_type: params?.event_type || undefined,
+      limit: params?.limit,
+      offset: params?.offset,
+    })}`,
+    { signal },
+  );
+}
+
+export function getMatchProbabilities(
+  matchId: string,
+  signal?: AbortSignal,
+): Promise<MatchProbabilitiesResult> {
+  return requestJson<MatchProbabilitiesResult>(
+    `/api/v1/intelligence/matches/${encodeSeg(matchId)}/probabilities`,
+    { signal },
+  );
+}
+
+export function predictMatchup(
+  homeTeamId: string,
+  awayTeamId: string,
+  leagueId?: string,
+  signal?: AbortSignal,
+): Promise<MatchProbabilitiesResult> {
+  return requestJson<MatchProbabilitiesResult>(
+    `/api/v1/intelligence/teams/predict${buildQuery({
+      home_team_id: homeTeamId,
+      away_team_id: awayTeamId,
+      league_id: leagueId,
+    })}`,
+    { signal },
+  );
 }
 
 // --- Phase 4: Intelligence, Links, Analytics, RAG, Grounded Chat & Reports ---

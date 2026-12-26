@@ -14,7 +14,9 @@ from typing import Any
 
 from app.storage.football_models import (
     LeagueRecord,
+    MatchEventRecord,
     MatchRecord,
+    MatchTeamStatRecord,
     MatchWithTeams,
     PlayerRecord,
     PlayerStatRecord,
@@ -37,6 +39,9 @@ class PreparedBundle:
     match_rows: list[tuple[Any, ...]]
     standing_rows: list[tuple[Any, ...]]
     stat_rows: list[tuple[Any, ...]]
+    match_team_stat_rows: list[tuple[Any, ...]]
+    match_event_rows: list[tuple[Any, ...]]
+    event_reset_keys: list[tuple[str, str]]
     counts: dict[str, int]
 
 
@@ -52,6 +57,18 @@ def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
     )
     stats = list(
         {(st.league_id, st.player_id, st.stat_scope): st for st in bundle.player_stats}.values()
+    )
+    mt_stats = list(
+        {(mts.match_id, mts.team_id): mts for mts in bundle.match_team_stats}.values()
+    )
+    events = list({ev.id: ev for ev in bundle.match_events}.values())
+    event_reset_keys = list(
+        dict.fromkeys(
+            [
+                *((mts.match_id, mts.source_name) for mts in mt_stats),
+                *((ev.match_id, ev.source_name) for ev in events),
+            ]
+        )
     )
     return PreparedBundle(
         league_rows=[
@@ -105,6 +122,28 @@ def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
             )
             for st in stats
         ],
+        match_team_stat_rows=[
+            (
+                mts.match_id, mts.team_id, mts.shots, mts.shots_on_target, mts.xg,
+                mts.passes_attempted, mts.passes_completed, mts.pass_accuracy_pct,
+                mts.possession_pct, mts.pressures, mts.tackles, mts.interceptions,
+                mts.fouls_committed, mts.corners, mts.yellow_cards, mts.red_cards,
+                mts.source_name, mts.source_url, mts.retrieved_at,
+                json.dumps(mts.metadata, allow_nan=False),
+            )
+            for mts in mt_stats
+        ],
+        match_event_rows=[
+            (
+                ev.id, ev.match_id, ev.team_id, ev.player_id, ev.player_name,
+                ev.event_index, ev.period, ev.minute, ev.second, ev.event_type,
+                ev.outcome, ev.xg, ev.location_x, ev.location_y, ev.end_x, ev.end_y,
+                ev.body_part, ev.technique, ev.source_name, ev.source_url,
+                ev.retrieved_at, json.dumps(ev.extra, allow_nan=False),
+            )
+            for ev in events
+        ],
+        event_reset_keys=event_reset_keys,
         counts={
             "leagues": len(leagues),
             "teams": len(teams),
@@ -112,6 +151,8 @@ def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
             "matches": len(matches),
             "standings": len(standings),
             "player_stats": len(stats),
+            "match_team_stats": len(mt_stats),
+            "match_events": len(events),
         },
     )
 
@@ -243,6 +284,58 @@ def row_to_player_stat(row: sqlite3.Row) -> PlayerStatRecord:
         penalties=row["penalties"],
         yellow_cards=row["yellow_cards"],
         red_cards=row["red_cards"],
+        source_name=row["source_name"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+        extra=json.loads(row["extra_json"]),
+    )
+
+
+def row_to_match_team_stat(row: sqlite3.Row) -> MatchTeamStatRecord:
+    return MatchTeamStatRecord(
+        match_id=row["match_id"],
+        team_id=row["team_id"],
+        shots=row["shots"],
+        shots_on_target=row["shots_on_target"],
+        xg=row["xg"],
+        passes_attempted=row["passes_attempted"],
+        passes_completed=row["passes_completed"],
+        pass_accuracy_pct=row["pass_accuracy_pct"],
+        possession_pct=row["possession_pct"],
+        pressures=row["pressures"],
+        tackles=row["tackles"],
+        interceptions=row["interceptions"],
+        fouls_committed=row["fouls_committed"],
+        corners=row["corners"],
+        yellow_cards=row["yellow_cards"],
+        red_cards=row["red_cards"],
+        source_name=row["source_name"],
+        source_url=row["source_url"],
+        retrieved_at=row["retrieved_at"],
+        metadata=json.loads(row["metadata_json"]),
+    )
+
+
+def row_to_match_event(row: sqlite3.Row) -> MatchEventRecord:
+    return MatchEventRecord(
+        id=row["id"],
+        match_id=row["match_id"],
+        team_id=row["team_id"],
+        player_id=row["player_id"],
+        player_name=row["player_name"],
+        event_index=row["event_index"],
+        period=row["period"],
+        minute=row["minute"],
+        second=row["second"],
+        event_type=row["event_type"],
+        outcome=row["outcome"],
+        xg=row["xg"],
+        location_x=row["location_x"],
+        location_y=row["location_y"],
+        end_x=row["end_x"],
+        end_y=row["end_y"],
+        body_part=row["body_part"],
+        technique=row["technique"],
         source_name=row["source_name"],
         source_url=row["source_url"],
         retrieved_at=row["retrieved_at"],
@@ -417,5 +510,74 @@ def persist_prepared_on(conn: sqlite3.Connection, prepared: PreparedBundle) -> d
                 extra_json = excluded.extra_json
             """,
             prepared.stat_rows,
+        )
+    if prepared.match_team_stat_rows:
+        conn.executemany(
+            """
+            INSERT INTO match_team_stats (
+                match_id, team_id, shots, shots_on_target, xg,
+                passes_attempted, passes_completed, pass_accuracy_pct, possession_pct,
+                pressures, tackles, interceptions, fouls_committed, corners,
+                yellow_cards, red_cards, source_name, source_url, retrieved_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(match_id, team_id) DO UPDATE SET
+                shots = excluded.shots,
+                shots_on_target = excluded.shots_on_target,
+                xg = excluded.xg,
+                passes_attempted = excluded.passes_attempted,
+                passes_completed = excluded.passes_completed,
+                pass_accuracy_pct = excluded.pass_accuracy_pct,
+                possession_pct = excluded.possession_pct,
+                pressures = excluded.pressures,
+                tackles = excluded.tackles,
+                interceptions = excluded.interceptions,
+                fouls_committed = excluded.fouls_committed,
+                corners = excluded.corners,
+                yellow_cards = excluded.yellow_cards,
+                red_cards = excluded.red_cards,
+                source_name = excluded.source_name,
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                metadata_json = excluded.metadata_json
+            """,
+            prepared.match_team_stat_rows,
+        )
+    if prepared.event_reset_keys:
+        conn.executemany(
+            "DELETE FROM match_events WHERE match_id = ? AND source_name = ?",
+            prepared.event_reset_keys,
+        )
+    if prepared.match_event_rows:
+        conn.executemany(
+            """
+            INSERT INTO match_events (
+                id, match_id, team_id, player_id, player_name, event_index, period,
+                minute, second, event_type, outcome, xg, location_x, location_y,
+                end_x, end_y, body_part, technique, source_name, source_url,
+                retrieved_at, extra_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                team_id = excluded.team_id,
+                player_id = excluded.player_id,
+                player_name = excluded.player_name,
+                event_index = excluded.event_index,
+                period = excluded.period,
+                minute = excluded.minute,
+                second = excluded.second,
+                event_type = excluded.event_type,
+                outcome = excluded.outcome,
+                xg = excluded.xg,
+                location_x = excluded.location_x,
+                location_y = excluded.location_y,
+                end_x = excluded.end_x,
+                end_y = excluded.end_y,
+                body_part = excluded.body_part,
+                technique = excluded.technique,
+                source_name = excluded.source_name,
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                extra_json = excluded.extra_json
+            """,
+            prepared.match_event_rows,
         )
     return dict(prepared.counts)

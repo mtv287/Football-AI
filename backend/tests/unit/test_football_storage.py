@@ -224,6 +224,8 @@ def test_persist_sync_bundle_and_query_all_entities(repo: SQLiteFootballDataRepo
         "matches": 1,
         "standings": 2,
         "player_stats": 1,
+        "match_team_stats": 0,
+        "match_events": 0,
     }
 
     leagues = repo.list_leagues(source_name="openfootball", season="2025-26")

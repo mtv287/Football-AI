@@ -249,3 +249,88 @@ def test_foreign_key_rejects_orphan_job(repo: SQLiteAnalysisRepository) -> None:
     orphan = _sample_job(video_id="99999999-9999-4999-8999-999999999999")
     with pytest.raises(sqlite3.IntegrityError):
         repo.create_job(orphan)
+
+
+def test_v2_to_v3_migration_expands_object_class_and_preserves_rows(tmp_path: Path) -> None:
+    db_path = tmp_path / "v2_upgrade.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(
+        """
+        CREATE TABLE videos (
+            id TEXT PRIMARY KEY, original_name TEXT NOT NULL, storage_relpath TEXT NOT NULL,
+            sha256 TEXT NOT NULL, size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+            container TEXT NOT NULL, codec TEXT NOT NULL, width INTEGER NOT NULL,
+            height INTEGER NOT NULL, fps REAL NOT NULL, duration_s REAL NOT NULL,
+            frame_count INTEGER NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE analysis_jobs (
+            id TEXT PRIMARY KEY, video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0.0,
+            stage TEXT NOT NULL DEFAULT 'queued',
+            frames_total INTEGER NOT NULL DEFAULT 0, frames_processed INTEGER NOT NULL DEFAULT 0,
+            config_json TEXT NOT NULL, provenance_json TEXT NOT NULL DEFAULT '{}',
+            error_code TEXT, error_message TEXT, unload_ollama INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
+        );
+        CREATE TABLE tracks (
+            job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+            track_id INTEGER NOT NULL,
+            object_class TEXT NOT NULL CHECK (object_class IN ('player', 'ball')),
+            first_frame INTEGER NOT NULL, last_frame INTEGER NOT NULL,
+            sample_count INTEGER NOT NULL,
+            team_id TEXT, team_confidence REAL, color_lab_json TEXT,
+            label_source TEXT NOT NULL DEFAULT 'estimated',
+            PRIMARY KEY (job_id, track_id)
+        );
+        CREATE TABLE detections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+            frame_idx INTEGER NOT NULL, timestamp_s REAL NOT NULL, track_id INTEGER,
+            object_class TEXT NOT NULL CHECK (object_class IN ('player', 'ball')),
+            bbox_x1 REAL NOT NULL, bbox_y1 REAL NOT NULL,
+            bbox_x2 REAL NOT NULL, bbox_y2 REAL NOT NULL,
+            cx_norm REAL NOT NULL, cy_norm REAL NOT NULL, foot_x_norm REAL NOT NULL,
+            foot_y_norm REAL NOT NULL, det_conf REAL NOT NULL,
+            source TEXT NOT NULL DEFAULT 'measured',
+            FOREIGN KEY (job_id, track_id) REFERENCES tracks(job_id, track_id) ON DELETE CASCADE
+        );
+        CREATE TABLE matches (id TEXT PRIMARY KEY);
+        CREATE TABLE teams (id TEXT PRIMARY KEY);
+        CREATE TABLE players (id TEXT PRIMARY KEY);
+        INSERT INTO videos VALUES (
+            'v1','a.mp4','a.mp4','sha',10,'mp4','h264',640,360,30,1,30,'2026-01-01'
+        );
+        INSERT INTO analysis_jobs VALUES (
+            'j1','v1','succeeded',1.0,'done',30,30,'{}','{}',NULL,NULL,1,'2026-01-01',NULL,NULL
+        );
+        INSERT INTO tracks VALUES ('j1',1,'player',0,5,6,'team_0',0.9,NULL,'estimated');
+        INSERT INTO detections (
+            job_id,frame_idx,timestamp_s,track_id,object_class,
+            bbox_x1,bbox_y1,bbox_x2,bbox_y2,
+            cx_norm,cy_norm,foot_x_norm,foot_y_norm,det_conf,source
+        ) VALUES ('j1',0,0.0,1,'player',0,0,10,20,0.1,0.1,0.1,0.2,0.9,'measured');
+        PRAGMA user_version = 2;
+        """
+    )
+    conn.close()
+
+    init_db(db_path)
+    repo = SQLiteAnalysisRepository(db_path)
+    assert len(repo.list_tracks("j1")) == 1
+    assert repo.count_detections("j1") == 1
+    # Now accepts goalkeeper and referee classes!
+    repo.upsert_tracks(
+        [
+            TrackRecord("j1", 2, "goalkeeper", 0, 1, 2, "unknown", 0.0, None),
+            TrackRecord("j1", 3, "referee", 0, 1, 2, "unknown", 0.0, None),
+        ]
+    )
+    with open_connection(db_path, readonly=True) as ro:
+        tables = {
+            r[0]
+            for r in ro.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        assert {"match_team_stats", "match_events"} <= tables
+        assert ro.execute("PRAGMA user_version").fetchone()[0] == 3
+

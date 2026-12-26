@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS videos (
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS analysis_jobs (
 CREATE TABLE IF NOT EXISTS tracks (
     job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
     track_id INTEGER NOT NULL,
-    object_class TEXT NOT NULL CHECK (object_class IN ('player', 'ball')),
+    object_class TEXT NOT NULL CHECK (object_class IN ('player', 'goalkeeper', 'referee', 'ball')),
     first_frame INTEGER NOT NULL CHECK (first_frame >= 0),
     last_frame INTEGER NOT NULL CHECK (last_frame >= first_frame),
     sample_count INTEGER NOT NULL CHECK (sample_count >= 1),
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS detections (
     frame_idx INTEGER NOT NULL CHECK (frame_idx >= 0),
     timestamp_s REAL NOT NULL CHECK (timestamp_s >= 0.0),
     track_id INTEGER,
-    object_class TEXT NOT NULL CHECK (object_class IN ('player', 'ball')),
+    object_class TEXT NOT NULL CHECK (object_class IN ('player', 'goalkeeper', 'referee', 'ball')),
     bbox_x1 REAL NOT NULL,
     bbox_y1 REAL NOT NULL,
     bbox_x2 REAL NOT NULL,
@@ -505,6 +505,120 @@ INTELLIGENCE_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+V3_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS match_team_stats (
+        match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        shots INTEGER CHECK (shots IS NULL OR shots >= 0),
+        shots_on_target INTEGER CHECK (shots_on_target IS NULL OR shots_on_target >= 0),
+        xg REAL CHECK (xg IS NULL OR xg >= 0.0),
+        passes_attempted INTEGER CHECK (passes_attempted IS NULL OR passes_attempted >= 0),
+        passes_completed INTEGER CHECK (passes_completed IS NULL OR passes_completed >= 0),
+        pass_accuracy_pct REAL CHECK (
+            pass_accuracy_pct IS NULL
+            OR (pass_accuracy_pct >= 0.0 AND pass_accuracy_pct <= 100.0)
+        ),
+        possession_pct REAL CHECK (
+            possession_pct IS NULL
+            OR (possession_pct >= 0.0 AND possession_pct <= 100.0)
+        ),
+        pressures INTEGER CHECK (pressures IS NULL OR pressures >= 0),
+        tackles INTEGER CHECK (tackles IS NULL OR tackles >= 0),
+        interceptions INTEGER CHECK (interceptions IS NULL OR interceptions >= 0),
+        fouls_committed INTEGER CHECK (fouls_committed IS NULL OR fouls_committed >= 0),
+        corners INTEGER CHECK (corners IS NULL OR corners >= 0),
+        yellow_cards INTEGER CHECK (yellow_cards IS NULL OR yellow_cards >= 0),
+        red_cards INTEGER CHECK (red_cards IS NULL OR red_cards >= 0),
+        source_name TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        retrieved_at TEXT NOT NULL,
+        metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
+        PRIMARY KEY (match_id, team_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS match_events (
+        id TEXT PRIMARY KEY,
+        match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        team_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
+        player_id TEXT REFERENCES players(id) ON DELETE SET NULL,
+        player_name TEXT,
+        event_index INTEGER NOT NULL CHECK (event_index >= 0),
+        period INTEGER NOT NULL CHECK (period >= 1 AND period <= 5),
+        minute INTEGER NOT NULL CHECK (minute >= 0 AND minute <= 200),
+        second INTEGER NOT NULL CHECK (second >= 0 AND second <= 59),
+        event_type TEXT NOT NULL CHECK (
+            event_type IN ('shot', 'goal', 'own_goal', 'penalty', 'card', 'substitution')
+        ),
+        outcome TEXT,
+        xg REAL CHECK (xg IS NULL OR (xg >= 0.0 AND xg <= 1.0)),
+        location_x REAL,
+        location_y REAL,
+        end_x REAL,
+        end_y REAL,
+        body_part TEXT,
+        technique TEXT,
+        source_name TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        retrieved_at TEXT NOT NULL,
+        extra_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(extra_json))
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_team_stats_team
+        ON match_team_stats(team_id, match_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_events_match_order
+        ON match_events(match_id, period, minute, second, event_index)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_events_match_type
+        ON match_events(match_id, event_type)
+    """,
+)
+
+_REBUILD_TRACKS_SQL = """
+CREATE TABLE tracks_new (
+    job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+    track_id INTEGER NOT NULL,
+    object_class TEXT NOT NULL CHECK (object_class IN ('player', 'goalkeeper', 'referee', 'ball')),
+    first_frame INTEGER NOT NULL CHECK (first_frame >= 0),
+    last_frame INTEGER NOT NULL CHECK (last_frame >= first_frame),
+    sample_count INTEGER NOT NULL CHECK (sample_count >= 1),
+    team_id TEXT CHECK (team_id IS NULL OR team_id IN ('team_0', 'team_1', 'unknown')),
+    team_confidence REAL CHECK (
+        team_confidence IS NULL OR (team_confidence >= 0.0 AND team_confidence <= 1.0)
+    ),
+    color_lab_json TEXT,
+    label_source TEXT NOT NULL DEFAULT 'estimated',
+    PRIMARY KEY (job_id, track_id)
+)
+"""
+
+_REBUILD_DETECTIONS_SQL = """
+CREATE TABLE detections_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+    frame_idx INTEGER NOT NULL CHECK (frame_idx >= 0),
+    timestamp_s REAL NOT NULL CHECK (timestamp_s >= 0.0),
+    track_id INTEGER,
+    object_class TEXT NOT NULL CHECK (object_class IN ('player', 'goalkeeper', 'referee', 'ball')),
+    bbox_x1 REAL NOT NULL,
+    bbox_y1 REAL NOT NULL,
+    bbox_x2 REAL NOT NULL,
+    bbox_y2 REAL NOT NULL,
+    cx_norm REAL NOT NULL CHECK (cx_norm >= 0.0 AND cx_norm <= 1.0),
+    cy_norm REAL NOT NULL CHECK (cy_norm >= 0.0 AND cy_norm <= 1.0),
+    foot_x_norm REAL NOT NULL CHECK (foot_x_norm >= 0.0 AND foot_x_norm <= 1.0),
+    foot_y_norm REAL NOT NULL CHECK (foot_y_norm >= 0.0 AND foot_y_norm <= 1.0),
+    det_conf REAL NOT NULL CHECK (det_conf >= 0.0 AND det_conf <= 1.0),
+    source TEXT NOT NULL DEFAULT 'measured',
+    FOREIGN KEY (job_id, track_id) REFERENCES tracks(job_id, track_id) ON DELETE CASCADE
+)
+"""
+
 
 def _configure_connection(conn: sqlite3.Connection) -> None:
     conn.row_factory = sqlite3.Row
@@ -555,32 +669,117 @@ def _exec_ddl_script_atomically(conn: sqlite3.Connection, script: str) -> None:
             conn.execute(stmt)
 
 
+def _table_supports_four_classes(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    if row is None or not row[0]:
+        return True
+    return "'goalkeeper'" in str(row[0])
+
+
+def _rebuild_cv_tables_for_v3(conn: sqlite3.Connection) -> None:
+    """Expand tracks/detections object_class CHECK constraints to 4 classes (caller sets FK OFF)."""
+    conn.execute("DROP TABLE IF EXISTS detections_new")
+    conn.execute("DROP TABLE IF EXISTS tracks_new")
+    conn.execute(_REBUILD_TRACKS_SQL)
+    conn.execute(_REBUILD_DETECTIONS_SQL)
+    conn.execute(
+        """
+        INSERT INTO tracks_new (
+            job_id, track_id, object_class, first_frame, last_frame, sample_count,
+            team_id, team_confidence, color_lab_json, label_source
+        )
+        SELECT job_id, track_id, object_class, first_frame, last_frame, sample_count,
+               team_id, team_confidence, color_lab_json, label_source
+        FROM tracks
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO detections_new (
+            id, job_id, frame_idx, timestamp_s, track_id, object_class,
+            bbox_x1, bbox_y1, bbox_x2, bbox_y2,
+            cx_norm, cy_norm, foot_x_norm, foot_y_norm, det_conf, source
+        )
+        SELECT id, job_id, frame_idx, timestamp_s, track_id, object_class,
+               bbox_x1, bbox_y1, bbox_x2, bbox_y2,
+               cx_norm, cy_norm, foot_x_norm, foot_y_norm, det_conf, source
+        FROM detections
+        """
+    )
+    conn.execute("DROP TABLE detections")
+    conn.execute("DROP TABLE tracks")
+    conn.execute("ALTER TABLE tracks_new RENAME TO tracks")
+    conn.execute("ALTER TABLE detections_new RENAME TO detections")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_detections_job_frame_id "
+        "ON detections(job_id, frame_idx, id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tracks_job_team ON tracks(job_id, team_id)"
+    )
+
+
 def _apply_migrations(conn: sqlite3.Connection) -> None:
     """Atomically migrate schema under ``BEGIN IMMEDIATE`` using ``PRAGMA user_version``."""
-    conn.execute("BEGIN IMMEDIATE")
+    row = conn.execute("PRAGMA user_version").fetchone()
+    current = int(row[0]) if row is not None else 0
+    if current > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema version {current} is newer than supported {SCHEMA_VERSION}"
+        )
+
+    needs_v3_rebuild = current >= 1 and current < 3 and (
+        not _table_supports_four_classes(conn, "tracks")
+        or not _table_supports_four_classes(conn, "detections")
+    )
+    # SQLite requires PRAGMA foreign_keys = OFF outside any active transaction.
+    if needs_v3_rebuild:
+        conn.execute("PRAGMA foreign_keys = OFF")
     try:
-        row = conn.execute("PRAGMA user_version").fetchone()
-        current = int(row[0]) if row is not None else 0
-        if current > SCHEMA_VERSION:
-            raise RuntimeError(
-                f"Database schema version {current} is newer than supported {SCHEMA_VERSION}"
-            )
-        if current < 1:
-            _exec_ddl_script_atomically(conn, SCHEMA_SQL)
-            _exec_ddl_script_atomically(conn, FOOTBALL_SCHEMA_SQL)
-            conn.execute("PRAGMA user_version = 1")
-        if current < 2:
-            for stmt in INTELLIGENCE_SCHEMA_STATEMENTS:
-                conn.execute(stmt)
-            conn.execute("PRAGMA user_version = 2")
-        conn.execute("COMMIT")
-    except BaseException:
-        if conn.in_transaction:
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-        raise
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute("PRAGMA user_version").fetchone()
+            current = int(row[0]) if row is not None else 0
+            if current > SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"Database schema version {current} is newer than supported {SCHEMA_VERSION}"
+                )
+            if current < 1:
+                _exec_ddl_script_atomically(conn, SCHEMA_SQL)
+                _exec_ddl_script_atomically(conn, FOOTBALL_SCHEMA_SQL)
+                conn.execute("PRAGMA user_version = 1")
+            if current < 2:
+                for stmt in INTELLIGENCE_SCHEMA_STATEMENTS:
+                    conn.execute(stmt)
+                conn.execute("PRAGMA user_version = 2")
+            if current < 3:
+                if needs_v3_rebuild or not _table_supports_four_classes(conn, "tracks") or (
+                    not _table_supports_four_classes(conn, "detections")
+                ):
+                    _rebuild_cv_tables_for_v3(conn)
+                for stmt in V3_SCHEMA_STATEMENTS:
+                    conn.execute(stmt)
+                fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if fk_violations:
+                    raise RuntimeError(
+                        "Schema v3 migration failed foreign_key_check: "
+                        f"{len(fk_violations)} error(s)"
+                    )
+                conn.execute("PRAGMA user_version = 3")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+    finally:
+        if needs_v3_rebuild:
+            conn.execute("PRAGMA foreign_keys = ON")
 
 
 def get_schema_version(db_path: Path) -> int:

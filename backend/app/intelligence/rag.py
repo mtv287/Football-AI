@@ -17,6 +17,10 @@ from app.intelligence.football_stats import (
     compute_player_summary,
     compute_team_analytics,
 )
+from app.intelligence.probabilities import (
+    compute_match_probabilities,
+    compute_matchup_probabilities,
+)
 from app.intelligence.rag_indexer import (
     IndexRebuildSummary,
     KnowledgeIndexer,
@@ -132,6 +136,8 @@ class HybridRetriever:
         if scope.match_id:
             if (m_card := self._match_card(scope.match_id)) is not None:
                 raw_cards.append(m_card)
+            if (p_card := self._probabilities_card(scope.match_id)) is not None:
+                raw_cards.append(p_card)
             for link in self._intel.list_links_for_match(scope.match_id):
                 if link.job_id == scope.job_id:
                     continue
@@ -233,6 +239,38 @@ class HybridRetriever:
                         channel="sql",
                     )
                 )
+            probs = compute_matchup_probabilities(
+                self._fb, selected_teams[0].id, selected_teams[1].id
+            )
+            if probs is not None and probs.status == "computed":
+                cards.append(
+                    EvidenceCard(
+                        citation_id="E0",
+                        entity_type="match",
+                        entity_id=f"prob:{probs.home_team_id}:{probs.away_team_id}",
+                        title=sanitize_rag_text(
+                            f"Outcome Probabilities: {probs.home_team_name} vs "
+                            f"{probs.away_team_name}",
+                            max_len=160,
+                        ),
+                        summary=sanitize_rag_text(
+                            f"Poisson+Elo ensemble ({probs.prior_matches_used} prior matches): "
+                            f"{probs.home_team_name} win {probs.home_win_pct}%, "
+                            f"draw {probs.draw_pct}%, "
+                            f"{probs.away_team_name} win {probs.away_win_pct}% "
+                            f"(lambda {probs.poisson_lambda_home}-{probs.poisson_lambda_away}, "
+                            f"Elo {probs.elo_home}-{probs.elo_away}, "
+                            f"O2.5 {probs.over_2_5_pct}%, BTTS {probs.btts_pct}%).",
+                            max_len=420,
+                        ),
+                        data_tag="computed",
+                        source_name=probs.source_name,
+                        source_url=selected_teams[0].source_url,
+                        retrieved_at=selected_teams[0].retrieved_at,
+                        score=0.96,
+                        channel="sql",
+                    )
+                )
 
         # Also check player matches independently when fewer than 2 teams matched.
         if len(selected_teams) < 2:
@@ -244,6 +282,40 @@ class HybridRetriever:
                             break
         return cards
 
+    def _probabilities_card(self, match_id: str) -> EvidenceCard | None:
+        probs = compute_match_probabilities(self._fb, match_id)
+        if probs is None or probs.status != "computed":
+            return None
+        match_item = self._fb.get_match(match_id)
+        return EvidenceCard(
+            citation_id="E0",
+            entity_type="match",
+            entity_id=f"prob:{match_id}",
+            title=sanitize_rag_text(
+                f"Outcome Probabilities: {probs.home_team_name} vs {probs.away_team_name}",
+                max_len=160,
+            ),
+            summary=sanitize_rag_text(
+                f"Pre-match Dixon-Coles Poisson + Elo ({probs.prior_matches_used} prior matches): "
+                f"{probs.home_team_name} win {probs.home_win_pct}%, draw {probs.draw_pct}%, "
+                f"{probs.away_team_name} win {probs.away_win_pct}% "
+                f"(lambda {probs.poisson_lambda_home}-{probs.poisson_lambda_away}, "
+                f"Elo {probs.elo_home}-{probs.elo_away}, "
+                f"O2.5 {probs.over_2_5_pct}%, BTTS {probs.btts_pct}%).",
+                max_len=420,
+            ),
+            data_tag="computed",
+            source_name=probs.source_name,
+            source_url=match_item.match.source_url if match_item else None,
+            retrieved_at=(
+                match_item.match.retrieved_at
+                if match_item
+                else datetime.now(UTC).isoformat()
+            ),
+            score=0.96,
+            channel="sql",
+        )
+
     def _match_card(self, match_id: str) -> EvidenceCard | None:
         item = self._fb.get_match(match_id)
         if item is None:
@@ -254,6 +326,19 @@ class HybridRetriever:
             if m.home_score is not None and m.away_score is not None
             else m.status
         )
+        ev_stats = self._fb.list_match_team_stats(m.id)
+        ev_txt = ""
+        if ev_stats:
+            by_tid = {s.team_id: s for s in ev_stats}
+            hs = by_tid.get(m.home_team_id)
+            as_ = by_tid.get(m.away_team_id)
+            if hs is not None and as_ is not None:
+                ev_txt = (
+                    f" StatsBomb xG {hs.xg}-{as_.xg}, shots {hs.shots}-{as_.shots} "
+                    f"(OT {hs.shots_on_target}-{as_.shots_on_target}), "
+                    f"possession {hs.possession_pct}%-{as_.possession_pct}%, "
+                    f"pass acc {hs.pass_accuracy_pct}%-{as_.pass_accuracy_pct}%."
+                )
         return EvidenceCard(
             citation_id="E0",
             entity_type="match",
@@ -262,7 +347,7 @@ class HybridRetriever:
             summary=sanitize_rag_text(
                 f"Match {item.home_team_name} vs {item.away_team_name}: score {score}, "
                 f"status={m.status}, league={item.league_name} {m.season}, "
-                f"kickoff={m.kickoff_utc or 'TBD'}, venue={m.venue or 'unknown'}.",
+                f"kickoff={m.kickoff_utc or 'TBD'}, venue={m.venue or 'unknown'}.{ev_txt}",
                 max_len=420,
             ),
             data_tag="measured",

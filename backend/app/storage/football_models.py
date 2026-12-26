@@ -164,6 +164,56 @@ class SyncRunRecord:
 
 
 @dataclass(frozen=True)
+class MatchTeamStatRecord:
+    match_id: str
+    team_id: str
+    shots: int | None
+    shots_on_target: int | None
+    xg: float | None
+    passes_attempted: int | None
+    passes_completed: int | None
+    pass_accuracy_pct: float | None
+    possession_pct: float | None
+    pressures: int | None
+    tackles: int | None
+    interceptions: int | None
+    fouls_committed: int | None
+    corners: int | None
+    yellow_cards: int | None
+    red_cards: int | None
+    source_name: str
+    source_url: str
+    retrieved_at: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class MatchEventRecord:
+    id: str
+    match_id: str
+    team_id: str | None
+    player_id: str | None
+    player_name: str | None
+    event_index: int
+    period: int
+    minute: int
+    second: int
+    event_type: str
+    outcome: str | None
+    xg: float | None
+    location_x: float | None
+    location_y: float | None
+    end_x: float | None
+    end_y: float | None
+    body_part: str | None
+    technique: str | None
+    source_name: str
+    source_url: str
+    retrieved_at: str
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class SyncBundle:
     """Atomic batch of normalized records produced by a single collector sync."""
 
@@ -177,6 +227,8 @@ class SyncBundle:
     matches: tuple[MatchRecord, ...] = ()
     standings: tuple[StandingRecord, ...] = ()
     player_stats: tuple[PlayerStatRecord, ...] = ()
+    match_team_stats: tuple[MatchTeamStatRecord, ...] = ()
+    match_events: tuple[MatchEventRecord, ...] = ()
 
 
 class FootballDataRepository(Protocol):
@@ -345,3 +397,12 @@ class FootballDataRepository(Protocol):
         date_to: str | None = None,
     ) -> int: ...
     def get_match(self, match_id: str) -> MatchWithTeams | None: ...
+    def list_match_team_stats(self, match_id: str) -> list[MatchTeamStatRecord]: ...
+    def list_match_events_page(
+        self,
+        match_id: str,
+        *,
+        event_type: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> tuple[list[MatchEventRecord], int]: ...
