@@ -2,6 +2,22 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [1.0.1] - 2026-12-26 (Single-ZIP Portable Package & Built-In Runtimes Manager)
+### Added
+- **Single-ZIP Portable Package (`scripts/build_release.ps1`):**
+  - Emits `dist\release-v1.0.1\FootballAI-v1.0.1-win-x64.zip` containing `FOOTBALL AI.exe`, clean `backend/` source (excluding `.venv`, `.env`, `__pycache__`, tests, and DBs), `scripts/`, empty `models/` & `data/` directories, `README.md`, and internal `SHA256SUMS.txt` (plus outer archive `SHA256SUMS.txt`). Optional `-IncludeNsis` flag preserves NSIS installer builds.
+  - Added strict forbidden-directory/forbidden-file checks across staged portable contents before compression.
+- **Built-In Rust/Tauri Runtimes Checker & One-Click Installer (`frontend/src-tauri/src/runtimes.rs`):**
+  - Added strictly allowlisted Tauri commands (`check_runtimes`, `install_runtime`, `start_backend`, `start_ollama`) with zero `tauri-plugin-shell`, zero arbitrary shell execution, strict `RuntimeId` enum deserialization, Win32 Job Object supervision for in-flight installers, and single-flight locking.
+  - Detects NVIDIA GPU (`nvidia-smi`), Python 3.13 (rejecting 3.15+), `backend\.venv`, PyTorch (accepting any CUDA-enabled install including `cu132` as `Verified` on NVIDIA hosts; driver-selected CUDA wheel index for fresh installs), `models/yolo11n.pt`, Ollama service (loopback TCP), `qwen3:1.7b`, and `ffprobe`.
+  - Streams sanitized progress lines via `runtime:progress` events using least-privilege capabilities (`core:event:allow-listen`, `core:event:allow-unlisten` only).
+- **Non-Blocking First-Run UX & Runtimes UI (`/runtimes`, EN / VI / JA):**
+  - Removed the blocking Win32 `MessageBoxW` startup error dialog when runtimes are missing; the desktop shell now opens `/runtimes/` cleanly, verifies/installs missing runtimes, auto-starts the backend, and transitions into `/` without restarting.
+  - Added Tactical Press Room `/runtimes` page with grouped **Recommended for your GPU (`X/Y Verified`)** + **Optional**, **Verify all runtimes**, **Setup Missing**, per-row status badges (`Verified`, `Running`, `Missing`, `Installing`, `Error`), expandable Live Install Log drawer, and clean web-mode fallback.
+### Changed
+- Bumped version to **`1.0.1`** across `backend/app/__init__.py`, `backend/pyproject.toml`, `frontend/package.json` (+ `package-lock.json`), `frontend/src-tauri/Cargo.toml` (+ `Cargo.lock`), and `frontend/src-tauri/tauri.conf.json`.
+- Separated portable `backend/` source directory discovery from `.venv` validation in `frontend/src-tauri/src/backend.rs` and derived `app_root` cleanly next to the extracted executable.
+
 ## [1.0.0] - 2026-12-26 (Phase 7 — Optimization, Security Hardening, Packaging & Release)
 ### Added
 - **Manual Opt-In GitHub Releases Update Check (`backend/app/services/update_checker.py`, `/system`):**

@@ -1,0 +1,110 @@
+/**
+ * Typed bridge to FOOTBALL AI's strictly allowlisted Tauri v2 desktop commands.
+ * Safely no-ops / reports unavailable when running in browser Web Studio mode.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type RuntimeId =
+  | "python"
+  | "backend_venv"
+  | "pytorch"
+  | "yolo_model"
+  | "ollama"
+  | "qwen_model"
+  | "ffprobe";
+
+export type RuntimeGroup = "recommended" | "optional";
+
+export type RuntimeStatus = "verified" | "running" | "missing" | "installing" | "error";
+
+export interface GpuHardwareInfo {
+  available: boolean;
+  name: string | null;
+  driver_version: string | null;
+  vram_total_mb: number | null;
+}
+
+export interface RuntimeItemReport {
+  id: RuntimeId;
+  group: RuntimeGroup;
+  status: RuntimeStatus;
+  required: boolean;
+  version: string | null;
+  detail: string;
+  can_install: boolean;
+  can_start: boolean;
+}
+
+export interface RuntimeCheckReport {
+  gpu: GpuHardwareInfo;
+  app_root: string | null;
+  backend_dir_found: boolean;
+  recommended_verified: number;
+  recommended_total: number;
+  optional_verified: number;
+  optional_total: number;
+  all_required_ready: boolean;
+  items: RuntimeItemReport[];
+}
+
+export interface RuntimeProgressEvent {
+  id: RuntimeId;
+  stage: string;
+  line: string;
+  stream: string;
+  done: boolean;
+  ok: boolean | null;
+}
+
+export interface BackendStatusSnapshot {
+  mode: string;
+  url: string;
+  version: string | null;
+  message: string | null;
+}
+
+export const RECOMMENDED_INSTALL_ORDER: readonly RuntimeId[] = [
+  "python",
+  "backend_venv",
+  "pytorch",
+  "yolo_model",
+] as const;
+
+export function isTauriDesktop(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ ===
+      "object" &&
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ !== null
+  );
+}
+
+export function getBackendStatus(): Promise<BackendStatusSnapshot> {
+  return invoke<BackendStatusSnapshot>("get_backend_status");
+}
+
+export function checkRuntimes(): Promise<RuntimeCheckReport> {
+  return invoke<RuntimeCheckReport>("check_runtimes");
+}
+
+export function installRuntime(id: RuntimeId): Promise<RuntimeCheckReport> {
+  return invoke<RuntimeCheckReport>("install_runtime", { id });
+}
+
+export function startBackend(): Promise<BackendStatusSnapshot> {
+  return invoke<BackendStatusSnapshot>("start_backend");
+}
+
+export function startOllama(): Promise<void> {
+  return invoke<void>("start_ollama");
+}
+
+export function listenRuntimeProgress(
+  handler: (event: RuntimeProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<RuntimeProgressEvent>("runtime:progress", (ev) => {
+    handler(ev.payload);
+  });
+}

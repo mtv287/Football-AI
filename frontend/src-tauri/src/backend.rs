@@ -204,16 +204,10 @@ impl BackendManager {
     }
 
     fn locate_backend(&self) -> Result<BackendPaths, String> {
-        #[cfg(debug_assertions)]
-        let env_override = env::var_os("FAI_BACKEND_DIR").map(PathBuf::from);
-        #[cfg(not(debug_assertions))]
-        let env_override: Option<PathBuf> = None;
-
-        let exe_dir = env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf));
-        let anchors = trusted_search_anchors(exe_dir.as_deref());
-        resolve_backend_paths(env_override.as_deref(), &anchors).inspect_err(|err| {
+        let backend_dir = locate_backend_dir().inspect_err(|err| {
+            self.set_failed_if_starting(err.clone());
+        })?;
+        validate_backend_dir(&backend_dir).inspect_err(|err| {
             self.set_failed_if_starting(err.clone());
         })
     }
@@ -531,7 +525,13 @@ fn is_cargo_target_profile_dir(dir: &Path) -> bool {
         .and_then(Path::file_name)
         .and_then(|n| n.to_str())
         .is_some_and(|n| n == "target");
-    profile_ok && parent_is_target
+    let grandparent_is_tauri = dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "src-tauri");
+    profile_ok && parent_is_target && grandparent_is_tauri
 }
 
 /// Builds trusted search candidates anchored strictly to the executable directory (never `cwd`).
@@ -560,32 +560,100 @@ pub fn trusted_search_anchors(exe_dir: Option<&Path>) -> Vec<PathBuf> {
     candidates
 }
 
-fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Some(s) = path.to_str() {
-            if let Some(rest) = s.strip_prefix(r"\\?\") {
-                if !rest.starts_with("UNC\\") {
-                    return PathBuf::from(rest);
-                }
+#[cfg(windows)]
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    if let Some(s) = path.to_str() {
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            if !rest.starts_with("UNC\\") {
+                return PathBuf::from(rest);
             }
         }
     }
     path
 }
 
-fn validate_backend_dir(candidate: &Path) -> Result<BackendPaths, String> {
+#[cfg(not(windows))]
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
+}
+
+/// Locates the `backend/` source directory containing `app/desktop_runner.py` (even if `.venv`
+/// has not been created yet). Release builds never honor `FAI_BACKEND_DIR`.
+pub fn locate_backend_dir() -> Result<PathBuf, String> {
+    #[cfg(debug_assertions)]
+    let env_override = env::var_os("FAI_BACKEND_DIR").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let env_override: Option<PathBuf> = None;
+
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let anchors = trusted_search_anchors(exe_dir.as_deref());
+    find_backend_dir(env_override.as_deref(), &anchors)
+}
+
+fn is_not_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| !meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// Finds `backend/` containing `app/desktop_runner.py` without requiring `backend/.venv`.
+/// Explicit `override_dir` fails immediately when invalid.
+pub fn find_backend_dir(
+    override_dir: Option<&Path>,
+    candidates: &[PathBuf],
+) -> Result<PathBuf, String> {
+    if let Some(dir) = override_dir {
+        let runner = dir.join("app").join("desktop_runner.py");
+        if !runner.is_file() || !is_not_symlink(dir) || !is_not_symlink(&runner) {
+            return Err(format!(
+                "Backend directory '{}' does not contain a regular app/desktop_runner.py.",
+                dir.display()
+            ));
+        }
+        let canon = dir
+            .canonicalize()
+            .map_err(|e| format!("Failed to canonicalize backend directory: {e}"))?;
+        return Ok(strip_windows_verbatim_prefix(canon));
+    }
+
+    for candidate in candidates {
+        let runner = candidate.join("app").join("desktop_runner.py");
+        if !runner.is_file() || !is_not_symlink(candidate) || !is_not_symlink(&runner) {
+            continue;
+        }
+        let canon = candidate
+            .canonicalize()
+            .map_err(|e| format!("Failed to canonicalize backend directory: {e}"))?;
+        return Ok(strip_windows_verbatim_prefix(canon));
+    }
+
+    Err(
+        "Could not locate FOOTBALL AI backend directory containing app/desktop_runner.py. \
+         Ensure the extracted backend/ folder sits next to FOOTBALL AI.exe."
+            .to_owned(),
+    )
+}
+
+/// Derives the portable application root directory (`backend_dir.parent()`), matching
+/// `REPO_ROOT = Path(__file__).resolve().parents[2]` in `backend/app/config.py`.
+pub fn resolve_app_root(backend_dir: &Path) -> PathBuf {
+    backend_dir.parent().unwrap_or(backend_dir).to_path_buf()
+}
+
+pub(crate) fn validate_backend_dir(candidate: &Path) -> Result<BackendPaths, String> {
     let runner = candidate.join("app").join("desktop_runner.py");
-    if !runner.is_file() {
+    if !runner.is_file() || !is_not_symlink(candidate) || !is_not_symlink(&runner) {
         return Err(format!(
-            "Backend directory '{}' does not contain app/desktop_runner.py.",
+            "Backend directory '{}' does not contain a regular app/desktop_runner.py.",
             candidate.display()
         ));
     }
     let venv_dir = candidate.join(".venv");
     let pyvenv_cfg = venv_dir.join("pyvenv.cfg");
     let venv_python = venv_python_path(candidate);
-    if !pyvenv_cfg.is_file() || !venv_python.is_file() {
+    if !pyvenv_cfg.is_file() || !venv_python.is_file() || !is_not_symlink(&venv_dir) {
         return Err(
             "Backend virtual environment (backend/.venv with pyvenv.cfg and Python 3.13) is \
              missing. Global Python is not allowed (D-001)."
@@ -593,9 +661,15 @@ fn validate_backend_dir(candidate: &Path) -> Result<BackendPaths, String> {
         );
     }
 
+    let canon_backend = candidate
+        .canonicalize()
+        .map_err(|e| format!("Failed to canonicalize backend directory: {e}"))?;
     let canon_venv = venv_dir
         .canonicalize()
         .map_err(|e| format!("Failed to canonicalize backend .venv: {e}"))?;
+    if !canon_venv.starts_with(&canon_backend) {
+        return Err("Refused backend .venv resolving outside backend/.".to_owned());
+    }
     let canon_python = venv_python
         .canonicalize()
         .map_err(|e| format!("Failed to canonicalize backend venv Python: {e}"))?;
@@ -603,9 +677,6 @@ fn validate_backend_dir(candidate: &Path) -> Result<BackendPaths, String> {
         return Err("Refused backend venv Python resolving outside backend/.venv.".to_owned());
     }
 
-    let canon_backend = candidate
-        .canonicalize()
-        .map_err(|e| format!("Failed to canonicalize backend directory: {e}"))?;
     Ok(BackendPaths {
         backend_dir: strip_windows_verbatim_prefix(canon_backend),
         venv_python: strip_windows_verbatim_prefix(canon_python),
@@ -614,30 +685,16 @@ fn validate_backend_dir(candidate: &Path) -> Result<BackendPaths, String> {
 
 /// Resolves `backend/` and its required project virtual environment (`backend/.venv`).
 /// Explicit `override_dir` fails immediately when invalid; global Python is never used (`D-001`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn resolve_backend_paths(
     override_dir: Option<&Path>,
     candidates: &[PathBuf],
 ) -> Result<BackendPaths, String> {
-    if let Some(dir) = override_dir {
-        return validate_backend_dir(dir);
-    }
-
-    for candidate in candidates {
-        if !candidate.join("app").join("desktop_runner.py").is_file() {
-            continue;
-        }
-        return validate_backend_dir(candidate);
-    }
-
-    Err(
-        "Could not locate FOOTBALL AI backend directory containing app/desktop_runner.py \
-         and backend/.venv. Start the local FastAPI backend on http://127.0.0.1:8000 for \
-         attach mode, or launch from the repository workspace containing backend/.venv."
-            .to_owned(),
-    )
+    let backend_dir = find_backend_dir(override_dir, candidates)?;
+    validate_backend_dir(&backend_dir)
 }
 
-fn venv_python_path(backend_dir: &Path) -> PathBuf {
+pub(crate) fn venv_python_path(backend_dir: &Path) -> PathBuf {
     #[cfg(windows)]
     {
         backend_dir.join(".venv").join("Scripts").join("python.exe")
@@ -898,5 +955,31 @@ mod tests {
         let downloads = Path::new("C:\\Users\\demo\\Downloads");
         let rel_anchors = trusted_search_anchors(Some(downloads));
         assert_eq!(rel_anchors[0], downloads.join("backend"));
+    }
+
+    #[test]
+    fn finds_backend_dir_without_venv_and_resolves_app_root() {
+        let unique = std::env::temp_dir().join(format!(
+            "fai_backend_dir_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let backend_dir = unique.join("backend");
+        std::fs::create_dir_all(backend_dir.join("app")).unwrap();
+        std::fs::write(
+            backend_dir.join("app").join("desktop_runner.py"),
+            "# runner\n",
+        )
+        .unwrap();
+
+        let anchors = vec![backend_dir.clone()];
+        let found = find_backend_dir(None, &anchors).expect("must locate backend without .venv");
+        assert_eq!(resolve_app_root(&found), found.parent().unwrap());
+        assert!(validate_backend_dir(&found).is_err());
+
+        let _ = std::fs::remove_dir_all(&unique);
     }
 }

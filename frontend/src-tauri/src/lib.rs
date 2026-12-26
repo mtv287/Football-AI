@@ -1,4 +1,5 @@
 mod backend;
+mod runtimes;
 mod security;
 #[cfg(windows)]
 mod win_job;
@@ -8,11 +9,12 @@ use std::sync::Arc;
 
 use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
-use tauri::{RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 use crate::backend::{
     BackendManager, BackendStatusSnapshot, DEFAULT_BACKEND_HOST, DEFAULT_BACKEND_PORT,
 };
+use crate::runtimes::{RuntimeCheckReport, RuntimeId, RuntimeManager};
 use crate::security::{is_allowed_app_navigation, open_external_https_url, ExternalOpenLimiter};
 
 #[tauri::command]
@@ -20,32 +22,40 @@ fn get_backend_status(state: tauri::State<'_, Arc<BackendManager>>) -> BackendSt
     state.status_snapshot()
 }
 
-#[cfg(windows)]
-fn show_startup_error_dialog(message: &str) {
-    use std::iter::once;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
-
-    let clean_msg = message.replace('\0', " ");
-    let title: Vec<u16> = "FOOTBALL AI — Backend Startup Error"
-        .encode_utf16()
-        .chain(once(0))
-        .collect();
-    let body: Vec<u16> = clean_msg.encode_utf16().chain(once(0)).collect();
-
-    // SAFETY: Both pointers reference valid NUL-terminated UTF-16 strings for the duration of the call.
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            body.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR,
-        );
-    }
+#[tauri::command]
+async fn check_runtimes() -> Result<RuntimeCheckReport, String> {
+    tauri::async_runtime::spawn_blocking(runtimes::check_runtimes)
+        .await
+        .map_err(|e| format!("Runtime check task failed: {e}"))
 }
 
-#[cfg(not(windows))]
-fn show_startup_error_dialog(message: &str) {
-    eprintln!("FOOTBALL AI backend startup error: {message}");
+#[tauri::command]
+async fn install_runtime(
+    app: AppHandle,
+    runtime_mgr: tauri::State<'_, Arc<RuntimeManager>>,
+    id: RuntimeId,
+) -> Result<RuntimeCheckReport, String> {
+    let mgr = Arc::clone(runtime_mgr.inner());
+    tauri::async_runtime::spawn_blocking(move || runtimes::install_runtime(&app, &mgr, id))
+        .await
+        .map_err(|e| format!("Runtime install task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn start_backend(
+    state: tauri::State<'_, Arc<BackendManager>>,
+) -> Result<BackendStatusSnapshot, String> {
+    let backend = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || backend.start_or_attach())
+        .await
+        .map_err(|e| format!("Backend start task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn start_ollama() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(runtimes::start_ollama_service)
+        .await
+        .map_err(|e| format!("Ollama start task failed: {e}"))?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -54,40 +64,54 @@ pub fn run() {
         DEFAULT_BACKEND_HOST,
         DEFAULT_BACKEND_PORT,
     ));
+    let runtime_mgr = Arc::new(RuntimeManager::new());
+
     let backend_for_setup = Arc::clone(&backend);
     let backend_for_exit = Arc::clone(&backend);
+    let runtime_mgr_for_exit = Arc::clone(&runtime_mgr);
     let open_limiter = Arc::new(ExternalOpenLimiter::new());
     let dev_mode = cfg!(debug_assertions);
 
     let app = tauri::Builder::default()
         .manage(backend)
-        .invoke_handler(tauri::generate_handler![get_backend_status])
+        .manage(runtime_mgr)
+        .invoke_handler(tauri::generate_handler![
+            get_backend_status,
+            check_runtimes,
+            install_runtime,
+            start_backend,
+            start_ollama
+        ])
         .setup(move |app| {
-            // Attach to an already-running local FastAPI instance or spawn & wait for our managed
-            // backend before showing the window so initial telemetry paints without transient errors.
-            if let Err(err) = backend_for_setup.start_or_attach() {
-                show_startup_error_dialog(&err);
-            }
+            // Try attaching to an already-running local FastAPI instance or spawning the managed
+            // backend when backend/.venv exists. If runtimes are missing, open /runtimes/ cleanly
+            // instead of blocking startup with a Win32 error modal.
+            let backend_ready = backend_for_setup.start_or_attach().is_ok();
+            let model_ready = runtimes::is_yolo_model_present_for_startup(None);
+            let initial_route = if backend_ready && model_ready {
+                PathBuf::from("/")
+            } else {
+                PathBuf::from("/runtimes/")
+            };
 
-            let window =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App(PathBuf::from("/")))
-                    .title("FOOTBALL AI · Tactical Analytics Studio")
-                    .inner_size(1440.0, 900.0)
-                    .min_inner_size(1024.0, 680.0)
-                    .resizable(true)
-                    .background_color(Color(5, 5, 7, 255))
-                    .on_navigation(move |url| {
-                        // Strictly keep top-level WebView navigation inside local app origins;
-                        // never auto-launch the OS browser from script-triggered redirects.
-                        is_allowed_app_navigation(url, dev_mode)
-                    })
-                    .on_new_window(move |url, _features| {
-                        // Citation/source links use target="_blank" rel="noopener noreferrer":
-                        // open validated public https:// URLs in the OS browser and deny popups.
-                        let _ = open_external_https_url(&url, &open_limiter);
-                        NewWindowResponse::Deny
-                    })
-                    .build()?;
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(initial_route))
+                .title("FOOTBALL AI · Tactical Analytics Studio")
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(1024.0, 680.0)
+                .resizable(true)
+                .background_color(Color(5, 5, 7, 255))
+                .on_navigation(move |url| {
+                    // Strictly keep top-level WebView navigation inside local app origins;
+                    // never auto-launch the OS browser from script-triggered redirects.
+                    is_allowed_app_navigation(url, dev_mode)
+                })
+                .on_new_window(move |url, _features| {
+                    // Citation/source links use target="_blank" rel="noopener noreferrer":
+                    // open validated public https:// URLs in the OS browser and deny popups.
+                    let _ = open_external_https_url(&url, &open_limiter);
+                    NewWindowResponse::Deny
+                })
+                .build()?;
 
             let _ = window.show();
             let _ = window.set_focus();
@@ -98,6 +122,7 @@ pub fn run() {
 
     app.run(move |_app_handle, event| {
         if let RunEvent::Exit = event {
+            runtime_mgr_for_exit.shutdown();
             backend_for_exit.shutdown();
         }
     });

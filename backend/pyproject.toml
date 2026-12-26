@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "football-ai-backend"
-version = "1.0.0"
+version = "1.0.1"
 description = "FOOTBALL AI: local football analysis platform (backend)"
 requires-python = ">=3.11,<3.15"
 dependencies = [

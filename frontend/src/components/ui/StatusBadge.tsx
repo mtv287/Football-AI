@@ -73,6 +73,19 @@ const STATUS_STYLES: Record<string, StatusStyle> = {
   stopping: {
     className: "border border-amber-400/30 bg-amber-400/10 text-amber-300",
   },
+  verified: {
+    className: "border border-emerald-500/25 bg-[#161b22] text-slate-100",
+    dotClass: "bg-emerald-400",
+  },
+  missing: {
+    className: "border border-amber-400/30 bg-amber-400/10 text-amber-300",
+    dotClass: "bg-amber-400",
+  },
+  installing: {
+    className:
+      "border border-sky-400/35 bg-sky-400/10 text-sky-300 animate-pulse motion-reduce:animate-none",
+    dotClass: "bg-sky-400",
+  },
   error: {
     className: "border border-rose-500/35 bg-rose-500/10 text-rose-300",
     dotClass: "bg-rose-400",

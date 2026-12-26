@@ -14,6 +14,7 @@ import {
   Shield,
   Trophy,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
@@ -37,6 +38,7 @@ export function AppShell({ children }: AppShellProps) {
     { href: "/players", label: t.nav.players, icon: Users, exact: false },
     { href: "/reports", label: t.nav.reports, icon: FileText, exact: false },
     { href: "/chat", label: t.nav.chat, icon: Bot, exact: false },
+    { href: "/runtimes", label: t.nav.runtimes, icon: Wrench, exact: false },
     { href: "/system", label: t.nav.system, icon: Activity, exact: false },
   ] as const;
 

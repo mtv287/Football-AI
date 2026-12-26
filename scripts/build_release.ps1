@@ -1,16 +1,20 @@
-# Clean Windows release build script for FOOTBALL AI (Tauri v2 NSIS + standalone exe).
+# Clean Windows portable ZIP release build script for FOOTBALL AI (Tauri v2).
 # Windows PowerShell 5.1 compatible (uses `;` and explicit `$LASTEXITCODE` checks).
 param(
     [switch]$SkipTests,
-    [switch]$NoBundle,
-    [string]$OutDir = "dist\release-v1.0.0"
+    [switch]$IncludeNsis,
+    [string]$OutDir = "dist\release-v1.0.1"
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$ExpectedVersion = "1.0.0"
+$ExpectedVersion = "1.0.1"
 $EscapedVersion = [regex]::Escape($ExpectedVersion)
+$PortableZipName = "FootballAI-v$ExpectedVersion-win-x64.zip"
+$PortableExeName = "FOOTBALL AI.exe"
 
 function Assert-ExitCode {
     param([string]$Step)
@@ -41,12 +45,26 @@ function Assert-AnchoredRegexVersion {
     }
 }
 
+function Assert-NotReparsePoint {
+    param([string]$Path, [string]$Label)
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Refusing unsafe $Label '$Path': path is a symlink or junction."
+        }
+    }
+}
+
 function Resolve-SafeOutDir {
     param([string]$Requested)
     if ([string]::IsNullOrWhiteSpace($Requested) -or $Requested -match '[\*\?]') {
         throw "Invalid -OutDir '$Requested': must be a non-empty path without wildcards."
     }
+    if ($Requested -match '(?<!^[A-Za-z]):') {
+        throw "Invalid -OutDir '$Requested': alternate data stream syntax is forbidden."
+    }
     $DistRoot = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot "dist"))
+    Assert-NotReparsePoint -Path $DistRoot -Label "dist root"
     $DistPrefix = $DistRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
     $Candidate = if ([System.IO.Path]::IsPathRooted($Requested)) {
         [System.IO.Path]::GetFullPath($Requested)
@@ -56,20 +74,92 @@ function Resolve-SafeOutDir {
     if (-not $Candidate.StartsWith($DistPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "Refusing unsafe -OutDir '$Requested': must be a strict subdirectory inside '$DistRoot'."
     }
-    if (Test-Path -LiteralPath $Candidate) {
-        $existing = Get-Item -LiteralPath $Candidate -Force
-        if (($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw "Refusing unsafe -OutDir '$Candidate': path is a symlink or junction."
-        }
+    # Check every path component from $DistRoot through $Candidate for symlinks/junctions.
+    $relative = $Candidate.Substring($DistPrefix.Length)
+    $current = $DistRoot
+    foreach ($segment in $relative.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries)) {
+        $current = Join-Path $current $segment
+        Assert-NotReparsePoint -Path $current -Label "-OutDir component"
     }
     return $Candidate
 }
 
+function Write-ChecksumsFile {
+    param([string]$BaseDir, [string]$ChecksumsPath)
+    $PrefixLen = $BaseDir.TrimEnd('\', '/').Length + 1
+    $Files = @(Get-ChildItem -LiteralPath $BaseDir -Recurse -Force -File | Where-Object {
+        $_.FullName -ne $ChecksumsPath
+    } | Sort-Object { $_.FullName.Substring($PrefixLen).Replace('\', '/') })
+    $Lines = foreach ($file in $Files) {
+        $rel = $file.FullName.Substring($PrefixLen).Replace('\', '/')
+        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $rel"
+    }
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllLines($ChecksumsPath, $Lines, $Utf8NoBom)
+    return $Files
+}
+
+function Copy-CleanTree {
+    param(
+        [string]$SourceDir,
+        [string]$DestDir,
+        [string[]]$ExcludedDirNames = @("__pycache__", ".venv", ".pytest_cache", ".ruff_cache"),
+        [string[]]$ExcludedExtensions = @(".pyc", ".pyo", ".pyd")
+    )
+    [void][System.IO.Directory]::CreateDirectory($DestDir)
+    foreach ($entry in Get-ChildItem -LiteralPath $SourceDir -Force) {
+        if (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            continue
+        }
+        if ($entry.PSIsContainer) {
+            if ($ExcludedDirNames -contains $entry.Name -or $entry.Name.EndsWith(".egg-info")) {
+                continue
+            }
+            Copy-CleanTree -SourceDir $entry.FullName -DestDir (Join-Path $DestDir $entry.Name) `
+                -ExcludedDirNames $ExcludedDirNames -ExcludedExtensions $ExcludedExtensions
+        } else {
+            if ($ExcludedExtensions -contains $entry.Extension.ToLowerInvariant()) {
+                continue
+            }
+            if ($entry.Name -match '(^|\.)env(\.|rc$|$)') {
+                continue
+            }
+            Copy-Item -LiteralPath $entry.FullName -Destination (Join-Path $DestDir $entry.Name) -Force
+        }
+    }
+}
+
+function Assert-NoForbiddenFiles {
+    param([string]$RootDir)
+    $ReparseItems = @(Get-ChildItem -LiteralPath $RootDir -Recurse -Force | Where-Object {
+        ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+    })
+    if ($ReparseItems.Count -gt 0) {
+        $badPaths = ($ReparseItems | ForEach-Object { $_.FullName }) -join ", "
+        throw "Refusing release output: symlink/junction staged: $badPaths"
+    }
+    $ForbiddenDirs = @(Get-ChildItem -LiteralPath $RootDir -Recurse -Force -Directory | Where-Object {
+        $_.Name -in @(".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".git", ".ssh", ".aws")
+    })
+    if ($ForbiddenDirs.Count -gt 0) {
+        $badDirs = ($ForbiddenDirs | ForEach-Object { $_.FullName }) -join ", "
+        throw "Refusing release output: forbidden directory staged: $badDirs"
+    }
+    $Forbidden = @(Get-ChildItem -LiteralPath $RootDir -Recurse -Force -File | Where-Object {
+        $_.Name -match '(^|\.)env(\.|rc$|$)|^(id_rsa|id_ed25519|credentials\.json|service-account.*\.json|\.npmrc|\.pypirc|\.netrc|\.htpasswd)$|\.(pyc|pyo|pyd|dll|so|db|db-wal|db-shm|db-journal|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|sqlite3|sqlite3-wal|sqlite3-shm|sqlite3-journal|mp4|mov|mkv|avi|webm|flv|wmv|pt|pth|ckpt|safetensors|gguf|weights|h5|pb|tflite|onnx|key|pem|pfx|p12|crt|cer|der|csr|pk8|gpg|asc|ppk|kdbx|jks|log)$'
+    })
+    if ($Forbidden.Count -gt 0) {
+        $badNames = ($Forbidden | ForEach-Object { $_.Name }) -join ", "
+        throw "Refusing release output: forbidden runtime/secret file staged: $badNames"
+    }
+}
+
 $TargetOut = Resolve-SafeOutDir -Requested $OutDir
 
-Write-Host "==> FOOTBALL AI Release Build (v$ExpectedVersion)" -ForegroundColor Cyan
+Write-Host "==> FOOTBALL AI Portable Release Build (v$ExpectedVersion)" -ForegroundColor Cyan
 Write-Host "    Repo root: $RepoRoot"
-Write-Host "    Staging dir: $TargetOut"
+Write-Host "    Output dir: $TargetOut"
 
 # 1. Verify required toolchains & version alignment across all 5 manifests.
 $VenvPython = Join-Path $RepoRoot "backend\.venv\Scripts\python.exe"
@@ -79,9 +169,9 @@ if (-not $SkipTests -and -not (Test-Path -LiteralPath $VenvRuff)) { throw "Missi
 Get-Command node, npm, cargo, rustc -ErrorAction Stop | Out-Null
 
 Assert-AnchoredRegexVersion (Join-Path $RepoRoot "backend\app\__init__.py") "(?m)^__version__\s*=\s*""$EscapedVersion""\s*$" "backend/__init__.py"
-Assert-AnchoredRegexVersion (Join-Path $RepoRoot "backend\pyproject.toml") "(?ms)\[project\].*?^version\s*=\s*""$EscapedVersion""\s*$" "backend/pyproject.toml"
+Assert-AnchoredRegexVersion (Join-Path $RepoRoot "backend\pyproject.toml") ('(?ms)^\[project\]\s*$(?:(?!^\[).)*?^version\s*=\s*"' + $EscapedVersion + '"\s*$') "backend/pyproject.toml"
 Assert-JsonVersion (Join-Path $RepoRoot "frontend\package.json") "frontend/package.json"
-Assert-AnchoredRegexVersion (Join-Path $RepoRoot "frontend\src-tauri\Cargo.toml") "(?ms)\[package\].*?^version\s*=\s*""$EscapedVersion""\s*$" "src-tauri/Cargo.toml"
+Assert-AnchoredRegexVersion (Join-Path $RepoRoot "frontend\src-tauri\Cargo.toml") ('(?ms)^\[package\]\s*$(?:(?!^\[).)*?^version\s*=\s*"' + $EscapedVersion + '"\s*$') "src-tauri/Cargo.toml"
 Assert-JsonVersion (Join-Path $RepoRoot "frontend\src-tauri\tauri.conf.json") "tauri.conf.json"
 Write-Host "[OK] All 5 release manifests match version $ExpectedVersion" -ForegroundColor Green
 
@@ -125,7 +215,7 @@ if (-not $SkipTests) {
     }
 }
 
-# 3. Clean stale static export & stale NSIS installers before building.
+# 3. Clean stale static export & optional stale NSIS installers before building.
 $FrontendOut = Join-Path $RepoRoot "frontend\out"
 if (Test-Path -LiteralPath $FrontendOut) {
     Write-Host "==> Cleaning stale frontend\out..." -ForegroundColor Cyan
@@ -133,7 +223,7 @@ if (Test-Path -LiteralPath $FrontendOut) {
 }
 
 $NsisDir = Join-Path $RepoRoot "frontend\src-tauri\target\release\bundle\nsis"
-if (-not $NoBundle -and (Test-Path -LiteralPath $NsisDir)) {
+if ($IncludeNsis -and (Test-Path -LiteralPath $NsisDir)) {
     Write-Host "==> Cleaning stale NSIS installers..." -ForegroundColor Cyan
     Remove-Item -LiteralPath $NsisDir -Recurse -Force
 }
@@ -141,30 +231,78 @@ if (-not $NoBundle -and (Test-Path -LiteralPath $NsisDir)) {
 Write-Host "==> Building Tauri v2 desktop release..." -ForegroundColor Cyan
 Push-Location -LiteralPath (Join-Path $RepoRoot "frontend")
 try {
-    if ($NoBundle) {
-        npm run tauri -- build --no-bundle
-        Assert-ExitCode "tauri build --no-bundle"
-    } else {
+    if ($IncludeNsis) {
         npm run tauri -- build --bundles nsis
         Assert-ExitCode "tauri build --bundles nsis"
+    } else {
+        npm run tauri -- build --no-bundle
+        Assert-ExitCode "tauri build --no-bundle"
     }
 } finally {
     Pop-Location
 }
 
-# 4. Stage release artifacts cleanly & emit SHA-256 checksums.
+# 4. Stage clean portable ZIP layout & verify zero forbidden files.
 if (Test-Path -LiteralPath $TargetOut) {
     Remove-Item -LiteralPath $TargetOut -Recurse -Force
 }
 [void][System.IO.Directory]::CreateDirectory($TargetOut)
 
+$StageDir = Join-Path $TargetOut "_stage"
+[void][System.IO.Directory]::CreateDirectory($StageDir)
+
 $DesktopExe = Join-Path $RepoRoot "frontend\src-tauri\target\release\football-ai-desktop.exe"
 if (-not (Test-Path -LiteralPath $DesktopExe)) {
     throw "Expected release executable missing: $DesktopExe"
 }
-Copy-Item -LiteralPath $DesktopExe -Destination $TargetOut -Force
+Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $StageDir $PortableExeName) -Force
 
-if (-not $NoBundle) {
+# Clean backend source (no .venv, .env, __pycache__, tests, egg-info, or DBs).
+$StageBackend = Join-Path $StageDir "backend"
+[void][System.IO.Directory]::CreateDirectory($StageBackend)
+Copy-CleanTree -SourceDir (Join-Path $RepoRoot "backend\app") -DestDir (Join-Path $StageBackend "app")
+Copy-Item -LiteralPath (Join-Path $RepoRoot "backend\pyproject.toml") -Destination (Join-Path $StageBackend "pyproject.toml") -Force
+
+# Helper scripts (Python benchmarks & env verifier).
+$StageScripts = Join-Path $StageDir "scripts"
+[void][System.IO.Directory]::CreateDirectory($StageScripts)
+foreach ($pyScript in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "scripts") -File -Filter "*.py") {
+    Assert-NotReparsePoint -Path $pyScript.FullName -Label "script file"
+    Copy-Item -LiteralPath $pyScript.FullName -Destination (Join-Path $StageScripts $pyScript.Name) -Force
+}
+
+# Empty models/ & data/ directories preserved in ZIP via .gitkeep.
+foreach ($emptyDir in @("models", "data")) {
+    $dirPath = Join-Path $StageDir $emptyDir
+    [void][System.IO.Directory]::CreateDirectory($dirPath)
+    [System.IO.File]::WriteAllText((Join-Path $dirPath ".gitkeep"), "")
+}
+
+# Documentation.
+Copy-Item -LiteralPath (Join-Path $RepoRoot "README.md") -Destination (Join-Path $StageDir "README.md") -Force
+
+# Guardrail: verify zero sensitive/runtime/cache files slipped into staging.
+Assert-NoForbiddenFiles -RootDir $StageDir
+
+# Emit internal SHA256SUMS.txt inside the portable bundle.
+$InternalChecksums = Join-Path $StageDir "SHA256SUMS.txt"
+$null = Write-ChecksumsFile -BaseDir $StageDir -ChecksumsPath $InternalChecksums
+
+# Create portable ZIP archive.
+$ZipPath = Join-Path $TargetOut $PortableZipName
+Write-Host "==> Packaging portable ZIP: $ZipPath" -ForegroundColor Cyan
+[System.IO.Compression.ZipFile]::CreateFromDirectory(
+    $StageDir,
+    $ZipPath,
+    [System.IO.Compression.CompressionLevel]::Optimal,
+    $false
+)
+
+# Clean staging directory after packaging.
+Remove-Item -LiteralPath $StageDir -Recurse -Force
+
+# Optional NSIS installer alongside ZIP.
+if ($IncludeNsis) {
     $Installers = @(Get-ChildItem -LiteralPath $NsisDir -File -ErrorAction SilentlyContinue | Where-Object {
         $_.Name -like "*_${ExpectedVersion}_*.exe"
     })
@@ -172,27 +310,14 @@ if (-not $NoBundle) {
         throw "No NSIS setup executable matching '*_${ExpectedVersion}_*.exe' found in $NsisDir"
     }
     foreach ($inst in $Installers) {
+        Assert-NotReparsePoint -Path $inst.FullName -Label "NSIS installer"
         Copy-Item -LiteralPath $inst.FullName -Destination $TargetOut -Force
     }
 }
 
-# Guardrail: verify zero sensitive/runtime data files slipped into the staging folder (including hidden).
-$Forbidden = @(Get-ChildItem -LiteralPath $TargetOut -Recurse -Force -File | Where-Object {
-    $_.Name -match '(^|\.)env(\.|$)|\.(db|db-wal|db-shm|sqlite|sqlite3|sqlite-wal|sqlite-shm|mp4|mov|mkv|avi|pt|onnx|key|pem|pfx|p12|crt|jks|log)$'
-})
-if ($Forbidden.Count -gt 0) {
-    $badNames = ($Forbidden | ForEach-Object { $_.Name }) -join ", "
-    throw "Refusing release output: forbidden runtime/secret file staged: $badNames"
-}
-
-$ChecksumsPath = Join-Path $TargetOut "SHA256SUMS.txt"
-$ArtifactFiles = @(Get-ChildItem -LiteralPath $TargetOut -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name)
-$Lines = foreach ($file in $ArtifactFiles) {
-    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  $($file.Name)"
-}
-$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllLines($ChecksumsPath, $Lines, $Utf8NoBom)
+# Emit outer SHA256SUMS.txt for release distribution artifacts.
+$OuterChecksums = Join-Path $TargetOut "SHA256SUMS.txt"
+$ArtifactFiles = Write-ChecksumsFile -BaseDir $TargetOut -ChecksumsPath $OuterChecksums
 
 Write-Host ""
 Write-Host "==> Release artifacts staged in: $TargetOut" -ForegroundColor Green
@@ -201,4 +326,4 @@ foreach ($file in $ArtifactFiles) {
     Write-Host ("    {0} ({1} MB)" -f $file.Name, $mb)
 }
 Write-Host "    SHA256SUMS.txt:"
-Get-Content -LiteralPath $ChecksumsPath -Encoding UTF8 | ForEach-Object { Write-Host "      $_" }
+Get-Content -LiteralPath $OuterChecksums -Encoding UTF8 | ForEach-Object { Write-Host "      $_" }

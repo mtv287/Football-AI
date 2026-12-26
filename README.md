@@ -2,7 +2,7 @@
 
 A local-first football (soccer) analysis platform: computer vision on match video and live streams, football data ingestion, tactical intelligence, and a grounded local AI chatbot. It uses **no paid AI APIs** — all inference runs on your own machine.
 
-> **Status:** **`v1.0.0` (Phase 7 Complete)** — Live Studio, Discord-style Screen/Window Capture, 1–30 FPS Hardware Presets, Tactical Press Room UI, manual opt-in Update Check, NSIS packaging script, and University Demo Script. See [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), and [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
+> **Status:** **`v1.0.1`** — Single-ZIP Portable Package & Built-In Runtimes Manager, Live Studio, Discord-style Screen/Window Capture, 1–30 FPS Hardware Presets, Tactical Press Room UI, manual opt-in Update Check, and University Demo Script. See [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), and [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
 
 ## What works today (Phases 1–6)
 - **Local GPU & LLM Runtime:** PyTorch + CUDA (`scripts/verify_env.py`) and local Ollama + `qwen3:1.7b` (`scripts/bench_llm.py`)
@@ -97,19 +97,23 @@ cd ..
 > **Sample clip:** Place any short legal football `.mp4` clip at `data\football1.mp4` for the built-in Live Demo Replay option and CV benchmarks (`data/` and `*.mp4` are git-ignored).
 
 ## Run
-### Option A — Desktop App (Tauri v2, Recommended)
-```powershell
-# 1) Optional: start Ollama if you want Qwen3 chat & report narratives
-ollama serve
+### Option A — Portable ZIP Desktop App (v1.0.1, Recommended)
+Download **`FootballAI-v1.0.1-win-x64.zip`** from Releases (or build locally with `scripts\build_release.ps1`), extract it to a writable folder, and run **`FOOTBALL AI.exe`**.
 
-# 2) Build & run from the repository root
+- On first run, if Python 3.13, `backend\.venv`, PyTorch, or `models\yolo11n.pt` are missing, FOOTBALL AI opens cleanly into the built-in **Runtimes** screen.
+- Click **Setup Missing** to install required components in order with live streamed logs; once verified, the app auto-starts the local backend and resumes into the Command Center without restarting.
+- Optional tools (**Ollama**, **`qwen3:1.7b`**, **`ffprobe`**) can also be installed and started from **Runtimes**.
+
+```powershell
+# Build the portable ZIP + SHA256SUMS.txt locally from the repo root:
+powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1
+# Output: dist\release-v1.0.1\FootballAI-v1.0.1-win-x64.zip
+
+# Or run in hot-reload Tauri dev mode:
 cd frontend
-npm run tauri:dev                              # hot-reload dev mode
-# Or build a standalone release executable + NSIS installer + SHA256SUMS.txt:
-powershell -ExecutionPolicy Bypass -File ..\scripts\build_release.ps1
-.\src-tauri\target\release\football-ai-desktop.exe
+npm run tauri:dev
 ```
-> Always build the release binary with `scripts\build_release.ps1` or `npm run tauri -- build --no-bundle` (or `npm run tauri:build`) — running `cargo build --release` directly omits Tauri's `custom-protocol` asset embedding and shows a blank screen if port 3000 is not running. Note that the NSIS installer packages the lightweight desktop shell only; `backend\.venv` (PyTorch/CUDA) and Ollama remain local prerequisites.
+> Always build the release binary with `scripts\build_release.ps1` or `npm run tauri -- build --no-bundle` (or pass `-IncludeNsis` to also build the NSIS installer) — running `cargo build --release` directly omits Tauri's `custom-protocol` asset embedding and shows a blank screen if port 3000 is not running.
 
 ### Option B — Web Studio (Browser Mode)
 ```powershell

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Cpu, Database, Flame, Radio } from "lucide-react";
 import { getDiagnostics } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { isTauriDesktop } from "@/lib/tauri";
 import { usePolling } from "@/lib/use-polling";
 
 export function TelemetryStrip() {
@@ -13,9 +14,10 @@ export function TelemetryStrip() {
   });
 
   if (error || !data) {
+    const offlineHref = error && isTauriDesktop() ? "/runtimes" : "/system";
     return (
       <Link
-        href="/system"
+        href={offlineHref}
         className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
           error
             ? "border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15"
