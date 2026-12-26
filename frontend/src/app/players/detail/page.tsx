@@ -96,24 +96,24 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
   const player = summary?.player ?? rawStats?.player;
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <section className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] pb-4">
         <Link
           href="/players"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 transition hover:text-zinc-100"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9ca8b8] transition-colors hover:text-slate-100"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Players
         </Link>
         {player ? (
           <Link
             href={`/chat?player_id=${encodeURIComponent(player.id)}`}
-            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300"
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400"
           >
             <Bot className="h-3.5 w-3.5" />
             Ask AI About {player.name}
           </Link>
         ) : null}
-      </div>
+      </section>
 
       {error ? (
         <ErrorBanner
@@ -131,28 +131,28 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
       ) : null}
 
       {loading && !player ? (
-        <p className="py-12 text-center text-xs text-zinc-400">Loading player...</p>
+        <p className="py-12 text-center text-xs text-[#9ca8b8]">Loading player...</p>
       ) : player ? (
         <>
-          <section className="liquid-glass rounded-3xl p-6">
+          <section className="tpr-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2.5">
-                  <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-2xl font-semibold tracking-tight text-slate-100">
                     {player.name}
                   </h1>
                   <ProvenanceBadge tag="measured" compact />
                 </div>
-                <p className="mt-1 text-xs text-zinc-400">
+                <p className="mt-1 text-xs text-[#9ca8b8]">
                   {player.position ?? "Position —"} · {player.nationality ?? "Nationality —"}
                   {player.shirt_number !== null ? ` · #${player.shirt_number}` : ""} · Source:{" "}
-                  <span className="font-mono">{player.source_name}</span>
+                  <span className="font-mono text-[#cbd5e1]">{player.source_name}</span>
                 </p>
               </div>
               {player.team_id ? (
                 <Link
                   href={teamHref(player.team_id)}
-                  className="rounded-full border border-white/[0.1] bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.1]"
+                  className="rounded-md border border-[#232b36] bg-[#161b22] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e]"
                 >
                   View Team →
                 </Link>
@@ -160,10 +160,10 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
             </div>
           </section>
 
-          <section className="liquid-glass rounded-3xl p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-sm font-semibold text-zinc-100">
+          <section className="tpr-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232b36] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold tracking-tight text-slate-100">
                   Scope-Isolated Computed Summary
                 </h2>
                 <ProvenanceBadge tag="computed" compact />
@@ -173,7 +173,7 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
                   e.preventDefault();
                   applyMinMinutes();
                 }}
-                className="flex items-center gap-2 text-xs text-zinc-400"
+                className="flex items-center gap-2 text-xs text-[#9ca8b8]"
               >
                 <label htmlFor="min-minutes-input">Per-90 min threshold:</label>
                 <input
@@ -185,49 +185,54 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
                   value={minMinutesDraft}
                   onChange={(e) => setMinMinutesDraft(e.target.value)}
                   onBlur={applyMinMinutes}
-                  className="liquid-input w-20 rounded-2xl px-2.5 py-1 font-mono text-zinc-100"
+                  className="tpr-input w-20 rounded-md px-2.5 py-1 font-mono text-xs"
                 />
               </form>
             </div>
 
             {!summary || summary.scopes.length === 0 ? (
-              <p className="text-xs text-zinc-400">No stat rows recorded for this player yet.</p>
+              <p className="px-5 py-5 text-xs text-[#9ca8b8]">
+                No stat rows recorded for this player yet.
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left font-mono text-xs tabular-nums">
-                  <thead className="border-b border-white/[0.07] font-sans text-[11px] font-medium uppercase text-zinc-400">
+                  <thead className="border-b border-[#232b36] bg-[#0d1015] font-sans text-[11px] font-semibold uppercase tracking-[0.06em] text-[#788496]">
                     <tr>
-                      <th className="py-2 pr-3">Scope</th>
-                      <th className="py-2 pr-3">League</th>
-                      <th className="py-2 px-2 text-right">Apps</th>
-                      <th className="py-2 px-2 text-right">Min</th>
-                      <th className="py-2 px-2 text-right">G</th>
-                      <th className="py-2 px-2 text-right">A</th>
-                      <th className="py-2 px-2 text-right">G/90</th>
-                      <th className="py-2 px-2 text-right">A/90</th>
-                      <th className="py-2 pl-2 text-right">YC/RC</th>
+                      <th className="py-2.5 pl-5 pr-3">Scope</th>
+                      <th className="py-2.5 pr-3">League</th>
+                      <th className="py-2.5 px-2 text-right">Apps</th>
+                      <th className="py-2.5 px-2 text-right">Min</th>
+                      <th className="py-2.5 px-2 text-right">G</th>
+                      <th className="py-2.5 px-2 text-right">A</th>
+                      <th className="py-2.5 px-2 text-right">G/90</th>
+                      <th className="py-2.5 px-2 text-right">A/90</th>
+                      <th className="py-2.5 pl-2 pr-5 text-right">YC/RC</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/[0.05] text-zinc-200">
+                  <tbody className="divide-y divide-[#232b36]/70 text-[#cbd5e1]">
                     {summary.scopes.map((sc) => (
-                      <tr key={`${sc.league_id}-${sc.scope_kind}-${sc.stat_scope_key}`}>
-                        <td className="py-2.5 pr-3">
-                          <span className="rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[10px] text-zinc-200">
+                      <tr
+                        key={`${sc.league_id}-${sc.scope_kind}-${sc.stat_scope_key}`}
+                        className="transition-colors duration-150 hover:bg-[#161b22]"
+                      >
+                        <td className="py-2.5 pl-5 pr-3">
+                          <span className="rounded-md border border-[#232b36] bg-[#161b22] px-2 py-0.5 text-[10.5px] text-slate-200">
                             {sc.scope_kind}
                           </span>
                           {sc.matches_sampled ? (
-                            <span className="ml-1.5 text-[10px] text-zinc-400">
+                            <span className="ml-1.5 text-[10.5px] text-[#788496]">
                               ({sc.matches_sampled}m)
                             </span>
                           ) : null}
                         </td>
-                        <td className="py-2.5 pr-3 text-zinc-400">{sc.league_id}</td>
+                        <td className="py-2.5 pr-3 text-[#9ca8b8]">{sc.league_id}</td>
                         <td className="py-2.5 px-2 text-right">{formatNumber(sc.appearances)}</td>
                         <td className="py-2.5 px-2 text-right">{formatNumber(sc.minutes)}</td>
-                        <td className="py-2.5 px-2 text-right text-emerald-300">
+                        <td className="py-2.5 px-2 text-right text-emerald-400">
                           {formatNumber(sc.goals)}
                         </td>
-                        <td className="py-2.5 px-2 text-right text-zinc-100">
+                        <td className="py-2.5 px-2 text-right text-slate-100">
                           {formatNumber(sc.assists)}
                         </td>
                         <td className="py-2.5 px-2 text-right">
@@ -236,7 +241,7 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
                         <td className="py-2.5 px-2 text-right">
                           {formatNumber(sc.assists_per_90, 2)}
                         </td>
-                        <td className="py-2.5 pl-2 text-right text-zinc-400">
+                        <td className="py-2.5 pl-2 pr-5 text-right text-[#9ca8b8]">
                           {formatNumber(sc.yellow_cards)} / {formatNumber(sc.red_cards)}
                         </td>
                       </tr>
@@ -248,36 +253,39 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
           </section>
 
           {rawStats && rawStats.stats.length > 0 ? (
-            <section className="liquid-glass rounded-3xl p-6 space-y-4">
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-sm font-semibold text-zinc-100">
+            <section className="tpr-panel overflow-hidden">
+              <div className="flex items-center gap-2 border-b border-[#232b36] px-5 py-3.5">
+                <h2 className="text-sm font-semibold tracking-tight text-slate-100">
                   Raw Upstream Stat Rows ({rawStats.stats.length})
                 </h2>
                 <ProvenanceBadge tag="measured" compact />
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left font-mono text-xs tabular-nums">
-                  <thead className="border-b border-white/[0.07] font-sans text-[11px] font-medium uppercase text-zinc-400">
+                  <thead className="border-b border-[#232b36] bg-[#0d1015] font-sans text-[11px] font-semibold uppercase tracking-[0.06em] text-[#788496]">
                     <tr>
-                      <th className="py-2 pr-3">Scope Key</th>
-                      <th className="py-2 px-2 text-right">Apps</th>
-                      <th className="py-2 px-2 text-right">Starts</th>
-                      <th className="py-2 px-2 text-right">Min</th>
-                      <th className="py-2 px-2 text-right">Goals</th>
-                      <th className="py-2 px-2 text-right">Assists</th>
-                      <th className="py-2 pl-2 text-right">Cards</th>
+                      <th className="py-2.5 pl-5 pr-3">Scope Key</th>
+                      <th className="py-2.5 px-2 text-right">Apps</th>
+                      <th className="py-2.5 px-2 text-right">Starts</th>
+                      <th className="py-2.5 px-2 text-right">Min</th>
+                      <th className="py-2.5 px-2 text-right">Goals</th>
+                      <th className="py-2.5 px-2 text-right">Assists</th>
+                      <th className="py-2.5 pl-2 pr-5 text-right">Cards</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/[0.05] text-zinc-300">
+                  <tbody className="divide-y divide-[#232b36]/70 text-[#cbd5e1]">
                     {rawStats.stats.slice(0, 30).map((row) => (
-                      <tr key={`${row.league_id}-${row.stat_scope}-${row.team_id ?? "none"}`}>
-                        <td className="py-2 pr-3 text-zinc-400">{row.stat_scope}</td>
+                      <tr
+                        key={`${row.league_id}-${row.stat_scope}-${row.team_id ?? "none"}`}
+                        className="transition-colors duration-150 hover:bg-[#161b22]"
+                      >
+                        <td className="py-2 pl-5 pr-3 text-[#9ca8b8]">{row.stat_scope}</td>
                         <td className="py-2 px-2 text-right">{formatNumber(row.appearances)}</td>
                         <td className="py-2 px-2 text-right">{formatNumber(row.starts)}</td>
                         <td className="py-2 px-2 text-right">{formatNumber(row.minutes)}</td>
                         <td className="py-2 px-2 text-right">{formatNumber(row.goals)}</td>
                         <td className="py-2 px-2 text-right">{formatNumber(row.assists)}</td>
-                        <td className="py-2 pl-2 text-right">
+                        <td className="py-2 pl-2 pr-5 text-right">
                           {formatNumber(row.yellow_cards)}/{formatNumber(row.red_cards)}
                         </td>
                       </tr>
@@ -303,9 +311,7 @@ export default function PlayerDetailPage() {
   return (
     <Suspense
       fallback={
-        <div className="liquid-glass rounded-3xl p-10 text-center text-xs text-zinc-400">
-          Loading player...
-        </div>
+        <div className="tpr-panel p-10 text-center text-xs text-[#9ca8b8]">Loading player...</div>
       }
     >
       <PlayerDetailInner />

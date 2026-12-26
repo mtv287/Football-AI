@@ -11,6 +11,7 @@ import {
   FileText,
   Film,
   Flame,
+  Radio,
   RefreshCw,
   Trophy,
 } from "lucide-react";
@@ -28,7 +29,6 @@ import { useI18n } from "@/lib/i18n";
 import { usePolling } from "@/lib/use-polling";
 import { DetailsDrawer } from "@/components/ui/DetailsDrawer";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { MetricCard } from "@/components/ui/MetricCard";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
@@ -52,12 +52,63 @@ export default function CommandCenterPage() {
   const gpu = data?.diagnostics.gpu.devices[0];
   const vramPct = gpu ? (gpu.vram_used_mb / Math.max(1, gpu.vram_total_mb)) * 100 : 0;
 
-  const quickLaunchCards = [
+  const metricCells = [
+    {
+      label: t.home.kpiVram,
+      value: gpu ? `${gpu.vram_used_mb.toLocaleString("en-US")} MiB` : t.home.kpiVramUnavailable,
+      subtext: gpu
+        ? `${gpu.name} · ${gpu.vram_total_mb.toLocaleString("en-US")} MiB · ${gpu.utilization_percent}% · ${gpu.temperature_c ?? "—"}°C`
+        : data?.diagnostics.gpu.error ?? t.home.kpiVramWaiting,
+      icon: Cpu,
+    },
+    {
+      label: t.home.kpiLlm,
+      value: data
+        ? data.diagnostics.ollama.reachable
+          ? data.diagnostics.ollama.configured_model
+          : t.home.kpiLlmOffline
+        : "—",
+      subtext: data?.diagnostics.ollama.reachable
+        ? `v${data.diagnostics.ollama.version ?? "?"} · ${data.diagnostics.ollama.running_models.length} loaded · ${data.diagnostics.queues.llm.active}/${data.diagnostics.queues.llm.max_concurrent}`
+        : t.home.kpiLlmHint,
+      icon: Flame,
+    },
+    {
+      label: t.home.kpiRag,
+      value: data ? data.diagnostics.intelligence.rag_documents.toLocaleString("en-US") : "—",
+      subtext: data
+        ? `${data.diagnostics.intelligence.rag_embeddings.toLocaleString("en-US")} vectors · ${data.diagnostics.intelligence.embedding.backend}`
+        : t.home.kpiRagHint,
+      icon: Database,
+    },
+    {
+      label: t.home.kpiCorpus,
+      value: data
+        ? `${data.leagues.pagination.total} ${
+            data.leagues.pagination.total === 1
+              ? t.home.kpiLeagueSingular
+              : t.home.kpiLeaguePlural
+          }`
+        : "—",
+      subtext: data
+        ? `${data.reports.pagination.total} ${t.home.reportsWord} · ${data.videos.length} ${t.home.recentClipsWord} · ${data.jobs.length} ${t.home.recentJobsWord}`
+        : t.home.kpiCorpusHint,
+      icon: Trophy,
+    },
+  ] as const;
+
+  const workspaceDock = [
     {
       href: "/videos",
       title: t.home.cardVideosTitle,
       desc: t.home.cardVideosDesc,
       icon: Film,
+    },
+    {
+      href: "/live",
+      title: t.nav.live,
+      desc: t.live.subtitle,
+      icon: Radio,
     },
     {
       href: "/football",
@@ -80,38 +131,40 @@ export default function CommandCenterPage() {
   ] as const;
 
   return (
-    <div className="space-y-9">
-      {/* Minimal Canvas Hero */}
-      <section className="flex flex-col justify-between gap-5 pt-1 lg:flex-row lg:items-end">
+    <div className="space-y-6">
+      {/* Editorial Canvas Header */}
+      <section className="flex flex-col justify-between gap-4 border-b border-[#232b36] pb-5 lg:flex-row lg:items-end">
         <div className="min-w-0">
-          <h1 className="text-3xl font-semibold tracking-tight text-zinc-50 sm:text-[34px]">
+          <div className="flex items-center gap-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+            <span className="tpr-kicker">{t.brand.studioLabel}</span>
+          </div>
+          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
             {t.home.title}
           </h1>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            {t.home.subtitle}
-          </p>
+          <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.home.subtitle}</p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void refresh(true)}
-            className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.08] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22] motion-reduce:transition-none"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+              className={`h-3.5 w-3.5 text-[#788496] ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
             />
             {t.common.refresh}
           </button>
           <Link
             href="/chat"
-            className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] px-4 py-2 text-xs font-medium text-zinc-100 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.1] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] motion-reduce:transition-none"
           >
-            <Bot className="h-3.5 w-3.5 text-emerald-300" />
+            <Bot className="h-3.5 w-3.5 text-emerald-400" />
             {t.home.ctaChat}
           </Link>
           <Link
             href="/videos"
-            className="inline-flex items-center gap-2 rounded-full bg-emerald-400 px-4.5 py-2 text-xs font-semibold text-zinc-950 shadow-[0_0_24px_-4px_rgba(52,211,153,0.45)] transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 motion-reduce:transition-none"
           >
             <Film className="h-3.5 w-3.5" />
             {t.home.ctaUpload}
@@ -127,246 +180,220 @@ export default function CommandCenterPage() {
         />
       ) : null}
 
-      {/* Top KPI Row */}
-      <section className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard
-          label={t.home.kpiVram}
-          value={gpu ? `${gpu.vram_used_mb.toLocaleString("en-US")} MiB` : t.home.kpiVramUnavailable}
-          subtext={
-            gpu
-              ? `${gpu.name} · ${gpu.vram_total_mb.toLocaleString("en-US")} MiB · ${gpu.utilization_percent}% · ${gpu.temperature_c ?? "—"}°C`
-              : data?.diagnostics.gpu.error ?? t.home.kpiVramWaiting
-          }
-          icon={<Cpu className="h-4 w-4" />}
-        />
-        <MetricCard
-          label={t.home.kpiLlm}
-          value={
-            data
-              ? data.diagnostics.ollama.reachable
-                ? data.diagnostics.ollama.configured_model
-                : t.home.kpiLlmOffline
-              : "—"
-          }
-          subtext={
-            data?.diagnostics.ollama.reachable
-              ? `v${data.diagnostics.ollama.version ?? "?"} · ${data.diagnostics.ollama.running_models.length} loaded · ${data.diagnostics.queues.llm.active}/${data.diagnostics.queues.llm.max_concurrent}`
-              : t.home.kpiLlmHint
-          }
-          icon={<Flame className="h-4 w-4" />}
-        />
-        <MetricCard
-          label={t.home.kpiRag}
-          value={data ? data.diagnostics.intelligence.rag_documents.toLocaleString("en-US") : "—"}
-          subtext={
-            data
-              ? `${data.diagnostics.intelligence.rag_embeddings.toLocaleString("en-US")} vectors · ${data.diagnostics.intelligence.embedding.backend}`
-              : t.home.kpiRagHint
-          }
-          icon={<Database className="h-4 w-4" />}
-        />
-        <MetricCard
-          label={t.home.kpiCorpus}
-          value={
-            data
-              ? `${data.leagues.pagination.total} ${
-                  data.leagues.pagination.total === 1
-                    ? t.home.kpiLeagueSingular
-                    : t.home.kpiLeaguePlural
-                }`
-              : "—"
-          }
-          subtext={
-            data
-              ? `${data.reports.pagination.total} ${t.home.reportsWord} · ${data.videos.length} ${t.home.recentClipsWord} · ${data.jobs.length} ${t.home.recentJobsWord}`
-              : t.home.kpiCorpusHint
-          }
-          icon={<Trophy className="h-4 w-4" />}
-        />
-      </section>
-
-      {/* GPU VRAM Memory Envelope */}
-      <section className="liquid-glass liquid-glass-hover rounded-3xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold tracking-tight text-zinc-100">
-              {gpu ? `${gpu.name} · ${t.home.envelopeTitleSuffix}` : t.home.envelopeFallback}
-            </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              {t.home.envelopeSummary} ({data?.diagnostics.queues.gpu.active ?? 0}/
-              {data?.diagnostics.queues.gpu.max_concurrent ?? 1})
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <DetailsDrawer>
-              <p>{t.home.envelopeDetails}</p>
-            </DetailsDrawer>
-            <Link
-              href="/system"
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.05] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-all duration-200 hover:bg-white/[0.09] hover:text-white active:scale-[0.98] motion-reduce:active:scale-100"
-            >
-              {t.home.fullTelemetry} <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-        </div>
-        <div className="mt-5 space-y-2.5">
-          <ProgressBar
-            value={vramPct}
-            tone={vramPct > 85 ? "rose" : "emerald"}
-            label="GPU VRAM usage"
-          />
-          <div className="flex flex-wrap justify-between gap-2 text-xs text-zinc-400 tabular-nums">
-            <span>
-              {t.home.used}:{" "}
-              {gpu ? `${gpu.vram_used_mb.toLocaleString("en-US")} MiB (${Math.round(vramPct)}%)` : "—"}
-            </span>
-            <span>
-              {t.home.free}: {gpu ? `${gpu.vram_free_mb.toLocaleString("en-US")} MiB` : "—"}
-            </span>
-            <span>
-              {t.home.hostRam}:{" "}
-              {data
-                ? `${data.diagnostics.system.ram_used_mb.toLocaleString("en-US")} / ${data.diagnostics.system.ram_total_mb.toLocaleString("en-US")} MiB (${data.diagnostics.system.ram_percent.toFixed(0)}%)`
-                : "—"}
-            </span>
-          </div>
+      {/* Unified 4-Cell Key Metrics Instrument Strip */}
+      <section className="tpr-panel overflow-hidden">
+        <div className="grid divide-y divide-[#232b36] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x sm:[&>*:nth-child(odd)]:border-r sm:[&>*:nth-child(n+3)]:border-t lg:[&>*:nth-child(odd)]:border-r-0 lg:[&>*:nth-child(n+3)]:border-t-0">
+          {metricCells.map((cell) => {
+            const Icon = cell.icon;
+            return (
+              <div key={cell.label} className="min-w-0 p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="tpr-kicker">{cell.label}</span>
+                  <Icon className="h-3.5 w-3.5 shrink-0 text-[#788496]" aria-hidden="true" />
+                </div>
+                <p className="mt-2 min-w-0 break-words font-mono text-2xl font-semibold tracking-tight text-slate-100 tabular-nums">
+                  {cell.value}
+                </p>
+                <p className="mt-1.5 text-[11.5px] leading-snug text-[#9ca8b8]">{cell.subtext}</p>
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      {/* Quick Launch Studio Modules */}
-      <section className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-        {quickLaunchCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <Link
-              key={card.href}
-              href={card.href}
-              className="liquid-glass liquid-glass-hover group flex flex-col justify-between rounded-3xl p-6 active:scale-[0.99] motion-reduce:active:scale-100"
-            >
+      {/* Asymmetric 12-Column Operations Desk */}
+      <section className="grid gap-5 lg:grid-cols-12">
+        {/* Primary Column — Hardware Envelope & Live Activity Ledger */}
+        <div className="space-y-5 lg:col-span-8">
+          {/* GPU VRAM Memory Envelope */}
+          <div className="tpr-panel p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.05] text-zinc-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] transition-colors group-hover:bg-white/[0.09] group-hover:text-emerald-300">
-                  <Icon className="h-4.5 w-4.5" />
-                </div>
-                <h2 className="mt-4 text-[15px] font-semibold tracking-tight text-zinc-100">
-                  {card.title}
+                <h2 className="text-sm font-semibold tracking-tight text-slate-100">
+                  {gpu ? `${gpu.name} · ${t.home.envelopeTitleSuffix}` : t.home.envelopeFallback}
                 </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">{card.desc}</p>
+                <p className="mt-0.5 text-xs text-[#9ca8b8]">
+                  {t.home.envelopeSummary} ({data?.diagnostics.queues.gpu.active ?? 0}/
+                  {data?.diagnostics.queues.gpu.max_concurrent ?? 1})
+                </p>
               </div>
-              <span className="mt-6 inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 transition-colors group-hover:text-emerald-300">
-                {t.common.openWorkspace}{" "}
-                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
-              </span>
-            </Link>
-          );
-        })}
-      </section>
-
-      {/* Live Activity Feeds */}
-      <section className="grid gap-6 lg:grid-cols-2">
-        {/* Recent CV Jobs */}
-        <div className="liquid-glass rounded-3xl p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold tracking-tight text-zinc-100">
-              {t.home.recentJobs}
-            </h2>
-            <Link
-              href="/videos"
-              className="text-xs font-medium text-zinc-400 transition hover:text-zinc-100"
-            >
-              {t.common.viewAll}
-            </Link>
-          </div>
-          {!data || data.jobs.length === 0 ? (
-            <p className="mt-5 text-xs leading-relaxed text-zinc-400">
-              {t.home.noJobs}
-            </p>
-          ) : (
-            <div className="mt-4 space-y-1.5">
-              {data.jobs.map((job) => (
+              <div className="flex flex-wrap items-center gap-2">
+                <DetailsDrawer>
+                  <p>{t.home.envelopeDetails}</p>
+                </DetailsDrawer>
                 <Link
-                  key={job.id}
-                  href={jobHref(job.id)}
-                  className="-mx-2.5 flex items-center justify-between gap-3 rounded-2xl px-3 py-2.5 text-xs transition-all duration-200 hover:bg-white/[0.05]"
+                  href="/system"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] hover:text-white"
                 >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-zinc-100">
-                      Job {job.id.slice(0, 8)}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
-                      {job.stage} · {job.frames_processed}/{job.frames_total || "?"} {t.home.framesWord} ·{" "}
-                      {formatDateTime(job.created_at)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
-                    <span className="text-[11px] text-zinc-400 tabular-nums">
-                      {formatPercent(job.progress, 0)}
-                    </span>
-                    <StatusBadge status={job.status} />
-                  </div>
+                  {t.home.fullTelemetry} <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Recent Sync Runs & Videos */}
-        <div className="liquid-glass rounded-3xl p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold tracking-tight text-zinc-100">
-              {t.home.recentSyncs}
-            </h2>
-            <Link
-              href="/football"
-              className="text-xs font-medium text-zinc-400 transition hover:text-zinc-100"
-            >
-              {t.home.manageSources}
-            </Link>
-          </div>
-          {!data || data.syncRuns.length === 0 ? (
-            <p className="mt-5 text-xs leading-relaxed text-zinc-400">
-              {t.home.noSyncs}
-            </p>
-          ) : (
-            <div className="mt-4 space-y-1.5">
-              {data.syncRuns.map((run) => (
-                <div
-                  key={run.id}
-                  className="-mx-2.5 flex items-center justify-between gap-3 rounded-2xl px-3 py-2.5 text-xs transition-all duration-200 hover:bg-white/[0.04]"
-                >
-                  <div className="min-w-0">
-                    <p className="font-medium text-zinc-100">{run.source_name}</p>
-                    <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
-                      {run.records_upserted.toLocaleString("en-US")} {t.home.recordsWord} ·{" "}
-                      {formatDateTime(run.created_at)}
-                    </p>
-                  </div>
-                  <StatusBadge status={run.status} />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {data && data.videos.length > 0 ? (
-            <div className="mt-6 border-t border-white/[0.06] pt-5">
-              <h3 className="text-xs font-medium text-zinc-400">
-                {t.home.latestClips}
-              </h3>
-              <div className="mt-3 space-y-2">
-                {data.videos.slice(0, 3).map((v) => (
-                  <div
-                    key={v.id}
-                    className="flex items-center justify-between gap-3 text-xs text-zinc-200"
-                  >
-                    <span className="truncate font-medium">{v.original_name}</span>
-                    <span className="shrink-0 text-[11px] text-zinc-400 tabular-nums">
-                      {v.width}×{v.height} · {formatDuration(v.duration_s)}
-                    </span>
-                  </div>
-                ))}
               </div>
             </div>
-          ) : null}
+            <div className="mt-4 space-y-2.5">
+              <ProgressBar
+                value={vramPct}
+                tone={vramPct > 85 ? "rose" : "emerald"}
+                label="GPU VRAM usage"
+              />
+              <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 font-mono text-[11.5px] text-[#9ca8b8] tabular-nums">
+                <span>
+                  {t.home.used}:{" "}
+                  {gpu ? `${gpu.vram_used_mb.toLocaleString("en-US")} MiB (${Math.round(vramPct)}%)` : "—"}
+                </span>
+                <span>
+                  {t.home.free}: {gpu ? `${gpu.vram_free_mb.toLocaleString("en-US")} MiB` : "—"}
+                </span>
+                <span>
+                  {t.home.hostRam}:{" "}
+                  {data
+                    ? `${data.diagnostics.system.ram_used_mb.toLocaleString("en-US")} / ${data.diagnostics.system.ram_total_mb.toLocaleString("en-US")} MiB (${data.diagnostics.system.ram_percent.toFixed(0)}%)`
+                    : "—"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Split Activity Ledger */}
+          <div className="grid gap-5 md:grid-cols-2">
+            {/* Recent CV Jobs */}
+            <div className="tpr-panel overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#232b36] px-5 py-3.5">
+                <h2 className="text-[13px] font-semibold tracking-tight text-slate-100">
+                  {t.home.recentJobs}
+                </h2>
+                <Link
+                  href="/videos"
+                  className="text-xs font-medium text-[#9ca8b8] transition-colors hover:text-slate-100"
+                >
+                  {t.common.viewAll}
+                </Link>
+              </div>
+              {!data || data.jobs.length === 0 ? (
+                <p className="px-5 py-5 text-xs leading-relaxed text-[#9ca8b8]">{t.home.noJobs}</p>
+              ) : (
+                <div className="divide-y divide-[#232b36]/70">
+                  {data.jobs.map((job) => (
+                    <Link
+                      key={job.id}
+                      href={jobHref(job.id)}
+                      className="flex items-center justify-between gap-3 px-5 py-3 text-xs transition-colors duration-150 hover:bg-[#161b22]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-mono font-medium text-slate-100">
+                          Job {job.id.slice(0, 8)}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-[#9ca8b8] tabular-nums">
+                          {job.stage} · {job.frames_processed}/{job.frames_total || "?"}{" "}
+                          {t.home.framesWord} · {formatDateTime(job.created_at)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono text-[11px] text-[#9ca8b8] tabular-nums">
+                          {formatPercent(job.progress, 0)}
+                        </span>
+                        <StatusBadge status={job.status} />
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Recent Sync Runs & Latest Clips */}
+            <div className="tpr-panel overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#232b36] px-5 py-3.5">
+                <h2 className="text-[13px] font-semibold tracking-tight text-slate-100">
+                  {t.home.recentSyncs}
+                </h2>
+                <Link
+                  href="/football"
+                  className="text-xs font-medium text-[#9ca8b8] transition-colors hover:text-slate-100"
+                >
+                  {t.home.manageSources}
+                </Link>
+              </div>
+              {!data || data.syncRuns.length === 0 ? (
+                <p className="px-5 py-5 text-xs leading-relaxed text-[#9ca8b8]">
+                  {t.home.noSyncs}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#232b36]/70">
+                  {data.syncRuns.map((run) => (
+                    <div
+                      key={run.id}
+                      className="flex items-center justify-between gap-3 px-5 py-3 text-xs transition-colors duration-150 hover:bg-[#161b22]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-slate-100">{run.source_name}</p>
+                        <p className="mt-0.5 truncate text-[11px] text-[#9ca8b8] tabular-nums">
+                          {run.records_upserted.toLocaleString("en-US")} {t.home.recordsWord} ·{" "}
+                          {formatDateTime(run.created_at)}
+                        </p>
+                      </div>
+                      <StatusBadge status={run.status} />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {data && data.videos.length > 0 ? (
+                <div className="border-t border-[#232b36] px-5 py-3.5">
+                  <h3 className="tpr-kicker">{t.home.latestClips}</h3>
+                  <div className="mt-2.5 space-y-2">
+                    {data.videos.slice(0, 3).map((v) => (
+                      <div
+                        key={v.id}
+                        className="flex items-center justify-between gap-3 text-xs text-slate-200"
+                      >
+                        <span className="truncate font-medium">{v.original_name}</span>
+                        <span className="shrink-0 font-mono text-[11px] text-[#9ca8b8] tabular-nums">
+                          {v.width}×{v.height} · {formatDuration(v.duration_s)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
         </div>
+
+        {/* Secondary Column — Workspace Launch Dock */}
+        <aside className="lg:col-span-4">
+          <div className="tpr-panel overflow-hidden">
+            <div className="border-b border-[#232b36] px-5 py-3.5">
+              <h2 className="tpr-kicker">{t.common.openWorkspace}</h2>
+            </div>
+            <div className="divide-y divide-[#232b36]">
+              {workspaceDock.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="group flex items-start gap-3.5 px-5 py-4 transition-colors duration-150 hover:bg-[#161b22] motion-reduce:transition-none"
+                  >
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-[#9ca8b8] transition-colors duration-150 group-hover:border-[#303b4a] group-hover:text-emerald-400">
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-[13.5px] font-semibold tracking-tight text-slate-100">
+                          {item.title}
+                        </p>
+                        <ArrowRight
+                          className="h-3.5 w-3.5 shrink-0 text-[#788496] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-emerald-400 motion-reduce:transition-none"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-0.5 text-xs leading-relaxed text-[#9ca8b8]">{item.desc}</p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
       </section>
     </div>
   );

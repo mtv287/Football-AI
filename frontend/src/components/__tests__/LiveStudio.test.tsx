@@ -233,7 +233,7 @@ describe("LiveStudioPage", () => {
     // Keyboard arrow navigation back to File Replay & adjust sampling controls
     webcamTab.focus();
     await user.keyboard("{ArrowLeft}");
-    await user.selectOptions(screen.getByLabelText(/Sample FPS/i), "4");
+    await user.selectOptions(screen.getByLabelText(/Sample FPS/i), "15");
     await user.selectOptions(screen.getByLabelText(/Inference Size/i), "960");
     await user.selectOptions(screen.getByLabelText(/Rolling Window/i), "30");
     await user.click(screen.getByLabelText(/Loop replay/i));
@@ -248,7 +248,7 @@ describe("LiveStudioPage", () => {
 
     await waitFor(() => {
       expect(api.startLiveSession).toHaveBeenCalledWith(
-        expect.objectContaining({ source_type: "file_replay", sample_fps: 4, imgsz: 960, window_s: 30 }),
+        expect.objectContaining({ source_type: "file_replay", sample_fps: 15, imgsz: 960, window_s: 30 }),
       );
     });
 
@@ -265,6 +265,7 @@ describe("LiveStudioPage", () => {
     const team0Tab = screen.getByRole("tab", { name: /Team 0/i });
     await user.click(team0Tab);
     await waitFor(() => expect(api.getLiveHeatmapJson).toHaveBeenCalledWith("team_0", expect.anything()));
+    team0Tab.focus();
     await user.keyboard("{ArrowRight}");
     await waitFor(() => expect(api.getLiveHeatmapJson).toHaveBeenCalledWith("team_1", expect.anything()));
 

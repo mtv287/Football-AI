@@ -16,14 +16,14 @@ export function TelemetryStrip() {
     return (
       <Link
         href="/system"
-        className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium backdrop-blur-2xl transition-all duration-200 ${
+        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
           error
-            ? "border-rose-400/25 bg-rose-500/10 text-rose-200 hover:bg-rose-500/15"
-            : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.07]"
+            ? "border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15"
+            : "border-[#232b36] bg-[#101318] text-[#9ca8b8] hover:border-[#303b4a] hover:bg-[#161b22]"
         }`}
       >
         <span
-          className={`h-1.5 w-1.5 rounded-full ${error ? "bg-rose-400" : "bg-zinc-400"}`}
+          className={`h-1.5 w-1.5 rounded-full ${error ? "bg-rose-400" : "bg-[#788496]"}`}
         />
         {error ? t.telemetry.apiOffline : t.telemetry.connecting}
       </Link>
@@ -38,22 +38,22 @@ export function TelemetryStrip() {
     data.queues.gpu.active + data.queues.llm.active + data.queues.football_sync.active;
 
   const pillClass =
-    "inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-zinc-300 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.07]";
+    "inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-2.5 py-1 text-[#cbd5e1] transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]";
 
   return (
     <Link
       href="/system"
-      className="flex flex-wrap items-center gap-2 text-[11px] font-medium"
+      className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium"
       title={t.system.title}
     >
       <span className={pillClass}>
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
         {t.telemetry.apiLocal}
       </span>
 
       {primaryGpu ? (
-        <span className={`${pillClass} tabular-nums`}>
-          <Cpu className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+        <span className={`${pillClass} font-mono tabular-nums`}>
+          <Cpu className="h-3 w-3 text-[#788496]" aria-hidden="true" />
           VRAM {primaryGpu.vram_used_mb}/{primaryGpu.vram_total_mb} MiB ({vramPct}%)
         </span>
       ) : null}
@@ -62,34 +62,34 @@ export function TelemetryStrip() {
         className={
           data.ollama.reachable
             ? pillClass
-            : "inline-flex items-center gap-1.5 rounded-full border border-rose-400/20 bg-rose-500/10 px-3 py-1 text-rose-200 backdrop-blur-2xl transition-all duration-200 hover:bg-rose-500/15"
+            : "inline-flex items-center gap-1.5 rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-rose-300 transition-colors duration-150 hover:bg-rose-500/15"
         }
       >
         <Flame
-          className={`h-3.5 w-3.5 ${data.ollama.reachable ? "text-zinc-400" : "text-rose-400"}`}
+          className={`h-3 w-3 ${data.ollama.reachable ? "text-[#788496]" : "text-rose-400"}`}
           aria-hidden="true"
         />
         {data.ollama.reachable ? data.ollama.configured_model : t.telemetry.ollamaOffline}
       </span>
 
-      <span className={`hidden tabular-nums xl:inline-flex ${pillClass}`}>
-        <Database className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+      <span className={`hidden font-mono tabular-nums xl:inline-flex ${pillClass}`}>
+        <Database className="h-3 w-3 text-[#788496]" aria-hidden="true" />
         RAG {data.intelligence.rag_documents} {t.telemetry.docs}
       </span>
 
       {data.live?.active ? (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/15 px-3 py-1 text-emerald-200 tabular-nums">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-emerald-300 tabular-nums">
           <Radio
-            className="h-3.5 w-3.5 animate-pulse text-emerald-300 motion-reduce:animate-none"
+            className="h-3 w-3 animate-pulse text-emerald-400 motion-reduce:animate-none"
             aria-hidden="true"
           />
           {t.telemetry.liveBadge}
           {data.live.effective_fps != null ? ` ${data.live.effective_fps.toFixed(1)} fps` : ""}
         </span>
       ) : activeJobs > 0 ? (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-emerald-200">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-300">
           <Radio
-            className="h-3.5 w-3.5 animate-pulse text-emerald-300 motion-reduce:animate-none"
+            className="h-3 w-3 animate-pulse text-emerald-400 motion-reduce:animate-none"
             aria-hidden="true"
           />
           {activeJobs} {t.telemetry.active}

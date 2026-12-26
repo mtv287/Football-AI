@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     rag_auto_index_on_sync: bool = True
 
     # Live Stream Ingestion & Real-Time Sampled Analysis (Phase 6)
-    live_default_sample_fps: float = Field(default=3.0, ge=1.0, le=5.0, allow_inf_nan=False)
+    live_default_sample_fps: float = Field(default=5.0, ge=1.0, le=30.0, allow_inf_nan=False)
     live_default_imgsz: int = Field(default=640, ge=320, le=1280)
     live_default_window_s: float = Field(default=60.0, ge=15.0, le=300.0, allow_inf_nan=False)
     live_preview_width: int = Field(default=640, ge=320, le=960)

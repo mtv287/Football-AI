@@ -113,38 +113,41 @@ export default function ReportsAndSearchPage() {
   };
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-6">
+      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">
+          <span className="tpr-kicker">{t.nav.reports}</span>
+          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
             {t.reports.title}
           </h1>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            {t.reports.subtitle}
-          </p>
+          <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.reports.subtitle}</p>
         </div>
         <button
           type="button"
           onClick={() => void loadReports(pagination.offset)}
-          className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.08] active:scale-[0.98] motion-reduce:active:scale-100"
+          className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]"
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+            className={`h-3.5 w-3.5 text-[#788496] ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
           />
           {t.common.refresh}
         </button>
-      </div>
+      </section>
 
-      {/* Spacious Liquid Glass Report Creation Strip */}
-      <section className="liquid-glass rounded-3xl p-6 space-y-4">
-        <h2 className="text-sm font-semibold text-zinc-100">{t.reports.createTitle}</h2>
-        <form onSubmit={handleCreate} className="grid gap-4 text-xs md:grid-cols-3">
+      {/* Report Creation Strip */}
+      <section className="tpr-panel overflow-hidden">
+        <div className="border-b border-[#232b36] px-5 py-3.5">
+          <h2 className="text-sm font-semibold tracking-tight text-slate-100">
+            {t.reports.createTitle}
+          </h2>
+        </div>
+        <form onSubmit={handleCreate} className="grid gap-4 p-5 text-xs md:grid-cols-3">
           <label className="block space-y-1.5">
-            <span className="font-medium text-zinc-400">{t.reports.matchLabel}</span>
+            <span className="tpr-kicker block">{t.reports.matchLabel}</span>
             <select
               value={matchId}
               onChange={(e) => setMatchId(e.target.value)}
-              className="liquid-input w-full rounded-2xl px-3.5 py-2.5 text-zinc-100"
+              className="tpr-input w-full rounded-md px-3 py-2"
             >
               <option value="">— {t.reports.noneOption} —</option>
               {matches.map((m) => (
@@ -157,11 +160,11 @@ export default function ReportsAndSearchPage() {
           </label>
 
           <label className="block space-y-1.5">
-            <span className="font-medium text-zinc-400">{t.reports.jobLabel}</span>
+            <span className="tpr-kicker block">{t.reports.jobLabel}</span>
             <select
               value={jobId}
               onChange={(e) => setJobId(e.target.value)}
-              className="liquid-input w-full rounded-2xl px-3.5 py-2.5 font-mono text-zinc-100"
+              className="tpr-input w-full rounded-md px-3 py-2 font-mono"
             >
               <option value="">— {t.reports.noneOption} —</option>
               {jobs.map((j) => (
@@ -173,21 +176,21 @@ export default function ReportsAndSearchPage() {
           </label>
 
           <div className="flex flex-col justify-end gap-2.5">
-            <label className="flex items-center gap-2 text-xs text-zinc-300">
+            <label className="flex items-center gap-2 text-xs text-slate-200">
               <input
                 type="checkbox"
                 checked={includeNarrative}
                 onChange={(e) => setIncludeNarrative(e.target.checked)}
-                className="h-3.5 w-3.5 accent-emerald-400"
+                className="h-3.5 w-3.5 accent-emerald-500"
               />
               {t.reports.draftAiImmediately}
             </label>
             <button
               type="submit"
               disabled={creating || (!matchId && !jobId)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-400 px-5 py-2.5 font-semibold text-zinc-950 shadow-[0_0_24px_-4px_rgba(52,211,153,0.45)] transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:active:scale-100"
+              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-emerald-500 px-4 py-2 font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               {creating ? t.reports.creatingBtn : t.reports.createBtn}
             </button>
           </div>
@@ -206,10 +209,13 @@ export default function ReportsAndSearchPage() {
 
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            {t.reports.persistedTitle} ({pagination.total})
+          <h2 className="text-sm font-semibold tracking-tight text-slate-100">
+            {t.reports.persistedTitle}{" "}
+            <span className="font-mono text-xs font-normal text-[#788496]">
+              ({pagination.total})
+            </span>
           </h2>
-          <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-1 text-xs backdrop-blur-2xl">
+          <div className="inline-flex rounded-md border border-[#232b36] bg-[#0d1015] p-0.5 text-xs">
             {(
               [
                 { value: "", label: t.reports.filterAll },
@@ -222,10 +228,10 @@ export default function ReportsAndSearchPage() {
                 key={opt.value || "all"}
                 type="button"
                 onClick={() => setTypeFilter(opt.value)}
-                className={`rounded-full px-3 py-1 font-medium transition-all duration-200 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                className={`rounded-[5px] px-2.5 py-1 font-medium transition-colors duration-150 ${
                   typeFilter === opt.value
-                    ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    ? "bg-[#1d242e] text-slate-100"
+                    : "text-[#788496] hover:text-slate-200"
                 }`}
               >
                 {opt.label}

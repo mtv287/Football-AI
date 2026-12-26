@@ -15,7 +15,7 @@ export function LanguageSwitcher() {
     <div
       role="group"
       aria-label={t.nav.languageLabel}
-      className="inline-flex items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.04] p-0.5 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]"
+      className="inline-flex items-center gap-0.5 rounded-md border border-[#232b36] bg-[#101318] p-0.5"
     >
       {SUPPORTED_LOCALES.map((code) => {
         const active = locale === code;
@@ -25,10 +25,10 @@ export function LanguageSwitcher() {
             type="button"
             aria-pressed={active}
             onClick={() => setLocale(code)}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide transition-all duration-200 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
+            className={`rounded-[5px] px-2 py-0.5 text-[11px] font-semibold tracking-wider transition-colors duration-150 motion-reduce:transition-none ${
               active
-                ? "bg-white/[0.15] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)]"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-[#1d242e] text-slate-100"
+                : "text-[#788496] hover:text-slate-200"
             }`}
           >
             {LABELS[code]}

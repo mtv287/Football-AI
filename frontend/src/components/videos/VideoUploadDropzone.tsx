@@ -83,23 +83,23 @@ export function VideoUploadDropzone({ onUploaded }: VideoUploadDropzoneProps) {
           if (uploading) return;
           void handleFile(e.dataTransfer.files[0]);
         }}
-        className={`liquid-glass flex flex-col items-center justify-center rounded-3xl p-10 text-center transition-all duration-200 ${
+        className={`flex flex-col items-center justify-center rounded-[10px] border border-dashed px-6 py-9 text-center transition-colors duration-150 ${
           dragging
-            ? "border-emerald-400/50 bg-emerald-400/[0.08]"
-            : "hover:bg-white/[0.06]"
+            ? "border-emerald-500/60 bg-emerald-500/10"
+            : "border-[#303b4a] bg-[#0d1015] hover:border-[#415064] hover:bg-[#101318]"
         }`}
       >
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.06] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]">
+        <div className="flex h-10 w-10 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-emerald-400">
           {uploading ? (
-            <Film className="h-6 w-6 animate-pulse motion-reduce:animate-none" />
+            <Film className="h-5 w-5 animate-pulse motion-reduce:animate-none" />
           ) : (
-            <UploadCloud className="h-6 w-6" />
+            <UploadCloud className="h-5 w-5" />
           )}
         </div>
-        <h2 className="mt-4 text-sm font-semibold text-zinc-100">
+        <h2 className="mt-3.5 text-sm font-semibold text-slate-100">
           {uploading ? `Uploading ${selectedName ?? "video"}...` : t.videos.dropTitle}
         </h2>
-        <p className="mt-1 text-xs text-zinc-400">
+        <p className="mt-1 font-mono text-[11px] text-[#788496]">
           {ALLOWED_VIDEO_EXTENSIONS.join(", ").toUpperCase()} · Max 250 MB · Magic-byte &amp; ffprobe verified
         </p>
 
@@ -116,9 +116,9 @@ export function VideoUploadDropzone({ onUploaded }: VideoUploadDropzoneProps) {
           type="button"
           disabled={uploading}
           onClick={() => inputRef.current?.click()}
-          className="mt-5 inline-flex items-center gap-2 rounded-full bg-emerald-400 px-5 py-2 text-xs font-semibold text-zinc-950 shadow-[0_0_24px_-4px_rgba(52,211,153,0.45)] transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 motion-reduce:active:scale-100"
+          className="mt-4 inline-flex items-center gap-2 rounded-md bg-emerald-500 px-4 py-2 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:opacity-50"
         >
-          <UploadCloud className="h-4 w-4" />
+          <UploadCloud className="h-3.5 w-3.5" />
           {uploading ? `Uploading (${progress}%)` : t.videos.chooseFile}
         </button>
 
@@ -126,7 +126,7 @@ export function VideoUploadDropzone({ onUploaded }: VideoUploadDropzoneProps) {
           <div className="mt-5 w-full max-w-md space-y-2">
             <ProgressBar value={progress} tone="emerald" label="Video upload progress" />
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] text-zinc-400 tabular-nums">
+              <p className="font-mono text-[11px] text-[#9ca8b8] tabular-nums">
                 {progress < 100
                   ? `${progress}% transferred`
                   : "Running ffprobe & SHA-256 verification..."}

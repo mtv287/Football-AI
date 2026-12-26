@@ -420,6 +420,41 @@ def resolve_live_source(
             loop=False,
         )
 
+    if config.source_type == "screen":
+        if sys.platform != "win32":
+            raise LiveSourceError(
+                "Screen/window capture is currently supported on Windows only",
+                status_code=400,
+                code="screen_unsupported",
+            )
+        from app.live.screen_capture import get_window_title
+
+        hwnd = 0 if config.window_hwnd is None else config.window_hwnd
+        if isinstance(hwnd, bool) or not isinstance(hwnd, int) or hwnd < 0:
+            raise LiveSourceError("window_hwnd must be a non-negative integer", status_code=400)
+        if hwnd == 0:
+            return ResolvedSource(
+                source_type="screen",
+                label="Full Screen (Primary)",
+                target=0,
+                redacted_target="screen:primary",
+                loop=False,
+            )
+        title = get_window_title(hwnd)
+        if title is None:
+            raise LiveSourceError(
+                "Selected window was not found or is no longer open",
+                status_code=404,
+                code="window_not_found",
+            )
+        return ResolvedSource(
+            source_type="screen",
+            label=f"Window ({title})",
+            target=hwnd,
+            redacted_target=f"window:{hwnd}",
+            loop=False,
+        )
+
     if config.source_type == "stream_url":
         if not settings.live_allow_stream_url:
             raise LiveSourceError(
@@ -479,6 +514,15 @@ def build_sources_catalog(settings: Settings, repo: AnalysisRepository) -> dict[
         "webcam": {
             "enabled": True,
             "max_device_index": MAX_WEBCAM_INDEX,
+        },
+        "screen": {
+            "enabled": sys.platform == "win32",
+            "windows": (
+                __import__("app.live.screen_capture", fromlist=["list_capturable_windows"])
+                .list_capturable_windows()
+                if sys.platform == "win32"
+                else []
+            ),
         },
         "stream_url": {
             "enabled": settings.live_allow_stream_url,
@@ -541,6 +585,20 @@ def open_capture(
             raise LiveSourceError(f"Could not open webcam device #{idx}", status_code=400)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         _check_capture_dimensions(cap)
+        return cap
+
+    if resolved.source_type == "screen":
+        from app.live.screen_capture import ScreenCapture
+
+        hwnd = int(resolved.target)
+        cap = ScreenCapture(hwnd=hwnd, max_dim=MAX_FRAME_DIM)
+        if not cap.isOpened():
+            cap.release()
+            raise LiveSourceError(
+                "Could not open selected screen or window for capture",
+                status_code=400,
+                code="screen_open_failed",
+            )
         return cap
 
     if resolved.source_type == "stream_url":

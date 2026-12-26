@@ -27,16 +27,16 @@ import { TeamCrest } from "@/components/ui/TeamCrest";
 
 function SplitCard({ title, split }: { title: string; split: RecordSplit }) {
   return (
-    <div className="liquid-inset rounded-2xl p-4 text-xs tabular-nums">
+    <div className="tpr-inset p-4 text-xs tabular-nums">
       <div className="flex items-center justify-between">
-        <span className="font-medium uppercase text-zinc-400">{title}</span>
-        <span className="font-mono text-emerald-300">{formatNumber(split.ppg, 2)} PPG</span>
+        <span className="tpr-kicker">{title}</span>
+        <span className="font-mono text-emerald-400">{formatNumber(split.ppg, 2)} PPG</span>
       </div>
-      <p className="mt-2 text-xl font-semibold tracking-tight text-zinc-50">
+      <p className="mt-2 font-mono text-xl font-semibold tracking-tight text-slate-100">
         {split.won}W – {split.drawn}D – {split.lost}L{" "}
-        <span className="text-xs font-normal text-zinc-400">({split.points} pts)</span>
+        <span className="font-sans text-xs font-normal text-[#9ca8b8]">({split.points} pts)</span>
       </p>
-      <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11px] text-zinc-400">
+      <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11px] text-[#9ca8b8]">
         <span>
           GF/GA: {split.goals_for}/{split.goals_against} (GD{" "}
           {split.goal_diff > 0 ? `+${split.goal_diff}` : split.goal_diff})
@@ -144,24 +144,24 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
   }, [teamId, opponentId]);
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <section className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] pb-4">
         <Link
           href="/football"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 transition hover:text-zinc-100"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9ca8b8] transition-colors hover:text-slate-100"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Football Data Hub
         </Link>
         {detail ? (
           <Link
             href={`/chat?team_id=${encodeURIComponent(detail.id)}`}
-            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300"
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400"
           >
             <Bot className="h-3.5 w-3.5" />
             Ask AI About {detail.name}
           </Link>
         ) : null}
-      </div>
+      </section>
 
       {error ? (
         <ErrorBanner
@@ -172,24 +172,24 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
       ) : null}
 
       {loading && !detail ? (
-        <p className="py-12 text-center text-xs text-zinc-400">Loading team...</p>
+        <p className="py-12 text-center text-xs text-[#9ca8b8]">Loading team...</p>
       ) : detail ? (
         <>
-          <section className="liquid-glass rounded-3xl p-6">
+          <section className="tpr-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <TeamCrest name={detail.name} badgeUrl={detail.badge_url} size="lg" />
                 <div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-2xl font-semibold tracking-tight text-slate-100">
                       {detail.name}
                     </h1>
                     <ProvenanceBadge tag="measured" compact />
                   </div>
-                  <p className="mt-1 text-xs text-zinc-400">
+                  <p className="mt-1 text-xs text-[#9ca8b8]">
                     {detail.country ?? "—"} · Venue: {detail.venue ?? "—"} · Founded:{" "}
                     {detail.founded_year ?? "—"} · Source:{" "}
-                    <span className="font-mono">{detail.source_name}</span>
+                    <span className="font-mono text-[#cbd5e1]">{detail.source_name}</span>
                   </p>
                 </div>
               </div>
@@ -197,7 +197,7 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
               {analytics ? (
                 <div className="flex flex-col items-end gap-1.5">
                   <FormPills form={analytics.form_string} />
-                  <span className="text-[11px] text-zinc-400 tabular-nums">
+                  <span className="font-mono text-[11px] text-[#9ca8b8] tabular-nums">
                     Streak: {analytics.current_streak_length} {analytics.current_streak_type} ·
                     Unbeaten: {analytics.unbeaten_streak}
                   </span>
@@ -207,20 +207,20 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
           </section>
 
           {analytics ? (
-            <section className="liquid-glass rounded-3xl p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-sm font-semibold text-zinc-100">
+            <section className="tpr-panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232b36] px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold tracking-tight text-slate-100">
                     Computed Performance Splits ({analytics.matches_analyzed} finished matches)
                   </h2>
                   <ProvenanceBadge tag="computed" compact />
                 </div>
-                <label className="flex items-center gap-2 text-xs text-zinc-400">
+                <label className="flex items-center gap-2 text-xs text-[#9ca8b8]">
                   Form window:
                   <select
                     value={formWindow}
                     onChange={(e) => setFormWindow(Number(e.target.value))}
-                    className="liquid-input rounded-2xl px-3 py-1 text-zinc-100"
+                    className="tpr-input rounded-md px-2.5 py-1 text-xs"
                   >
                     {[5, 10, 15].map((n) => (
                       <option key={n} value={n}>
@@ -231,48 +231,48 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
                 </label>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-3">
-                <SplitCard title="Overall" split={analytics.overall} />
-                <SplitCard title="Home" split={analytics.home} />
-                <SplitCard title="Away" split={analytics.away} />
-              </div>
-
-              {analytics.recent_matches.length > 0 ? (
-                <div className="pt-2">
-                  <h3 className="mb-2.5 text-xs font-semibold text-zinc-400">
-                    Recent Matches
-                  </h3>
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                    {analytics.recent_matches.map((rm) => (
-                      <Link
-                        key={rm.match_id}
-                        href={matchHref(rm.match_id)}
-                        className="liquid-inset flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs transition hover:bg-white/[0.06]"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-zinc-100">
-                            {rm.venue_side === "home" ? "vs" : "@"} {rm.opponent_name}
-                          </p>
-                          <p className="text-[11px] text-zinc-400">
-                            {formatShortDate(rm.kickoff_utc)} · {rm.league_name}
-                          </p>
-                        </div>
-                        <span className="ml-2 shrink-0 font-mono font-semibold text-emerald-300 tabular-nums">
-                          {rm.goals_for}–{rm.goals_against} ({rm.result})
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
+              <div className="space-y-5 p-5">
+                <div className="grid gap-3.5 md:grid-cols-3">
+                  <SplitCard title="Overall" split={analytics.overall} />
+                  <SplitCard title="Home" split={analytics.home} />
+                  <SplitCard title="Away" split={analytics.away} />
                 </div>
-              ) : null}
+
+                {analytics.recent_matches.length > 0 ? (
+                  <div>
+                    <h3 className="tpr-kicker mb-2.5">Recent Matches</h3>
+                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {analytics.recent_matches.map((rm) => (
+                        <Link
+                          key={rm.match_id}
+                          href={matchHref(rm.match_id)}
+                          className="tpr-inset flex items-center justify-between px-3.5 py-2.5 text-xs transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-slate-100">
+                              {rm.venue_side === "home" ? "vs" : "@"} {rm.opponent_name}
+                            </p>
+                            <p className="text-[11px] text-[#9ca8b8]">
+                              {formatShortDate(rm.kickoff_utc)} · {rm.league_name}
+                            </p>
+                          </div>
+                          <span className="ml-2 shrink-0 font-mono font-semibold text-emerald-400 tabular-nums">
+                            {rm.goals_for}–{rm.goals_against} ({rm.result})
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             </section>
           ) : null}
 
-          <section className="liquid-glass rounded-3xl p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <section className="tpr-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] px-5 py-3.5">
               <div className="flex items-center gap-2">
-                <Swords className="h-4 w-4 text-emerald-300" />
-                <h2 className="text-sm font-semibold text-zinc-100">
+                <Swords className="h-4 w-4 text-emerald-400" />
+                <h2 className="text-sm font-semibold tracking-tight text-slate-100">
                   Head-to-Head Comparator (Same Source)
                 </h2>
               </div>
@@ -280,7 +280,7 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
                 aria-label="Select opponent team for head-to-head"
                 value={opponentId}
                 onChange={(e) => setOpponentId(e.target.value)}
-                className="liquid-input rounded-2xl px-3.5 py-2 text-xs text-zinc-100"
+                className="tpr-input rounded-md px-3 py-1.5 text-xs"
               >
                 <option value="">-- Choose opponent ({detail.source_name}) --</option>
                 {sameSourceTeams.map((tm) => (
@@ -291,53 +291,61 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
               </select>
             </div>
 
-            {h2hError ? <ErrorBanner title="Head-to-Head Error" message={h2hError} /> : null}
-
-            {h2h ? (
-              <div className="liquid-inset rounded-2xl p-4 text-xs tabular-nums">
-                <p className="text-zinc-200">
-                  {h2h.team_a.name}{" "}
-                  <strong className="text-emerald-300">{h2h.team_a_wins}W</strong> ·{" "}
-                  <strong className="text-zinc-300">{h2h.draws}D</strong> ·{" "}
-                  <strong className="text-zinc-100">{h2h.team_b_wins}W</strong> {h2h.team_b.name} (
-                  {h2h.finished_matches} finished, goals {h2h.team_a_goals}–{h2h.team_b_goals})
-                </p>
+            {h2hError || h2h ? (
+              <div className="p-5">
+                {h2hError ? <ErrorBanner title="Head-to-Head Error" message={h2hError} /> : null}
+                {h2h ? (
+                  <div className="tpr-inset p-4 text-xs tabular-nums">
+                    <p className="text-slate-200">
+                      {h2h.team_a.name}{" "}
+                      <strong className="font-mono text-emerald-400">{h2h.team_a_wins}W</strong> ·{" "}
+                      <strong className="font-mono text-[#cbd5e1]">{h2h.draws}D</strong> ·{" "}
+                      <strong className="font-mono text-slate-100">{h2h.team_b_wins}W</strong>{" "}
+                      {h2h.team_b.name} ({h2h.finished_matches} finished, goals {h2h.team_a_goals}–
+                      {h2h.team_b_goals})
+                    </p>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </section>
 
-          <section className="liquid-glass rounded-3xl p-6 space-y-3.5">
-            <h2 className="text-sm font-semibold text-zinc-100">
-              Synced Players ({detail.player_count})
-            </h2>
-            {detail.players.length === 0 ? (
-              <p className="text-xs text-zinc-400">
-                No player roster rows synced for this team in {detail.source_name}. Sync StatsBomb
-                Open Data or TheSportsDB to load player profiles and stats.
-              </p>
-            ) : (
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {detail.players.map((p) => (
-                  <Link
-                    key={p.id}
-                    href={playerHref(p.id)}
-                    className="liquid-inset flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs transition hover:bg-white/[0.06]"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-zinc-100">{p.name}</p>
-                      <p className="text-[11px] text-zinc-400">
-                        {p.position ?? "Position —"} · {p.nationality ?? "—"}
-                      </p>
-                    </div>
-                    {p.shirt_number !== null ? (
-                      <span className="font-mono text-xs font-semibold text-emerald-300">
-                        #{p.shirt_number}
-                      </span>
-                    ) : null}
-                  </Link>
-                ))}
-              </div>
-            )}
+          <section className="tpr-panel overflow-hidden">
+            <div className="border-b border-[#232b36] px-5 py-3.5">
+              <h2 className="text-sm font-semibold tracking-tight text-slate-100">
+                Synced Players ({detail.player_count})
+              </h2>
+            </div>
+            <div className="p-5">
+              {detail.players.length === 0 ? (
+                <p className="text-xs text-[#9ca8b8]">
+                  No player roster rows synced for this team in {detail.source_name}. Sync StatsBomb
+                  Open Data or TheSportsDB to load player profiles and stats.
+                </p>
+              ) : (
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {detail.players.map((p) => (
+                    <Link
+                      key={p.id}
+                      href={playerHref(p.id)}
+                      className="tpr-inset flex items-center justify-between px-3.5 py-2.5 text-xs transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-slate-100">{p.name}</p>
+                        <p className="text-[11px] text-[#9ca8b8]">
+                          {p.position ?? "Position —"} · {p.nationality ?? "—"}
+                        </p>
+                      </div>
+                      {p.shirt_number !== null ? (
+                        <span className="font-mono text-xs font-semibold text-emerald-400">
+                          #{p.shirt_number}
+                        </span>
+                      ) : null}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
         </>
       ) : null}
@@ -355,9 +363,7 @@ export default function TeamDetailPage() {
   return (
     <Suspense
       fallback={
-        <div className="liquid-glass rounded-3xl p-10 text-center text-xs text-zinc-400">
-          Loading team...
-        </div>
+        <div className="tpr-panel p-10 text-center text-xs text-[#9ca8b8]">Loading team...</div>
       }
     >
       <TeamDetailInner />

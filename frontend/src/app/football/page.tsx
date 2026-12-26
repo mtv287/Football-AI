@@ -129,27 +129,26 @@ export default function FootballDataHubPage() {
   }, [hasActiveSync, loadHub]);
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-6">
+      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">
+          <span className="tpr-kicker">{t.nav.football}</span>
+          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
             {t.football.title}
           </h1>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            {t.football.subtitle}
-          </p>
+          <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.football.subtitle}</p>
         </div>
         <button
           type="button"
           onClick={() => void loadHub(false)}
-          className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 backdrop-blur-2xl transition-all duration-200 hover:bg-white/[0.08] active:scale-[0.98] motion-reduce:active:scale-100"
+          className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]"
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+            className={`h-3.5 w-3.5 text-[#788496] ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
           />
           {t.common.refresh}
         </button>
-      </div>
+      </section>
 
       {error ? (
         <ErrorBanner
@@ -164,24 +163,25 @@ export default function FootballDataHubPage() {
       {/* Synced Leagues Selector */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            {t.football.syncedCompetitions} ({leagues.length})
+          <h2 className="text-sm font-semibold tracking-tight text-slate-100">
+            {t.football.syncedCompetitions}{" "}
+            <span className="font-mono text-xs font-normal text-[#788496]">({leagues.length})</span>
           </h2>
           {leagues.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {leagues.map((lg) => (
                 <button
                   key={lg.id}
                   type="button"
                   onClick={() => setSelectedLeague(lg)}
-                  className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-200 active:scale-[0.98] motion-reduce:active:scale-100 ${
+                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
                     selectedLeague?.id === lg.id
-                      ? "border-white/[0.16] bg-white/[0.12] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]"
-                      : "border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200"
+                      ? "border-[#303b4a] bg-[#1d242e] text-slate-100"
+                      : "border-[#232b36] bg-[#101318] text-[#9ca8b8] hover:border-[#303b4a] hover:text-slate-100"
                   }`}
                 >
                   {lg.name} ({lg.season}) ·{" "}
-                  <span className="font-mono text-[10px] opacity-75">{lg.source_name}</span>
+                  <span className="font-mono text-[10.5px] text-[#788496]">{lg.source_name}</span>
                 </button>
               ))}
             </div>
@@ -200,22 +200,23 @@ export default function FootballDataHubPage() {
       </section>
 
       {/* Matches Browser */}
-      <section className="liquid-glass rounded-3xl p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="tpr-panel overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">
-              {t.football.matchesBrowser} ({matchPage.total.toLocaleString("en-US")})
+            <h2 className="text-sm font-semibold tracking-tight text-slate-100">
+              {t.football.matchesBrowser}{" "}
+              <span className="font-mono text-xs font-normal text-[#788496]">
+                ({matchPage.total.toLocaleString("en-US")})
+              </span>
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              {t.football.matchesHint}
-            </p>
+            <p className="mt-0.5 text-xs text-[#9ca8b8]">{t.football.matchesHint}</p>
           </div>
           <div className="flex flex-wrap gap-2 text-xs">
             <select
               aria-label="Filter matches by source"
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="liquid-input rounded-2xl px-3.5 py-2 text-zinc-100"
+              className="tpr-input rounded-md px-3 py-1.5"
             >
               <option value="">{t.football.allSources}</option>
               {sources.map((s) => (
@@ -228,7 +229,7 @@ export default function FootballDataHubPage() {
               aria-label="Filter matches by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as MatchStatus | "")}
-              className="liquid-input rounded-2xl px-3.5 py-2 text-zinc-100"
+              className="tpr-input rounded-md px-3 py-1.5"
             >
               <option value="">{t.football.allStatuses}</option>
               <option value="finished">Finished</option>
@@ -239,11 +240,13 @@ export default function FootballDataHubPage() {
           </div>
         </div>
 
-        <MatchesTable
-          matches={matches}
-          pagination={matchPage}
-          onChangeOffset={(nextOffset) => void loadMatches(nextOffset)}
-        />
+        <div className="p-5">
+          <MatchesTable
+            matches={matches}
+            pagination={matchPage}
+            onChangeOffset={(nextOffset) => void loadMatches(nextOffset)}
+          />
+        </div>
       </section>
     </div>
   );

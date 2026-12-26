@@ -254,6 +254,9 @@ def _capture_loop(
                 sleep_s = target_t - time.monotonic()
                 if sleep_s > 0:
                     stop_event.wait(min(sleep_s, 0.25))
+            elif source_type == "screen":
+                # Pace desktop screenshots gently so capture doesn't spin CPU at 200+ grabs/s.
+                stop_event.wait(1.0 / 30.0)
     except Exception as exc:
         logger.warning("Capture thread error: %s", scrub_log_secrets(str(exc), raw_target))
         mailbox.mark_ended(("capture_error", "Live capture source encountered an error"))

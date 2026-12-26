@@ -202,7 +202,7 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
   };
 
   return (
-    <div className="grid gap-6 xl:grid-cols-12">
+    <div className="grid gap-5 xl:grid-cols-12">
       <ChatScopeSidebar
         grounded={grounded}
         onChangeGrounded={handleChangeGrounded}
@@ -217,11 +217,11 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
         onSelectPrompt={(prompt) => void handleSend(prompt)}
       />
 
-      <section className="liquid-glass flex min-h-[650px] flex-col rounded-3xl xl:col-span-8">
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
-            <h2 className="text-sm font-semibold text-zinc-100">
+      <section className="tpr-panel flex min-h-[650px] flex-col overflow-hidden xl:col-span-8">
+        <div className="flex items-center justify-between border-b border-[#232b36] px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+            <h2 className="text-sm font-semibold tracking-tight text-slate-100">
               {grounded ? t.chat.headerGrounded : t.chat.headerGeneral}
             </h2>
           </div>
@@ -229,24 +229,24 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
             <button
               type="button"
               onClick={handleClear}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-300 transition-all duration-200 hover:bg-white/[0.08] hover:text-white active:scale-[0.98] motion-reduce:active:scale-100"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-2.5 py-1 text-xs font-medium text-[#cbd5e1] transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] hover:text-white"
             >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Trash2 className="h-3.5 w-3.5 text-[#788496]" aria-hidden="true" />
               {t.common.clear}
             </button>
           ) : null}
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-6">
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {turns.length === 0 ? (
-            <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-3xl px-6 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.05] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]">
-                <Bot className="h-6 w-6" />
+            <div className="flex h-full min-h-[340px] flex-col items-center justify-center px-6 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-emerald-400">
+                <Bot className="h-5 w-5" />
               </div>
-              <p className="mt-4 text-base font-semibold tracking-tight text-zinc-100">
+              <p className="mt-4 text-sm font-semibold tracking-tight text-slate-100">
                 {t.chat.emptyTitle}
               </p>
-              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">
+              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#9ca8b8]">
                 {t.chat.emptyDesc}
               </p>
             </div>
@@ -268,8 +268,8 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
           )}
 
           {sending ? (
-            <div className="flex items-center gap-2.5 text-xs font-medium text-emerald-300">
-              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400 motion-reduce:animate-none" />
+            <div className="flex items-center gap-2 text-xs font-medium text-emerald-400">
+              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-400 motion-reduce:animate-none" />
               {grounded ? t.chat.generatingGrounded : t.chat.generatingGeneral}
             </div>
           ) : null}
@@ -277,19 +277,19 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
         </div>
 
         {error ? (
-          <div className="px-6 pb-3">
+          <div className="px-5 pb-3">
             <ErrorBanner title="Chat Request Failed" message={error} />
           </div>
         ) : null}
 
-        {/* Floating Liquid Glass Composer Bar */}
-        <div className="p-4 pt-2">
+        {/* Matte Composer Bar */}
+        <div className="border-t border-[#232b36] bg-[#0d1015] p-3.5">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void handleSend();
             }}
-            className="flex items-end gap-2.5 rounded-3xl border border-white/[0.1] bg-white/[0.05] p-2.5 pl-4 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_12px_32px_-8px_rgba(0,0,0,0.65)] transition-colors focus-within:border-emerald-400/40"
+            className="flex items-end gap-2.5 rounded-md border border-[#232b36] bg-[#101318] p-2 pl-3.5 transition-colors focus-within:border-emerald-500/60"
           >
             <textarea
               rows={2}
@@ -303,13 +303,13 @@ export function ChatStudio({ initialScope }: ChatStudioProps) {
               }}
               placeholder={grounded ? t.chat.placeholderGrounded : t.chat.placeholderGeneral}
               maxLength={4000}
-              className="flex-1 resize-none bg-transparent py-1.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+              className="flex-1 resize-none bg-transparent py-1 text-sm text-slate-100 placeholder:text-[#788496] focus:outline-none"
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
               aria-label={t.chat.sendAria}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-emerald-400 px-4.5 text-xs font-semibold text-zinc-950 shadow-[0_0_20px_-4px_rgba(52,211,153,0.45)] transition-all duration-200 hover:bg-emerald-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:active:scale-100"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
               {t.chat.send}

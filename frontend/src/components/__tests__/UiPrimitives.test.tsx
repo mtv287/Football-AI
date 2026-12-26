@@ -52,18 +52,22 @@ describe("UI primitives", () => {
       </div>,
     );
 
-    expect(screen.getByText("Succeeded")).toHaveClass("bg-white/[0.07]", "text-zinc-100");
+    expect(screen.getByText("Succeeded")).toHaveClass(
+      "rounded-md",
+      "bg-[#161b22]",
+      "text-slate-100",
+    );
     expect(screen.getByText("Running")).toBeInTheDocument();
     expect(screen.getByText("LLM Unavailable")).toBeInTheDocument();
     expect(screen.getByText("unknown_state")).toBeInTheDocument();
     expect(screen.getByText("1200 MiB")).toHaveClass(
-      "text-3xl",
+      "text-2xl",
       "font-semibold",
       "tracking-tight",
     );
     const vramBar = screen.getByRole("progressbar", { name: "VRAM" });
     expect(vramBar).toHaveAttribute("aria-valuenow", "100");
-    expect(vramBar).toHaveClass("h-1.5", "rounded-full", "bg-white/10");
+    expect(vramBar).toHaveClass("h-1.5", "rounded-sm", "bg-[#1d242e]");
     expect(screen.getByLabelText("Form W W D L")).toBeInTheDocument();
     expect(screen.getByText("—")).toBeInTheDocument();
   });

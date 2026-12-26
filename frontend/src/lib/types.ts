@@ -804,7 +804,7 @@ export interface CreateReportRequest {
 
 // --- Phase 6: Live Stream Ingestion & Real-Time Sampled Analysis ---
 
-export type LiveSourceType = "file_replay" | "webcam" | "stream_url";
+export type LiveSourceType = "file_replay" | "webcam" | "screen" | "stream_url";
 export type LiveSessionState = "idle" | "starting" | "running" | "stopping" | "error";
 
 export interface LiveUploadedVideoOption {
@@ -814,6 +814,13 @@ export interface LiveUploadedVideoOption {
   width: number;
   height: number;
   fps: number;
+}
+
+export interface LiveWindowOption {
+  hwnd: number;
+  title: string;
+  width: number;
+  height: number;
 }
 
 export interface LiveSourcesResponse {
@@ -826,6 +833,10 @@ export interface LiveSourcesResponse {
   webcam: {
     enabled: boolean;
     max_device_index: number;
+  };
+  screen?: {
+    enabled: boolean;
+    windows: LiveWindowOption[];
   };
   stream_url: {
     enabled: boolean;
@@ -845,6 +856,7 @@ export interface StartLiveRequest {
   source_type: LiveSourceType;
   video_id?: string | null;
   device_index?: number | null;
+  window_hwnd?: number | null;
   stream_url?: string | null;
   loop?: boolean;
   sample_fps?: number;
@@ -958,6 +970,7 @@ export interface LiveStatusResponse {
     source_type: LiveSourceType;
     video_id: string | null;
     device_index: number | null;
+    window_hwnd?: number | null;
     source_label: string | null;
     loop: boolean;
     sample_fps: number;

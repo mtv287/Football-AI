@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-LiveSourceType = Literal["file_replay", "webcam", "stream_url"]
+LiveSourceType = Literal["file_replay", "webcam", "stream_url", "screen"]
 LiveSessionState = Literal["idle", "starting", "running", "stopping", "error"]
 
 
@@ -17,6 +17,7 @@ class LiveConfig:
     source_type: LiveSourceType = "file_replay"
     video_id: str | None = None
     device_index: int | None = None
+    window_hwnd: int | None = None
     stream_url: str | None = None
     loop: bool = True
     sample_fps: float = 3.0
@@ -38,6 +39,7 @@ class LiveConfig:
             "source_type": self.source_type,
             "video_id": self.video_id,
             "device_index": self.device_index,
+            "window_hwnd": self.window_hwnd,
             "source_label": redacted_source,
             "loop": self.loop,
             "sample_fps": self.sample_fps,

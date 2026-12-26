@@ -37,34 +37,34 @@ export function ChatMessageBubble({
   return (
     <div className={`flex gap-3 ${turn.role === "user" ? "justify-end" : "justify-start"}`}>
       {turn.role === "assistant" ? (
-        <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.06] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
+        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-emerald-400">
           <Bot className="h-4 w-4" />
         </div>
       ) : null}
 
       <div
-        className={`max-w-[90%] space-y-3 rounded-3xl px-5 py-4 text-sm ${
+        className={`max-w-[90%] space-y-3 rounded-[10px] px-4 py-3.5 text-sm ${
           turn.role === "user"
-            ? "border border-emerald-400/25 bg-emerald-400/[0.12] text-zinc-50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]"
-            : "liquid-inset w-full text-zinc-200"
+            ? "border border-emerald-500/30 bg-emerald-500/10 text-slate-100"
+            : "tpr-inset w-full text-slate-200"
         }`}
       >
         {turn.role === "assistant" ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232b36] pb-2.5">
             <div className="flex flex-wrap items-center gap-2">
               {turn.source ? <ProvenanceBadge tag={turn.source} compact /> : null}
               {turn.grounded ? (
-                <span className="rounded-full border border-white/[0.08] bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                <span className="rounded-md border border-[#232b36] bg-[#161b22] px-2 py-0.5 text-[11px] font-medium text-[#cbd5e1]">
                   {t.chat.ragGroundedPill}
                 </span>
               ) : (
-                <span className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
+                <span className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
                   {t.chat.ungroundedPill}
                 </span>
               )}
             </div>
             {turn.usage ? (
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+              <span className="font-mono text-[11px] text-[#788496] tabular-nums">
                 {turn.model ?? "qwen3"} · {turn.usage.request_duration_ms} ms
                 {turn.usage.tokens_per_second
                   ? ` · ${turn.usage.tokens_per_second.toFixed(1)} tok/s`
@@ -77,16 +77,14 @@ export function ChatMessageBubble({
         {turn.abstained ? (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-2xl border border-amber-400/25 bg-amber-400/[0.08] px-3.5 py-2.5 text-xs text-amber-100"
+            className="flex items-start gap-2.5 rounded-md border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
           >
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
             <div>
-              <p className="font-semibold text-amber-100">
+              <p className="font-semibold text-rose-100">
                 {t.chat.abstentionTitle} ({turn.abstentionReason ?? "insufficient_evidence"})
               </p>
-              <p className="mt-0.5 text-[11px] text-amber-200/80">
-                {t.chat.abstentionDesc}
-              </p>
+              <p className="mt-0.5 text-[11px] text-rose-200/85">{t.chat.abstentionDesc}</p>
             </div>
           </div>
         ) : null}
@@ -99,7 +97,7 @@ export function ChatMessageBubble({
                     key={`${turn.id}-${seg.id}-${idx}`}
                     type="button"
                     onClick={() => onHighlightCitation(seg.id)}
-                    className="mx-0.5 inline-flex rounded-full border border-emerald-400/25 bg-emerald-400/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-400/25"
+                    className="mx-0.5 inline-flex rounded-[4px] border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/25"
                   >
                     [{seg.id}]
                   </button>
@@ -111,13 +109,13 @@ export function ChatMessageBubble({
         </div>
 
         {turn.warnings && turn.warnings.length > 0 ? (
-          <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.07] p-3 text-xs text-amber-100 space-y-1">
+          <div className="space-y-1 rounded-md border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">
             <p className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
-              <AlertTriangle className="h-3.5 w-3.5" />
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
               {t.chat.warningsTitle}
             </p>
             {turn.warnings.map((w) => (
-              <p key={w} className="text-[11px] text-amber-200/85">
+              <p key={w} className="text-[11px] text-amber-200/90">
                 • {w}
               </p>
             ))}
@@ -135,7 +133,7 @@ export function ChatMessageBubble({
       </div>
 
       {turn.role === "user" ? (
-        <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.05] text-zinc-300">
+        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-[#cbd5e1]">
           <User className="h-4 w-4" />
         </div>
       ) : null}

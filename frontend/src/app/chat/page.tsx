@@ -23,19 +23,18 @@ function ChatPageInner() {
 export default function ChatPage() {
   const { t } = useI18n();
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">
+    <div className="space-y-6">
+      <section className="border-b border-[#232b36] pb-5">
+        <span className="tpr-kicker">{t.nav.chat}</span>
+        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
           {t.chat.title}
         </h1>
-        <p className="mt-1.5 text-sm text-zinc-400">
-          {t.chat.subtitle}
-        </p>
-      </div>
+        <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.chat.subtitle}</p>
+      </section>
 
       <Suspense
         fallback={
-          <div className="liquid-glass rounded-3xl p-10 text-center text-xs text-zinc-400">
+          <div className="tpr-panel p-10 text-center text-xs text-[#9ca8b8]">
             {t.chat.initializing}
           </div>
         }

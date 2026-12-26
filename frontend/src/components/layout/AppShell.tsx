@@ -56,16 +56,16 @@ export function AppShell({ children }: AppShellProps) {
 
   const navContent = (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between px-6 pt-7 pb-5">
-        <Link href="/" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
-          <div className="flex h-9 w-9 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.06] text-emerald-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.15)]">
-            <Shield className="h-4.5 w-4.5" aria-hidden="true" />
+      <div className="flex items-center justify-between border-b border-[#232b36] px-4 py-3.5">
+        <Link href="/" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
+          <div className="flex h-8 w-8 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-emerald-400">
+            <Shield className="h-4 w-4" aria-hidden="true" />
           </div>
-          <div>
-            <p className="text-sm font-semibold tracking-tight text-zinc-100">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold tracking-tight text-slate-100">
               {t.brand.title}
             </p>
-            <p className="text-[11px] font-medium text-zinc-400">
+            <p className="truncate text-[11px] font-medium text-[#788496]">
               {t.brand.subtitle}
             </p>
           </div>
@@ -74,13 +74,13 @@ export function AppShell({ children }: AppShellProps) {
           type="button"
           aria-label={t.nav.closeMenu}
           onClick={() => setMobileOpen(false)}
-          className="rounded-full p-1.5 text-zinc-400 transition hover:bg-white/[0.07] hover:text-zinc-100 lg:hidden"
+          className="rounded-md p-1.5 text-[#788496] transition-colors hover:bg-[#161b22] hover:text-slate-100 lg:hidden"
         >
-          <X className="h-4.5 w-4.5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
 
-      <nav aria-label="Primary" className="flex-1 space-y-1 px-3.5 py-2">
+      <nav aria-label="Primary" className="flex-1 space-y-0.5 px-2.5 py-3">
         {navItems.map((item) => {
           const active = isActive(item.href, item.exact);
           const Icon = item.icon;
@@ -90,27 +90,25 @@ export function AppShell({ children }: AppShellProps) {
               href={item.href}
               onClick={() => setMobileOpen(false)}
               aria-current={active ? "page" : undefined}
-              className={`group flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-[13.5px] font-medium transition-all duration-200 active:scale-[0.99] motion-reduce:transition-none ${
+              className={`group relative flex items-center gap-3 rounded-md border px-3 py-2 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
                 active
-                  ? "border border-white/[0.1] bg-white/[0.08] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]"
-                  : "border border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                  ? "border-[#232b36] bg-[#161b22] text-slate-100"
+                  : "border-transparent text-[#9ca8b8] hover:bg-[#101318] hover:text-slate-100"
               }`}
             >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <Icon
-                  className={`h-4 w-4 shrink-0 transition-colors ${
-                    active ? "text-emerald-300" : "text-zinc-500 group-hover:text-zinc-300"
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{item.label}</span>
-              </span>
               {active ? (
                 <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                  className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-emerald-500"
                   aria-hidden="true"
                 />
               ) : null}
+              <Icon
+                className={`h-4 w-4 shrink-0 transition-colors duration-150 ${
+                  active ? "text-emerald-400" : "text-[#788496] group-hover:text-slate-300"
+                }`}
+                aria-hidden="true"
+              />
+              <span className="truncate">{item.label}</span>
             </Link>
           );
         })}
@@ -121,7 +119,7 @@ export function AppShell({ children }: AppShellProps) {
   return (
     <div className="flex min-h-screen">
       {/* Desktop Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-white/[0.07] bg-white/[0.025] backdrop-blur-2xl backdrop-saturate-150 lg:block">
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-[#232b36] bg-rail lg:block">
         {navContent}
       </aside>
 
@@ -135,10 +133,10 @@ export function AppShell({ children }: AppShellProps) {
         >
           <div
             aria-hidden="true"
-            className="fixed inset-0 bg-black/70 backdrop-blur-md"
+            className="fixed inset-0 bg-black/75"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 h-full w-64 border-r border-white/[0.08] bg-[#0a0a0e]/95 backdrop-blur-2xl backdrop-saturate-150">
+          <aside className="relative z-10 h-full w-60 border-r border-[#232b36] bg-[#0c0f14]">
             {navContent}
           </aside>
         </div>
@@ -146,28 +144,28 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.05] bg-[#050507]/70 px-6 py-3.5 backdrop-blur-2xl backdrop-saturate-150 sm:px-8 lg:px-10">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] bg-[#090b0e]/95 px-5 py-2.5 sm:px-7 lg:px-9">
           <div className="flex items-center gap-3">
             <button
               type="button"
               aria-label={t.nav.openMenu}
               aria-expanded={mobileOpen}
               onClick={() => setMobileOpen(true)}
-              className="rounded-full border border-white/[0.08] bg-white/[0.05] p-2 text-zinc-300 transition hover:bg-white/[0.09] lg:hidden"
+              className="rounded-md border border-[#232b36] bg-[#101318] p-1.5 text-slate-300 transition-colors hover:border-[#303b4a] hover:bg-[#161b22] lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <span className="text-xs font-medium text-zinc-400">
+            <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#788496]">
               {t.brand.studioLabel}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <TelemetryStrip />
             <LanguageSwitcher />
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1380px] flex-1 px-6 pb-14 pt-6 sm:px-8 lg:px-10">
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 pb-12 pt-6 sm:px-7 lg:px-9">
           {children}
         </main>
       </div>

@@ -1,44 +1,96 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-canvas: #050507;
-  --color-surface-1: #0c0c10;
-  --color-surface-2: #131319;
-  --color-surface-3: #1b1b23;
-  --color-pitch-400: #34d399;
-  --color-pitch-500: #10b981;
-  --color-pitch-600: #059669;
-  --color-pitch-950: #022c22;
+  /* Layer 2 — Semantic color mappings for Tailwind utilities */
+  --color-canvas: #090b0e;
+  --color-rail: #0c0f14;
+  --color-surface-1: #101318;
+  --color-surface-2: #161b22;
+  --color-surface-3: #1d242e;
+  --color-line: #232b36;
+  --color-line-strong: #303b4a;
+  --color-pitch-400: #4ade80;
+  --color-pitch-500: #22c55e;
+  --color-pitch-600: #16a34a;
+  --color-pitch-950: #04130a;
+  /* Local EN / VI / JA-safe typography stack (zero external CDN requests) */
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI",
-    "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Noto Sans", "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
   --font-mono:
-    "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
     monospace;
 }
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #050507;
+
+  /* ── Layer 1: Primitive Tokens (Direction A — Tactical Press Room) ── */
+  --tpr-obsidian-950: #090b0e;
+  --tpr-obsidian-925: #0c0f14;
+  --tpr-slate-900: #101318;
+  --tpr-slate-850: #161b22;
+  --tpr-slate-800: #1d242e;
+  --tpr-line-700: #232b36;
+  --tpr-line-600: #303b4a;
+
+  --tpr-ink-100: #f1f5f9;
+  --tpr-ink-200: #cbd5e1;
+  --tpr-ink-300: #9ca8b8;
+  --tpr-ink-400: #788496;
+
+  --tpr-turf-500: #22c55e;
+  --tpr-turf-400: #4ade80;
+  --tpr-chalk-400: #38bdf8;
+  --tpr-amber-400: #fbbf24;
+  --tpr-indigo-400: #818cf8;
+  --tpr-crimson-400: #fb7185;
+  --tpr-crimson-500: #f43f5e;
+
+  /* ── Layer 2: Semantic Tokens ── */
+  --bg-canvas: var(--tpr-obsidian-950);
+  --bg-rail: var(--tpr-obsidian-925);
+  --bg-surface: var(--tpr-slate-900);
+  --bg-surface-elevated: var(--tpr-slate-850);
+  --bg-surface-hover: var(--tpr-slate-800);
+  --bg-inset: #0d1015;
+
+  --border-subtle: var(--tpr-line-700);
+  --border-strong: var(--tpr-line-600);
+  --border-focus: rgba(34, 197, 94, 0.7);
+
+  --text-primary: var(--tpr-ink-100);
+  --text-secondary: var(--tpr-ink-300);
+  --text-muted: var(--tpr-ink-400);
+
+  --accent-primary: var(--tpr-turf-500);
+  --accent-primary-hover: var(--tpr-turf-400);
+  --accent-on-primary: #04130a;
+
+  --prov-measured: var(--tpr-turf-400);
+  --prov-computed: var(--tpr-chalk-400);
+  --prov-estimated: var(--tpr-amber-400);
+  --prov-llm: var(--tpr-indigo-400);
+  --prov-abstained: var(--tpr-crimson-400);
+
+  /* ── Layer 3: Component Shape Tokens ── */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
 }
 
 html,
 body {
   background-color: var(--bg-canvas);
-  color: #f4f4f5;
+  color: var(--text-primary);
   font-family: var(--font-sans);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Deep obsidian canvas with heavily diffused Liquid Glass ambient glows */
+/* Matte obsidian canvas — no ambient blobs or GPU-heavy backdrop blur */
 body {
-  background-image:
-    radial-gradient(ellipse 75% 48% at 18% -8%, rgba(16, 185, 129, 0.08), transparent 72%),
-    radial-gradient(ellipse 68% 45% at 86% 6%, rgba(59, 130, 246, 0.06), transparent 70%),
-    radial-gradient(ellipse 90% 55% at 50% 45%, rgba(255, 255, 255, 0.03), transparent 75%);
-  background-attachment: fixed;
   min-height: 100vh;
 }
 
@@ -46,63 +98,71 @@ body {
   background-image: none;
 }
 
-/* Primary Apple Liquid Glass card surface */
+/* ── Layer 3: Tactical Press Room Component Surfaces ── */
+/* Backward-compatible aliases keep unmigrated routes visually harmonious */
+.tpr-panel,
 .studio-panel,
 .liquid-glass {
-  background-color: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(40px) saturate(150%);
-  -webkit-backdrop-filter: blur(40px) saturate(150%);
-  box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-    0 16px 40px -12px rgba(0, 0, 0, 0.6);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
 }
 
+.tpr-panel-interactive,
 .studio-panel-hover,
 .liquid-glass-hover {
   transition:
-    background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 200ms ease,
-    box-shadow 200ms ease,
-    transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
+.tpr-panel-interactive:hover,
 .studio-panel-hover:hover,
 .liquid-glass-hover:hover {
-  background-color: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.12);
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-strong);
 }
 
-/* Nested inner modules inside a Liquid Glass card */
+.tpr-inset,
 .liquid-inset {
-  background-color: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+  background-color: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
 }
 
-/* Translucent inputs & native select dropdowns */
+.tpr-input,
 .liquid-input {
-  background-color: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #f4f4f5;
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
+  background-color: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease;
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
+.tpr-input:hover,
 .liquid-input:hover {
-  background-color: rgba(255, 255, 255, 0.065);
+  background-color: var(--bg-surface);
+  border-color: var(--border-strong);
 }
 
+.tpr-input:focus,
 .liquid-input:focus {
-  border-color: rgba(52, 211, 153, 0.45);
-  background-color: rgba(255, 255, 255, 0.07);
+  border-color: var(--border-focus);
+  background-color: var(--bg-surface);
+}
+
+.tpr-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 select option {
-  background-color: #0c0c10;
-  color: #f4f4f5;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 details > summary::-webkit-details-marker {
@@ -122,7 +182,7 @@ details > summary::-webkit-details-marker {
 
 /* Accessible keyboard focus ring */
 *:focus-visible {
-  outline: 2px solid rgba(52, 211, 153, 0.65);
+  outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
@@ -133,14 +193,14 @@ details > summary::-webkit-details-marker {
 }
 
 ::-webkit-scrollbar-track {
-  background: #050507;
+  background: var(--bg-canvas);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--border-subtle);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--border-strong);
 }

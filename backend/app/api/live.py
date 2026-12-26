@@ -41,19 +41,20 @@ class StartLiveRequest(BaseModel):
     source_type: LiveSourceType = "file_replay"
     video_id: str | None = Field(default=None, max_length=64)
     device_index: int | None = Field(default=None, ge=0, le=8)
+    window_hwnd: int | None = Field(default=None, ge=0)
     stream_url: str | None = Field(default=None, max_length=512)
     loop: bool = True
-    sample_fps: float | None = Field(default=None, ge=1.0, le=5.0, allow_inf_nan=False)
+    sample_fps: float | None = Field(default=None, ge=1.0, le=30.0, allow_inf_nan=False)
     imgsz: int | None = Field(default=None, ge=320, le=1280)
     window_s: float | None = Field(default=None, ge=15.0, le=300.0, allow_inf_nan=False)
     overlay: bool = True
     unload_ollama: bool | None = None
 
-    @field_validator("device_index", mode="before")
+    @field_validator("device_index", "window_hwnd", mode="before")
     @classmethod
     def _reject_bool_device_index(cls, value: Any) -> Any:
         if isinstance(value, bool):
-            raise ValueError("device_index must be an integer, not a boolean")
+            raise ValueError("device_index/window_hwnd must be an integer, not a boolean")
         return value
 
     @field_validator("imgsz")
@@ -122,6 +123,7 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         source_type=body.source_type,
         video_id=body.video_id,
         device_index=body.device_index,
+        window_hwnd=body.window_hwnd,
         stream_url=body.stream_url,
         loop=body.loop,
         sample_fps=(

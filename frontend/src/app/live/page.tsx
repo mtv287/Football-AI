@@ -23,15 +23,19 @@ export default function LiveStudioPage() {
     error,
     start,
     stop,
+    refreshSources,
     refreshStatus,
   } = useLiveSession(heatmapScope);
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">{t.live.title}</h1>
-        <p className="mt-1.5 text-sm text-zinc-400">{t.live.subtitle}</p>
-      </div>
+    <div className="space-y-6">
+      <section className="border-b border-[#232b36] pb-5">
+        <span className="tpr-kicker">{t.nav.live}</span>
+        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
+          {t.live.title}
+        </h1>
+        <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.live.subtitle}</p>
+      </section>
 
       {error ? (
         <ErrorBanner
@@ -48,7 +52,7 @@ export default function LiveStudioPage() {
         />
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid gap-5 lg:grid-cols-12">
         <div className="lg:col-span-5">
           <LiveControlPanel
             sources={sources}
@@ -56,6 +60,7 @@ export default function LiveStudioPage() {
             busyAction={busyAction}
             onStart={start}
             onStop={stop}
+            onRefreshSources={refreshSources}
           />
         </div>
         <div className="lg:col-span-7">
