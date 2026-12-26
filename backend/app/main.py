@@ -36,6 +36,7 @@ from app.live.models import LiveRunner
 from app.logging_config import setup_logging
 from app.services.limiter import ConcurrencyLimiter
 from app.services.ollama_client import LLMClient, OllamaClient
+from app.services.update_checker import UpdateChecker
 from app.storage.db import init_db
 from app.storage.football_repo import SQLiteFootballDataRepository
 from app.storage.intelligence_repo import SQLiteIntelligenceRepository, SQLiteKnowledgeIndex
@@ -214,6 +215,7 @@ def create_app(
     cv_runner: CVRunner | None = None,
     football_collectors: dict[str, FootballCollector] | None = None,
     live_runner: LiveRunner | None = None,
+    update_checker: UpdateChecker | None = None,
 ) -> FastAPI:
     """Build the app. External clients/runners can be injected for isolated testing."""
     settings = settings if settings is not None else get_settings()
@@ -226,10 +228,17 @@ def create_app(
         app.state.ollama = (
             ollama_client if ollama_client is not None else _build_ollama_client(settings)
         )
+        active_update_checker: UpdateChecker | None = None
         football_sync: FootballSyncManager | None = None
         job_manager: JobManager | None = None
         live_manager: LiveSessionManager | None = None
         try:
+            active_update_checker = (
+                update_checker
+                if update_checker is not None
+                else UpdateChecker(settings, current_version=__version__)
+            )
+            app.state.update_checker = active_update_checker
             app.state.llm_limiter = ConcurrencyLimiter(
                 "llm", settings.max_concurrent_llm, settings.llm_max_waiting
             )
@@ -371,7 +380,11 @@ def create_app(
                 await football_sync.shutdown()
             if job_manager is not None:
                 await job_manager.shutdown()
-            await app.state.ollama.aclose()
+            try:
+                if active_update_checker is not None:
+                    await active_update_checker.aclose()
+            finally:
+                await app.state.ollama.aclose()
             logger.info("FOOTBALL AI backend stopped")
 
     docs = settings.enable_docs

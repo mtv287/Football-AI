@@ -2,7 +2,7 @@
 
 A local-first football (soccer) analysis platform: computer vision on match video and live streams, football data ingestion, tactical intelligence, and a grounded local AI chatbot. It uses **no paid AI APIs** — all inference runs on your own machine.
 
-> **Status:** Phase 6 Complete (Live Studio, Discord-style Screen/Window Capture, 1–30 FPS Hardware Presets, and Tactical Press Room UI across 12 routes). See [ROADMAP.md](ROADMAP.md) and [TASKS.md](TASKS.md).
+> **Status:** **`v1.0.0` (Phase 7 Complete)** — Live Studio, Discord-style Screen/Window Capture, 1–30 FPS Hardware Presets, Tactical Press Room UI, manual opt-in Update Check, NSIS packaging script, and University Demo Script. See [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), and [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
 
 ## What works today (Phases 1–6)
 - **Local GPU & LLM Runtime:** PyTorch + CUDA (`scripts/verify_env.py`) and local Ollama + `qwen3:1.7b` (`scripts/bench_llm.py`)
@@ -31,7 +31,7 @@ A local-first football (soccer) analysis platform: computer vision on match vide
   - Matte **Tactical Press Room** UI with **EN / VI / JA** i18n across 12 statically exportable App Router routes (Command Center, Video & CV Lab, Live Studio, Football Data Hub, Match Center, Team Analytics + H2H, Players, Reports & Search, Grounded AI Chat, System Telemetry)
   - Dual-mode build: web mode (`http://127.0.0.1:3000`) with hardened loopback rewrite proxy and native Windows desktop shell (`football-ai-desktop.exe` via Tauri v2 + WebView2) with Win32 Job Object + `PeekNamedPipe` graceful backend cleanup
 - **FastAPI backend (localhost only):**
-  - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/chat` (optional `grounding=true`)
+  - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/system/updates/check` (manual opt-in) · `POST /api/v1/chat` (optional `grounding=true`)
   - `POST/GET /api/v1/videos[/{video_id}[/jobs]]` · `GET /api/v1/jobs[/{job_id}[/results|/heatmaps/{scope}]]`
   - `GET  /api/v1/live/sources` · `GET /api/v1/live/status` · `POST /api/v1/live/start` · `POST /api/v1/live/stop` · `GET /api/v1/live/events` · `GET /api/v1/live/frame` · `GET /api/v1/live/heatmaps/{scope}`
   - `GET  /api/v1/football/sources` · `POST /api/v1/football/sync` · `GET /api/v1/football/sync/runs[/{run_id}]` · `leagues` · `teams` · `players` · `matches`
@@ -105,11 +105,11 @@ ollama serve
 # 2) Build & run from the repository root
 cd frontend
 npm run tauri:dev                              # hot-reload dev mode
-# Or build a standalone release executable (embeds frontend/out/):
-npm run tauri -- build --no-bundle
+# Or build a standalone release executable + NSIS installer + SHA256SUMS.txt:
+powershell -ExecutionPolicy Bypass -File ..\scripts\build_release.ps1
 .\src-tauri\target\release\football-ai-desktop.exe
 ```
-> Always build the release binary with `npm run tauri -- build --no-bundle` (or `npm run tauri:build`) — running `cargo build --release` directly omits Tauri's `custom-protocol` asset embedding and shows a blank screen if port 3000 is not running.
+> Always build the release binary with `scripts\build_release.ps1` or `npm run tauri -- build --no-bundle` (or `npm run tauri:build`) — running `cargo build --release` directly omits Tauri's `custom-protocol` asset embedding and shows a blank screen if port 3000 is not running. Note that the NSIS installer packages the lightweight desktop shell only; `backend\.venv` (PyTorch/CUDA) and Ollama remain local prerequisites.
 
 ### Option B — Web Studio (Browser Mode)
 ```powershell
@@ -173,7 +173,7 @@ More detail: [TESTING.md](TESTING.md). Reference hardware measurements (RTX 3050
 | CUDA out of memory | Close GPU-heavy apps, pick the **Low PC** / **Balanced** preset, or unload Qwen: `ollama stop qwen3:1.7b` |
 
 ## Documentation
-[ARCHITECTURE.md](ARCHITECTURE.md) · [ROADMAP.md](ROADMAP.md) · [TASKS.md](TASKS.md) · [CHANGELOG.md](CHANGELOG.md) · [TESTING.md](TESTING.md) · [HARDWARE_PROFILE.md](HARDWARE_PROFILE.md) · [DECISIONS.md](DECISIONS.md)
+[DEMO_SCRIPT.md](DEMO_SCRIPT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [ROADMAP.md](ROADMAP.md) · [TASKS.md](TASKS.md) · [CHANGELOG.md](CHANGELOG.md) · [TESTING.md](TESTING.md) · [HARDWARE_PROFILE.md](HARDWARE_PROFILE.md) · [DECISIONS.md](DECISIONS.md)
 
 ## Licenses of key components
 Ultralytics YOLO: **AGPL-3.0** (see DECISIONS.md D-003) · `lap`: BSD-2-Clause · `python-multipart`: Apache-2.0 · Qwen3: Apache-2.0 · Ollama: MIT · PyTorch: BSD-3 · FastAPI: MIT · OpenCV: Apache-2.0 · Tauri v2: Apache-2.0 / MIT

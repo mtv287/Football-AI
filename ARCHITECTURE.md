@@ -7,7 +7,7 @@
 - **Independent modules with clear interfaces.** The API layer depends on protocols (e.g. `LLMClient`), not concrete classes.
 - **Bound to 127.0.0.1.** Nothing is exposed publicly.
 
-## Phase 1–6 component view
+## Phase 1–7 component view
 ```mermaid
 flowchart LR
     subgraph Desktop["Tauri v2 Desktop Shell (Windows WebView2, http://tauri.localhost)"]
@@ -84,7 +84,7 @@ flowchart LR
 | `config.py` | `Settings` (pydantic-settings, `FAI_` prefix, loads `backend/.env`). Validates loopback host/Ollama URLs, `num_ctx`/`num_predict`/`rag_max_evidence_tokens` budgets, bare `.pt` model, `imgsz` stride, `SecretStr` API keys |
 | `logging_config.py` | Root logging setup. Chat content is never logged; `httpx`/`httpcore` silenced to `WARNING` to prevent URL/header key leaks |
 | `api/health.py` | Liveness |
-| `api/system.py` | Diagnostics: CPU/RAM, GPU/VRAM (NVML), Ollama version + loaded models, intelligence/RAG index + embedding status, queue states (`llm`, `gpu`, `football_sync`), package versions (torch never imported in API) |
+| `api/system.py` | Diagnostics: CPU/RAM, GPU/VRAM (NVML), Ollama version + loaded models, intelligence/RAG index + embedding status, queue states (`llm`, `gpu`, `football_sync`), package versions (torch never imported in API), plus manual CSRF-protected `POST /updates/check` |
 | `api/chat.py` | Chat validation (`user`/`assistant`), context token budgeting, server system prompt, optional `grounding=true` RAG mode, shared `execute_grounded_chat`, 429/502/503 mapping |
 | `api/videos.py` | Video upload, list/detail, job submission/status, paginated detections & tracks, JSON/PNG heatmaps |
 | `api/live.py` | Live stream sources catalog, status, rate-limited start/stop, origin-checked SSE `/events` (110s recycle + immediate shutdown), JPEG `/frame` (`CORP: same-origin`), rolling `/heatmaps/{scope}` |
@@ -122,6 +122,7 @@ flowchart LR
 | `services/limiter.py` | FIFO direct-handoff concurrency limiter with queue cap & wait timeout |
 | `services/gpu_monitor.py` | Thread-locked NVML snapshot, never raises |
 | `services/system_monitor.py` | psutil snapshot |
+| `services/update_checker.py` | Manual opt-in GitHub Releases checker (`api.github.com`, `trust_env=False`, `follow_redirects=False`, 256 KiB cap, 30 s cooldown, strict `html_url` prefix check, zero auto-download/install) |
 
 ## Error mapping (chat)
 | Condition | HTTP |
@@ -150,5 +151,5 @@ flowchart LR
 | `app/*` | 12 statically exportable App Router routes (`/`, `/videos`, `/videos/job?id=`, `/live`, `/football`, `/matches/detail?id=`, `/teams/detail?id=`, `/players`, `/players/detail?id=`, `/reports`, `/chat`, `/system`) plus `error.tsx` and `not-found.tsx` |
 | `src-tauri/` (`lib.rs`, `backend.rs`, `security.rs`, `win_job.rs`, `tauri.conf.json`, `capabilities/default.json`) | Tauri v2 Windows desktop shell: zero-privilege capabilities (`permissions: []`, `withGlobalTauri: false`, `assetProtocol.enable: false`), CSP + security headers, `on_navigation` app-origin allowlist, rate-limited public-`https://` `on_new_window` OS browser launcher, attach-or-spawn `BackendManager` using `backend/.venv` (`-E -s`), and Win32 Job Object (`KILL_ON_JOB_CLOSE`) guaranteeing zero orphaned Python/CUDA processes |
 
-## Planned modules (later phases)
-Optimization, nonce-CSP / dependency upgrades, optional PostgreSQL + `pgvector` server profile, & NSIS release packaging/signing (Phase 7). See ROADMAP.md.
+## Release & future server profile
+Phase 7 (`v1.0.0`) complete: bottleneck profiling, dependency/secret audits, manual opt-in GitHub Releases update check, NSIS installer packaging (`scripts/build_release.ps1`), and `DEMO_SCRIPT.md`. Optional multi-user PostgreSQL + `pgvector` server profile, auth/TLS, and nonce-CSP / Next.js 16 major upgrades remain future work outside `v1.0.0`. See ROADMAP.md and DECISIONS.md (`D-023`).

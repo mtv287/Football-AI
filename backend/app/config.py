@@ -19,6 +19,7 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _KEY_CHARSET_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z", re.ASCII)
 _SOURCE_NAME_RE = re.compile(r"^[a-z0-9_]{1,64}\Z", re.ASCII)
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}\Z", re.ASCII)
+_GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,100}\Z", re.ASCII)
 
 
 class Settings(BaseSettings):
@@ -145,6 +146,24 @@ class Settings(BaseSettings):
     live_stream_read_timeout_ms: int = Field(default=5000, ge=1000, le=30000)
     live_max_sse_clients: int = Field(default=4, ge=1, le=16)
     live_sse_max_duration_s: float = Field(default=110.0, ge=10.0, le=120.0, allow_inf_nan=False)
+
+    # Manual Opt-In Update Check (Phase 7)
+    update_check_enabled: bool = True
+    github_repo: str = "mtv287/Football-AI"
+    update_check_timeout_s: float = Field(default=8.0, gt=0, le=30.0, allow_inf_nan=False)
+    update_check_cooldown_s: float = Field(default=30.0, ge=5.0, le=3600.0, allow_inf_nan=False)
+
+    @field_validator("github_repo")
+    @classmethod
+    def _validate_github_repo(cls, value: str) -> str:
+        cleaned = value.strip()
+        if (
+            not _GITHUB_REPO_RE.match(cleaned)
+            or ".." in cleaned
+            or any(seg.startswith(".") or seg.endswith(".") for seg in cleaned.split("/"))
+        ):
+            raise ValueError("github_repo must be a valid 'owner/repo' GitHub slug")
+        return cleaned
 
     @property
     def resolved_db_path(self) -> Path:

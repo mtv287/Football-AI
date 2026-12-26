@@ -2,6 +2,26 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [1.0.0] - 2026-12-26 (Phase 7 — Optimization, Security Hardening, Packaging & Release)
+### Added
+- **Manual Opt-In GitHub Releases Update Check (`backend/app/services/update_checker.py`, `/system`):**
+  - Added CSRF-protected `POST /api/v1/system/updates/check` querying `api.github.com/repos/mtv287/Football-AI/releases/latest` strictly on button click (zero background calls, zero auto-download/install, `FAI_UPDATE_CHECK_ENABLED` opt-out).
+  - Hardened with SemVer 2.0.0 prerelease ordering, dot-segment-proof HTTPS `github.com/{repo}/releases/tag/...` validation (backend & frontend `toSafeGitHubReleaseUrl`), `trust_env=False`, `follow_redirects=False`, `Content-Encoding` identity check, `256 KiB` cap, wall-clock timeout, bounded waiter queue, and no caching of transient errors.
+  - Added EN/VI/JA **Software Updates** panel on `/system` with `AbortController` unmount cleanup and stale-state clearing on error.
+- **Reproducible Windows NSIS Packaging (`scripts/build_release.ps1`):**
+  - Validates all 5 release manifests (`1.0.0`), runs backend/frontend/Rust gates, cleans stale `frontend/out` & NSIS installers, safely stages `FOOTBALL AI_1.0.0_x64-setup.exe` (`2.28 MB`) and `football-ai-desktop.exe` (`8.77 MB`) inside `dist\release-v1.0.0\` with strict `-OutDir` containment and forbidden-file checks, and emits UTF-8 `SHA256SUMS.txt`.
+- **University Demo Script & Profiling (`DEMO_SCRIPT.md`, `scripts/bench_phase7_profile.py`):**
+  - Added repeatable 5-minute pre-demo checklist, 8–10 minute live presentation script, and honest limitations & AGPL-3.0 licensing summary.
+  - Profiled SQLite WAL/FTS5 (`82.6 ms` delta rebuild, `26.7 ms` p50 RAG retrieve, `15.4 ms` p50 diagnostics, exact `5×200 / 3×429` FIFO backpressure, all 4 query plans indexed, `1.55 MB` `frontend/out/`).
+### Changed
+- Bumped version to **`1.0.0`** across `backend/app/__init__.py`, `backend/pyproject.toml`, `frontend/package.json` (+ `package-lock.json`), `frontend/src-tauri/Cargo.toml`, and `frontend/src-tauri/tauri.conf.json`.
+- Clarified installed attach-mode guidance in `frontend/src-tauri/src/backend.rs` when `backend/.venv` is absent outside the repository.
+- Upgraded `setuptools` (`78.1.0 → 84.2.1`) in `backend/.venv` without touching `torch 2.16.0+cu132`; documented non-applicable/build-only audit findings in `DECISIONS.md` (`D-023`).
+- Preserved commits `74f5c60` (Discord-style `PrintWindow` screen/window capture, 1–30 FPS presets, Tactical Press Room UI) and `12b1649` (generic public `README.md`).
+- Updated `.env.example` with Phase 7 `FAI_UPDATE_CHECK_*` / `FAI_GITHUB_REPO` defaults and aligned `FAI_LIVE_DEFAULT_SAMPLE_FPS=5.0`; added `dist/` to `.gitignore`.
+### Verified
+- Parallel `security-reviewer` & `code-reviewer` findings resolved; `310` backend unit tests (`80%` branch cov, `ruff` clean), `48/48` frontend Vitest (`92.6%` lines / `83.6%` funcs, `tsc`/`eslint`/`next build`/`build:desktop` clean), `8/8` Rust unit tests (`clippy`/`fmt` clean), secret/history scan clean, and live `football-ai-desktop.exe` auto-start (`v1.0.0`, CSRF `403`, live GitHub `no_releases`, `0` orphans) + attach-mode smoke tests passed.
+
 ## [0.6.0] - 2026-12-26 (Phase 6 — Live Stream Ingestion & Real-Time Sampled Analysis)
 ### Added
 - **Isolated Live CV Pipeline & Framed IPC (`backend/app/live/`, `backend/app/services/stdio.py`, `D-022`):**

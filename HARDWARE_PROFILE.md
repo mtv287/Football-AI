@@ -76,6 +76,19 @@ Source: `data/football1.mp4` (`1920x1080`, `60 fps`, `30.02 s`, `file_replay`, `
 | Isolated Worker Process RSS (PyTorch + CUDA + OpenCV) | `~1.47 → 1.57 GB` steady across 30 s loop wrap |
 | Mid-Stream Tauri `WM_CLOSE` Teardown (SSE + CUDA active) | **`1.39 s`** desktop exit / **`1.40 s`** full tree clean (**0 orphaned processes**) |
 
+### 6. Phase 7 Profiling, Concurrency & Bundle Audit (`scripts/bench_phase7_profile.py`)
+Snapshot copy of `data/football_ai.db` (`10.0 MB` WAL, `793` RAG docs), mocked Ollama (`80 ms` chat latency) to isolate backend/SQLite/queue overhead:
+
+| Metric | Measured Value | Notes |
+|---|---|---|
+| `KnowledgeIndexer.rebuild_all()` (cold / delta) | **`83.6 ms`** / **`82.6 ms`** | `0` docs upserted on unchanged delta |
+| `HybridRetriever.retrieve()` (p50 / p95) | **`26.7 ms`** / **`34.8 ms`** | FTS5 BM25 + float64 trigram cosine |
+| `GET /api/v1/system/diagnostics` (p50 / 5× concurrent) | **`15.4 ms`** / **`78.8 ms`** | All 5 concurrent calls `200 OK` |
+| Multi-client contention (8 chat bursts + 6 DB reads) | **`517.3 ms`** wall | Exact **`5 × 200` + `3 × 429`** FIFO backpressure; **6/6 reads `200`**, zero DB locks |
+| FastAPI RSS (start → end of load burst) | `68.2 MB → 104.4 MB` | `torch_loaded: false` |
+| SQLite `EXPLAIN QUERY PLAN` | All 4 indexed | `idx_matches_kickoff_id`, `idx_standings_league_type_pos`, `rag_docs_fts`, `idx_detections_job_frame_id` |
+| Static `frontend/out/` export | **`1.55 MB`** (`63` files) | `1.19 MB` total JS across all routes; largest chunk `213.9 KB` (`framework-*.js`) |
+
 ## Observed Limitations & Tuning Guidance
 1. **Cold load spike:** The very first Ollama load after a reboot/cold cache took ~48 s; `FAI_OLLAMA_TIMEOUT_S=120` accommodates this safely. Subsequent reloads from OS cache take ~2.5 s.
 2. **VRAM accounting on Windows WDDM:** NVML `mem.used` reports ~140 MiB more than `nvidia-smi` (includes driver-reserved memory), while `vram_free_mb` matches `nvidia-smi` within 1 MiB.

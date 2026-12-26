@@ -38,6 +38,7 @@ import type {
   TeamAnalyticsResult,
   TeamDetailResponse,
   TeamResponse,
+  UpdateCheckResponse,
   UpsertMatchLinkRequest,
   VideoDetailResponse,
   VideoResponse,
@@ -247,6 +248,13 @@ export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
 
 export function getDiagnostics(signal?: AbortSignal): Promise<DiagnosticsResponse> {
   return requestJson<DiagnosticsResponse>("/api/v1/system/diagnostics", { signal });
+}
+
+export function checkForUpdates(signal?: AbortSignal): Promise<UpdateCheckResponse> {
+  return requestJson<UpdateCheckResponse>("/api/v1/system/updates/check", {
+    method: "POST",
+    signal,
+  });
 }
 
 // --- Phase 2: Videos, Jobs, Results & Heatmaps ---

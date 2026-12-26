@@ -991,3 +991,25 @@ export interface LiveStatusResponse {
   history: LiveHistoryPoint[];
   error: { code: string; message: string } | null;
 }
+
+// --- Phase 7: Manual Opt-In Update Check ---
+
+export type UpdateCheckStatus =
+  | "up_to_date"
+  | "update_available"
+  | "no_releases"
+  | "disabled"
+  | "error";
+
+export interface UpdateCheckResponse {
+  status: UpdateCheckStatus;
+  current_version: string;
+  latest_version: string | null;
+  release_name: string | null;
+  release_url: string | null;
+  published_at: string | null;
+  checked_at: string;
+  repository: string;
+  cached: boolean;
+  message: string;
+}

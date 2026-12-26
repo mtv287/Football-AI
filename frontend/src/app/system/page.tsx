@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { Boxes, Cpu, Database, Flame, HardDrive, RefreshCw, Server } from "lucide-react";
-import { getDiagnostics, getHealth, rebuildRagIndex } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Boxes, Cpu, Database, ExternalLink, Flame, HardDrive, RefreshCw, Server } from "lucide-react";
+import { checkForUpdates, getDiagnostics, getHealth, isAbortError, rebuildRagIndex } from "@/lib/api";
+import { formatShortDate, toSafeGitHubReleaseUrl } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import type { IndexRebuildSummary } from "@/lib/types";
+import type { IndexRebuildSummary, UpdateCheckResponse } from "@/lib/types";
 import { usePolling } from "@/lib/use-polling";
 import { DetailsDrawer } from "@/components/ui/DetailsDrawer";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
@@ -16,6 +17,17 @@ export default function SystemTelemetryPage() {
   const [rebuilding, setRebuilding] = useState(false);
   const [rebuildResult, setRebuildResult] = useState<IndexRebuildSummary | null>(null);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResponse | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const updateAbortRef = useRef<AbortController | null>(null);
+  const updateInFlightRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      updateAbortRef.current?.abort();
+    };
+  }, []);
 
   const loadSystem = useCallback(async (signal: AbortSignal) => {
     const [health, diagnostics] = await Promise.all([getHealth(signal), getDiagnostics(signal)]);
@@ -37,6 +49,61 @@ export default function SystemTelemetryPage() {
       setRebuilding(false);
     }
   };
+
+  const handleCheckUpdates = async () => {
+    if (updateInFlightRef.current) return;
+    updateInFlightRef.current = true;
+    setCheckingUpdates(true);
+    setUpdateError(null);
+    const controller = new AbortController();
+    updateAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 20_000);
+    try {
+      const res = await checkForUpdates(controller.signal);
+      if (updateAbortRef.current === controller) {
+        setUpdateResult(res);
+      }
+    } catch (err) {
+      if (isAbortError(err)) {
+        if (updateAbortRef.current === controller) {
+          setUpdateResult(null);
+          setUpdateError(t.system.updateCheckFailed);
+        }
+        return;
+      }
+      setUpdateResult(null);
+      setUpdateError(err instanceof Error ? err.message : t.system.updateCheckFailed);
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (updateAbortRef.current === controller) {
+        updateAbortRef.current = null;
+        updateInFlightRef.current = false;
+        setCheckingUpdates(false);
+      }
+    }
+  };
+
+  const safeReleaseUrl = updateResult
+    ? toSafeGitHubReleaseUrl(updateResult.release_url, updateResult.repository)
+    : null;
+  const updateStatusLabel = updateResult
+    ? {
+        update_available: t.system.updateAvailable,
+        up_to_date: t.system.upToDate,
+        no_releases: t.system.noReleases,
+        disabled: t.system.updatesDisabled,
+        error: t.system.updateCheckFailed,
+      }[updateResult.status]
+    : null;
+  const updateBadgeTone = updateResult
+    ? {
+        update_available: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300",
+        up_to_date: "border-[#232b36] bg-[#161b22] text-slate-200",
+        no_releases: "border-[#232b36] bg-[#161b22] text-[#9ca8b8]",
+        disabled: "border-amber-500/35 bg-amber-500/10 text-amber-200",
+        error: "border-rose-500/35 bg-rose-500/10 text-rose-300",
+      }[updateResult.status]
+    : "";
 
   return (
     <div className="space-y-6">
@@ -350,6 +417,76 @@ export default function SystemTelemetryPage() {
                   <span className="text-slate-100">{ver ?? "—"}</span>
                 </span>
               ))}
+            </div>
+          </section>
+
+          {/* Manual Opt-In Software Updates (GitHub Releases) */}
+          <section className="tpr-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-semibold tracking-tight text-slate-100">
+                  {t.system.updatesTitle}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#9ca8b8]">{t.system.updatesHint}</p>
+              </div>
+              <button
+                type="button"
+                disabled={checkingUpdates}
+                onClick={() => void handleCheckUpdates()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1e2530] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-[#788496] ${checkingUpdates ? "animate-spin motion-reduce:animate-none" : ""}`}
+                />
+                {checkingUpdates ? t.system.checkingUpdatesBtn : t.system.checkUpdatesBtn}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 text-xs">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                  <span className="text-[#9ca8b8]">
+                    {t.system.currentVersion}:{" "}
+                    <strong className="text-slate-100">v{data.health.version}</strong>
+                  </span>
+                  {updateResult?.latest_version ? (
+                    <span className="text-[#9ca8b8]">
+                      · {t.system.latestVersion}:{" "}
+                      <strong className="text-slate-100">v{updateResult.latest_version}</strong>
+                      {updateResult.published_at
+                        ? ` (${formatShortDate(updateResult.published_at)})`
+                        : ""}
+                    </span>
+                  ) : null}
+                  {updateResult && updateStatusLabel ? (
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${updateBadgeTone}`}
+                    >
+                      {updateStatusLabel}
+                      {updateResult.cached ? ` · ${t.system.cachedLabel}` : ""}
+                    </span>
+                  ) : null}
+                </div>
+                <p className={updateError ? "text-rose-300" : "text-[#9ca8b8]"}>
+                  {updateError
+                    ? updateError
+                    : updateResult
+                      ? updateResult.message
+                      : t.system.updatesIdleHint}
+                </p>
+              </div>
+
+              {safeReleaseUrl ? (
+                <a
+                  href={safeReleaseUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400"
+                >
+                  {t.system.viewReleaseBtn}
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              ) : null}
             </div>
           </section>
         </>

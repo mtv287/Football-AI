@@ -137,6 +137,41 @@ export function isSafeExternalUrl(raw: string | null | undefined): raw is string
   return toSafeExternalUrl(raw) !== null;
 }
 
+const GITHUB_RELEASE_TAG_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+export function toSafeGitHubReleaseUrl(
+  raw: string | null | undefined,
+  repository: string,
+): string | null {
+  if (!raw || !repository) return null;
+  if (
+    raw.length > 512 ||
+    /\s/.test(raw) ||
+    CONTROL_CHAR_RE.test(raw) ||
+    raw.includes("\\") ||
+    raw.includes("%") ||
+    raw.includes("?") ||
+    raw.includes("#")
+  ) {
+    return null;
+  }
+  const safe = toSafeExternalUrl(raw, 512);
+  if (!safe) return null;
+  try {
+    const parsed = new URL(safe);
+    if (parsed.hostname !== "github.com") return null;
+    const prefix = `/${repository}/releases/tag/`;
+    if (!parsed.pathname.startsWith(prefix)) return null;
+    const tagSegment = parsed.pathname.slice(prefix.length);
+    if (tagSegment === "." || tagSegment === ".." || !GITHUB_RELEASE_TAG_RE.test(tagSegment)) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 export function toAllowedBadgeUrl(raw: string | null | undefined): string | null {
   const safe = toSafeExternalUrl(raw, MAX_BADGE_URL_LEN);
   if (!safe) return null;

@@ -96,3 +96,10 @@ async def diagnostics(request: Request) -> dict[str, Any]:
         "live": request.app.state.live_manager.diagnostics_summary(),
         "runtime": _runtime_info(),
     }
+
+
+@router.post("/updates/check")
+async def check_for_updates(request: Request) -> dict[str, Any]:
+    """Manual, opt-in check against GitHub Releases (never auto-downloads or installs)."""
+    result = await request.app.state.update_checker.check()
+    return asdict(result)

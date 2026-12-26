@@ -631,7 +631,8 @@ pub fn resolve_backend_paths(
 
     Err(
         "Could not locate FOOTBALL AI backend directory containing app/desktop_runner.py \
-         and backend/.venv."
+         and backend/.venv. Start the local FastAPI backend on http://127.0.0.1:8000 for \
+         attach mode, or launch from the repository workspace containing backend/.venv."
             .to_owned(),
     )
 }

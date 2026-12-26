@@ -41,6 +41,7 @@ Thumbs.db
 # Node & Tauri (Phase 5+)
 node_modules/
 .next/
+dist/
 frontend/out/
 frontend/src-tauri/target/
 frontend/src-tauri/gen/
