@@ -824,7 +824,7 @@ class SQLiteFootballDataRepository:
             " end_x, end_y, body_part, technique, source_name, source_url,"
             " retrieved_at, extra_json FROM match_events",
             where,
-            "ORDER BY period ASC, minute ASC, second ASC, event_index ASC LIMIT ? OFFSET ?",
+            "ORDER BY period ASC, minute ASC, second ASC, event_index ASC, id ASC LIMIT ? OFFSET ?",
         )
         with open_connection(self.db_path, readonly=True) as conn:
             total = int(conn.execute(count_sql, params).fetchone()[0])

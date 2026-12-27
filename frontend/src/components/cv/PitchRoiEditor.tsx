@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import type { RoiPoint, RoiPolygon } from "@/lib/types";
@@ -33,11 +33,51 @@ export function PitchRoiEditor({
   const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const [mediaAspect, setMediaAspect] = useState<number>(16 / 9);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (disabled && draggingIdx !== null) {
+      setDraggingIdx(null);
+    }
+  }, [disabled, draggingIdx]);
+
+  useEffect(() => {
+    setMediaAspect(16 / 9);
+  }, [previewImageUrl]);
 
   const updateVertex = (idx: number, nextPt: RoiPoint) => {
     if (!value) return;
     const copy = value.map((pt, i) => (i === idx ? nextPt : pt)) as RoiPolygon;
     onChange(copy);
+  };
+
+  const handleCoordChange = (idx: number, axis: 0 | 1, raw: string) => {
+    const key = `${idx}-${axis}`;
+    setDrafts((prev) => ({ ...prev, [key]: raw }));
+    if (raw.trim() === "" || !value) return;
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return;
+    const clamped = clamp01(num);
+    const cur = value[idx];
+    if (!cur) return;
+    updateVertex(idx, axis === 0 ? [clamped, cur[1]] : [cur[0], clamped]);
+  };
+
+  const handleCoordBlur = (idx: number, axis: 0 | 1) => {
+    const key = `${idx}-${axis}`;
+    const raw = drafts[key];
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    if (raw === undefined || !value) return;
+    const cur = value[idx];
+    if (!cur) return;
+    const num = raw.trim() === "" ? 0 : Number(raw);
+    const clamped = clamp01(num);
+    updateVertex(idx, axis === 0 ? [clamped, cur[1]] : [cur[0], clamped]);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -101,52 +141,63 @@ export function PitchRoiEditor({
 
       {value ? (
         <>
-          <div className="relative aspect-video w-full overflow-hidden rounded-md border border-[#232b36] bg-[#090b0e]">
-            {previewImageUrl ? (
-              <img
-                src={previewImageUrl}
-                alt={t.cvUpgrades.roiTitle}
-                className="h-full w-full select-none object-contain"
-                draggable={false}
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_center,#102116_0%,#090b0e_80%)]" />
-            )}
-
-            <svg
-              ref={svgRef}
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-              className="absolute inset-0 h-full w-full touch-none"
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              aria-label={t.cvUpgrades.roiTitle}
+          <div className="flex w-full items-center justify-center overflow-hidden rounded-md border border-[#232b36] bg-[#090b0e]">
+            <div
+              className="relative max-h-72 w-full"
+              style={{ aspectRatio: String(mediaAspect) }}
             >
-              <polygon
-                points={pointsAttr}
-                fill="rgba(16, 185, 129, 0.14)"
-                stroke="rgb(52, 211, 153)"
-                strokeWidth="0.8"
-              />
-              {value.map(([x, y], idx) => (
-                <circle
-                  key={idx}
-                  cx={x * 100}
-                  cy={y * 100}
-                  r="2.8"
-                  fill="rgb(16, 185, 129)"
-                  stroke="rgb(9, 11, 14)"
-                  strokeWidth="0.8"
-                  className={disabled ? "opacity-50" : "cursor-grab active:cursor-grabbing"}
-                  onPointerDown={(e) => {
-                    if (disabled) return;
-                    e.currentTarget.setPointerCapture?.(e.pointerId);
-                    setDraggingIdx(idx);
+              {previewImageUrl ? (
+                <img
+                  src={previewImageUrl}
+                  alt={t.cvUpgrades.roiTitle}
+                  onLoad={(e) => {
+                    const img = e.currentTarget;
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setMediaAspect(img.naturalWidth / img.naturalHeight);
+                    }
                   }}
+                  className="h-full w-full select-none object-fill"
+                  draggable={false}
                 />
-              ))}
-            </svg>
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_center,#102116_0%,#090b0e_80%)]" />
+              )}
+
+              <svg
+                ref={svgRef}
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 h-full w-full touch-none"
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                aria-label={t.cvUpgrades.roiTitle}
+              >
+                <polygon
+                  points={pointsAttr}
+                  fill="rgba(16, 185, 129, 0.14)"
+                  stroke="rgb(52, 211, 153)"
+                  strokeWidth="0.8"
+                />
+                {value.map(([x, y], idx) => (
+                  <circle
+                    key={idx}
+                    cx={x * 100}
+                    cy={y * 100}
+                    r="2.8"
+                    fill="rgb(16, 185, 129)"
+                    stroke="rgb(9, 11, 14)"
+                    strokeWidth="0.8"
+                    className={disabled ? "opacity-50" : "cursor-grab active:cursor-grabbing"}
+                    onPointerDown={(e) => {
+                      if (disabled) return;
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      setDraggingIdx(idx);
+                    }}
+                  />
+                ))}
+              </svg>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -166,8 +217,9 @@ export function PitchRoiEditor({
                     step={0.01}
                     disabled={disabled}
                     aria-label={`${t.cvUpgrades.roiCorner} ${idx + 1} X`}
-                    value={x}
-                    onChange={(e) => updateVertex(idx, [clamp01(Number(e.target.value)), y])}
+                    value={drafts[`${idx}-0`] ?? String(x)}
+                    onChange={(e) => handleCoordChange(idx, 0, e.target.value)}
+                    onBlur={() => handleCoordBlur(idx, 0)}
                     className="tpr-input w-full rounded px-1.5 py-0.5 text-[10.5px] tabular-nums"
                   />
                   <input
@@ -177,8 +229,9 @@ export function PitchRoiEditor({
                     step={0.01}
                     disabled={disabled}
                     aria-label={`${t.cvUpgrades.roiCorner} ${idx + 1} Y`}
-                    value={y}
-                    onChange={(e) => updateVertex(idx, [x, clamp01(Number(e.target.value))])}
+                    value={drafts[`${idx}-1`] ?? String(y)}
+                    onChange={(e) => handleCoordChange(idx, 1, e.target.value)}
+                    onBlur={() => handleCoordBlur(idx, 1)}
                     className="tpr-input w-full rounded px-1.5 py-0.5 text-[10.5px] tabular-nums"
                   />
                 </div>

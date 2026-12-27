@@ -71,15 +71,18 @@ function isShotEvent(ev: MatchEventResponse): boolean {
 function PitchShotMap({
   shots,
   homeTeamId,
+  awayTeamId,
   homeTeamName,
   awayTeamName,
 }: {
   shots: MatchEventResponse[];
   homeTeamId: string;
+  awayTeamId: string;
   homeTeamName: string;
   awayTeamName: string;
 }) {
   const { t } = useI18n();
+  const goalCount = shots.filter(isGoalEvent).length;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -104,8 +107,11 @@ function PitchShotMap({
         viewBox="0 0 120 80"
         className="aspect-[3/2] w-full rounded-md border border-[#232b36] bg-[#0b130e]"
         role="img"
-        aria-label={t.matchIntel.shotMapTitle}
+        aria-label={`${t.matchIntel.shotMapTitle}: ${shots.length} shots, ${goalCount} goals`}
       >
+        <desc>
+          {homeTeamName} vs {awayTeamName}: {shots.length} shots plotted, {goalCount} goals.
+        </desc>
         {/* Pitch lines */}
         <rect x="2" y="2" width="116" height="76" fill="none" stroke="#234230" strokeWidth="0.6" />
         <line x1="60" y1="2" x2="60" y2="78" stroke="#234230" strokeWidth="0.6" />
@@ -118,14 +124,21 @@ function PitchShotMap({
         {shots.map((ev) => {
           if (ev.location_x === null || ev.location_y === null) return null;
           const isHome = ev.team_id === homeTeamId;
+          const isAway = ev.team_id === awayTeamId;
           // Mirror away team shots horizontally so both teams attack opposite ends cleanly.
-          const cx = isHome ? ev.location_x : 120 - ev.location_x;
-          const cy = isHome ? ev.location_y : 80 - ev.location_y;
+          const cx = isAway ? 120 - ev.location_x : ev.location_x;
+          const cy = isAway ? 80 - ev.location_y : ev.location_y;
           const xg = ev.xg ?? 0.05;
           const r = Math.max(1.2, Math.min(3.8, 1.0 + Math.sqrt(xg) * 3.0));
           const goal = isGoalEvent(ev);
-          const stroke = isHome ? "#34d399" : "#38bdf8";
-          const fill = goal ? stroke : isHome ? "rgba(52,211,153,0.22)" : "rgba(56,189,248,0.22)";
+          const stroke = isHome ? "#34d399" : isAway ? "#38bdf8" : "#94a3b8";
+          const fill = goal
+            ? stroke
+            : isHome
+              ? "rgba(52,211,153,0.22)"
+              : isAway
+                ? "rgba(56,189,248,0.22)"
+                : "rgba(148,163,184,0.22)";
           const tip = `${ev.minute}' ${ev.player_name ?? ""} — ${ev.outcome ?? ev.event_type} (xG ${ev.xg !== null ? ev.xg.toFixed(2) : "—"})`;
           return (
             <circle
@@ -219,64 +232,69 @@ export function MatchEventsPanel({
       </div>
 
       <div className="space-y-6 p-5">
-        {homeStats && awayStats ? (
-          <div className="grid gap-6 lg:grid-cols-2">
-            {/* Comparison Bars */}
-            <div className="space-y-3">
-              <div className="flex justify-between text-xs font-semibold">
-                <span className="text-emerald-400">{homeTeamName}</span>
-                <span className="text-sky-400">{awayTeamName}</span>
+        {(homeStats && awayStats) || shotEvents.length > 0 ? (
+          <div
+            className={`grid gap-6 ${homeStats && awayStats && shotEvents.length > 0 ? "lg:grid-cols-2" : ""}`}
+          >
+            {homeStats && awayStats ? (
+              /* Comparison Bars */
+              <div className="space-y-3">
+                <div className="flex justify-between text-xs font-semibold">
+                  <span className="text-emerald-400">{homeTeamName}</span>
+                  <span className="text-sky-400">{awayTeamName}</span>
+                </div>
+                <StatCompareRow
+                  label={labels.statXg}
+                  homeVal={homeStats.xg}
+                  awayVal={awayStats.xg}
+                  format={(v) => v.toFixed(2)}
+                />
+                <StatCompareRow
+                  label={labels.statPossession}
+                  homeVal={homeStats.possession_pct}
+                  awayVal={awayStats.possession_pct}
+                  format={(v) => `${v.toFixed(1)}%`}
+                />
+                <StatCompareRow
+                  label={labels.statShots}
+                  homeVal={homeStats.shots}
+                  awayVal={awayStats.shots}
+                />
+                <StatCompareRow
+                  label={labels.statShotsOnTarget}
+                  homeVal={homeStats.shots_on_target}
+                  awayVal={awayStats.shots_on_target}
+                />
+                <StatCompareRow
+                  label={labels.statPassAccuracy}
+                  homeVal={homeStats.pass_accuracy_pct}
+                  awayVal={awayStats.pass_accuracy_pct}
+                  format={(v) => `${v.toFixed(1)}%`}
+                />
+                <StatCompareRow
+                  label={labels.statPressures}
+                  homeVal={homeStats.pressures}
+                  awayVal={awayStats.pressures}
+                />
+                <StatCompareRow
+                  label={labels.statTackles}
+                  homeVal={homeStats.tackles}
+                  awayVal={awayStats.tackles}
+                />
+                <StatCompareRow
+                  label={labels.statInterceptions}
+                  homeVal={homeStats.interceptions}
+                  awayVal={awayStats.interceptions}
+                />
               </div>
-              <StatCompareRow
-                label={labels.statXg}
-                homeVal={homeStats.xg}
-                awayVal={awayStats.xg}
-                format={(v) => v.toFixed(2)}
-              />
-              <StatCompareRow
-                label={labels.statPossession}
-                homeVal={homeStats.possession_pct}
-                awayVal={awayStats.possession_pct}
-                format={(v) => `${v.toFixed(1)}%`}
-              />
-              <StatCompareRow
-                label={labels.statShots}
-                homeVal={homeStats.shots}
-                awayVal={awayStats.shots}
-              />
-              <StatCompareRow
-                label={labels.statShotsOnTarget}
-                homeVal={homeStats.shots_on_target}
-                awayVal={awayStats.shots_on_target}
-              />
-              <StatCompareRow
-                label={labels.statPassAccuracy}
-                homeVal={homeStats.pass_accuracy_pct}
-                awayVal={awayStats.pass_accuracy_pct}
-                format={(v) => `${v.toFixed(1)}%`}
-              />
-              <StatCompareRow
-                label={labels.statPressures}
-                homeVal={homeStats.pressures}
-                awayVal={awayStats.pressures}
-              />
-              <StatCompareRow
-                label={labels.statTackles}
-                homeVal={homeStats.tackles}
-                awayVal={awayStats.tackles}
-              />
-              <StatCompareRow
-                label={labels.statInterceptions}
-                homeVal={homeStats.interceptions}
-                awayVal={awayStats.interceptions}
-              />
-            </div>
+            ) : null}
 
             {/* Shot Map */}
             {shotEvents.length > 0 ? (
               <PitchShotMap
                 shots={shotEvents}
                 homeTeamId={homeTeamId}
+                awayTeamId={awayTeamId}
                 homeTeamName={homeTeamName}
                 awayTeamName={awayTeamName}
               />
@@ -296,6 +314,7 @@ export function MatchEventsPanel({
                   <button
                     key={tab.id}
                     type="button"
+                    aria-pressed={filter === tab.id}
                     onClick={() => setFilter(tab.id)}
                     className={`rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       filter === tab.id
@@ -312,7 +331,8 @@ export function MatchEventsPanel({
             <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
               {filteredEvents.map((ev) => {
                 const isHome = ev.team_id === homeTeamId;
-                const teamLabel = isHome ? homeTeamName : awayTeamName;
+                const isAway = ev.team_id === awayTeamId;
+                const teamLabel = isHome ? homeTeamName : isAway ? awayTeamName : "—";
                 const goal = isGoalEvent(ev);
                 return (
                   <div

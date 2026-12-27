@@ -27,7 +27,14 @@ describe("PitchRoiEditor", () => {
     const corner1X = screen.getByLabelText("Corner 1 X");
     await user.clear(corner1X);
     await user.type(corner1X, "0.15");
+    await user.tab();
     expect(screen.getByTestId("roi-json")).toHaveTextContent("[0.15,0.22]");
+
+    const corner1Y = screen.getByLabelText("Corner 1 Y");
+    await user.clear(corner1Y);
+    await user.type(corner1Y, "0.3");
+    await user.tab();
+    expect(screen.getByTestId("roi-json")).toHaveTextContent("[0.15,0.3]");
 
     await user.click(screen.getByRole("button", { name: /Reset Quad/i }));
     expect(screen.getByTestId("roi-json")).toHaveTextContent("[[0.08,0.22]");

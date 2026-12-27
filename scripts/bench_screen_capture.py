@@ -13,7 +13,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.live.screen_capture import ScreenCapture, is_wgc_available, list_capturable_windows
+from app.live.screen_capture import (
+    ScreenCapture,
+    is_wgc_available,
+    list_capturable_windows,
+)
 
 
 def _bench_capture(label: str, *, hwnd: int, prefer_wgc: bool, frames: int = 40) -> None:

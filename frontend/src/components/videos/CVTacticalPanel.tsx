@@ -227,7 +227,7 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                     </div>
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">
-                      insufficient_data — {possEst.reason}
+                      {t.cvUpgrades.insufficientData} — {possEst.reason}
                     </p>
                   )}
                 </div>
@@ -247,7 +247,7 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                     </p>
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">
-                      insufficient_data — {passEst.reason}
+                      {t.cvUpgrades.insufficientData} — {passEst.reason}
                     </p>
                   )}
                 </div>

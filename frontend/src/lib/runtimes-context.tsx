@@ -115,11 +115,15 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
   const startedOfflineKnownRef = useRef(false);
   const checkingRef = useRef(false);
   const actionLockRef = useRef(false);
+  const startingOllamaRef = useRef(false);
+  const startingBackendRef = useRef(false);
   const logSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const reportRef = useRef<RuntimeCheckReport | null>(null);
 
-  reportRef.current = report;
+  useEffect(() => {
+    reportRef.current = report;
+  }, [report]);
 
   const appendLog = useCallback((ev: RuntimeProgressEvent) => {
     logSeqRef.current += 1;
@@ -281,6 +285,8 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
 
   const handleStartOllama = useCallback(
     async (fallbackError: string, checkFallbackError: string) => {
+      if (startingOllamaRef.current) return;
+      startingOllamaRef.current = true;
       setStartingOllama(true);
       setActionError(null);
       try {
@@ -290,6 +296,7 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
         if (!mountedRef.current) return;
         setActionError(formatTauriError(err, fallbackError));
       } finally {
+        startingOllamaRef.current = false;
         if (mountedRef.current) {
           setStartingOllama(false);
         }
@@ -299,6 +306,8 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
   );
 
   const handleStartBackend = useCallback(async (fallbackError: string) => {
+    if (startingBackendRef.current) return null;
+    startingBackendRef.current = true;
     setStartingBackend(true);
     setActionError(null);
     try {
@@ -311,6 +320,7 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
       setActionError(formatTauriError(err, fallbackError));
       return null;
     } finally {
+      startingBackendRef.current = false;
       if (mountedRef.current) {
         setStartingBackend(false);
       }

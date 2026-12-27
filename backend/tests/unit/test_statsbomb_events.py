@@ -152,9 +152,80 @@ def test_parse_statsbomb_events_aggregates_and_extracts_key_events() -> None:
     assert home.metadata["possession_method"] == "statsbomb_possession_events_share"
 
     assert [e.event_type for e in events] == ["goal", "card", "substitution"]
+    assert events[0].id == "statsbomb:event:3895302:e3"
     assert events[0].player_id == "statsbomb:player:1001"
     assert events[1].player_id is None  # unknown player gracefully nulled
     assert events[0].xg == pytest.approx(0.42)
+
+
+def test_parse_statsbomb_shootout_own_goal_cards_and_bool_coords() -> None:
+    raw_events = [
+        # Period 5 penalty shootout MUST NOT inflate team stats shots/xG.
+        {
+            "id": "so1",
+            "index": 1,
+            "period": 5,
+            "minute": 120,
+            "second": 0,
+            "type": {"name": "Shot"},
+            "team": {"id": 904},
+            "location": [108.0, 40.0],
+            "shot": {
+                "statsbomb_xg": 0.78,
+                "outcome": {"name": "Goal"},
+                "type": {"name": "Penalty"},
+            },
+        },
+        # Own goal
+        {
+            "id": "og1",
+            "index": 2,
+            "period": 1,
+            "minute": 30,
+            "second": 5,
+            "type": {"name": "Own Goal For"},
+            "team": {"id": 904},
+            "location": [True, 40.0],  # bool coord rejected
+        },
+        # Bad behaviour second yellow -> increments both yellow and red
+        {
+            "id": "bb1",
+            "index": 3,
+            "period": 2,
+            "minute": 70,
+            "second": 12,
+            "type": {"name": "Bad Behaviour"},
+            "team": {"id": 176},
+            "bad_behaviour": {"card": {"name": "Second Yellow"}},
+        },
+    ]
+    t_stats, events = parse_statsbomb_events(
+        raw_events,
+        sb_match_id=42,
+        match_id="statsbomb:match:42",
+        home_team_id="statsbomb:team:904",
+        away_team_id="statsbomb:team:176",
+        known_team_ids={"statsbomb:team:904", "statsbomb:team:176"},
+        known_player_ids=set(),
+        source_name="statsbomb",
+        source_url=EV_URL,
+        retrieved_at=NOW,
+    )
+    by_team = {s.team_id: s for s in t_stats}
+    assert by_team["statsbomb:team:904"].shots == 0
+    assert by_team["statsbomb:team:904"].xg == 0.0
+    assert by_team["statsbomb:team:176"].yellow_cards == 1
+    assert by_team["statsbomb:team:176"].red_cards == 1
+    assert [e.id for e in events] == [
+        "statsbomb:event:42:so1",
+        "statsbomb:event:42:og1",
+        "statsbomb:event:42:bb1",
+    ]
+    assert events[0].event_type == "penalty"
+    assert events[0].extra["is_shootout"] is True
+    assert events[1].event_type == "own_goal"
+    assert events[1].location_x is None and events[1].location_y is None
+    assert events[2].outcome == "second_yellow"
 
 
 @pytest.mark.asyncio

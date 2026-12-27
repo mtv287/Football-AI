@@ -56,6 +56,7 @@ def estimate_possession_and_passes(
     candidate_streak = 0
     passes = {"team_0": 0, "team_1": 0}
     controlled_frames = 0
+    eff_min_travel = max(min_pass_travel, min_track_displacement)
 
     for frame in ordered:
         if frame.ball_xy is None:
@@ -98,7 +99,7 @@ def estimate_possession_and_passes(
                 prev_team, _, prev_bx, prev_by, prev_t = confirmed_holder
                 dt = max(0.0, frame.timestamp_s - prev_t)
                 travel = math.hypot((bx - prev_bx) * ar, by - prev_by) / diag
-                if travel >= max(min_pass_travel, min_track_displacement) and dt <= max_pass_gap_s:
+                if travel >= eff_min_travel and dt <= max_pass_gap_s:
                     passes[prev_team] += 1
             confirmed_holder = (team_id, tid, bx, by, frame.timestamp_s)
 
@@ -167,7 +168,7 @@ def estimate_possession_and_passes(
             "controlled_frames": controlled_frames,
             "note": (
                 "Estimated from same-team track-to-track ball transitions "
-                f"(sample_fps={sample_fps:.1f}, min_travel={min_pass_travel:.2f}); "
+                f"(sample_fps={sample_fps:.1f}, min_travel={eff_min_travel:.2f}); "
                 "NOT official Opta/StatsBomb pass counts."
             ),
         }

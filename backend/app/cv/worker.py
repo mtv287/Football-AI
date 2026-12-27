@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.cv.models import JobConfig
+from app.cv.models_catalog import validate_local_model_name
 from app.cv.pipeline import DEFAULT_MAX_SAMPLED_FRAMES, YoloByteTrackAnalyzer, run_analysis_pipeline
 from app.logging_config import setup_logging
 from app.storage.db import init_db
@@ -82,7 +83,8 @@ def run_worker_job(
     try:
         config = JobConfig.from_dict(job.config)
         video_path = safe_resolve_under(uploads_dir, video.storage_relpath)
-        weights_path = safe_resolve_under(models_dir, config.model_name)
+        safe_model_name = validate_local_model_name(models_dir, config.model_name)
+        weights_path = safe_resolve_under(models_dir, safe_model_name)
         est_total = min(
             max_sampled_frames,
             estimate_sampled_frames(video.frame_count, video.fps, config.sample_fps),

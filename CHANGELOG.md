@@ -2,6 +2,28 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [2.0.0] - 2026-12-27 (Tactical Events, Probabilities, Fine-Tuned CV, Fast Screen Capture & Desktop Polish)
+### Added
+- **Desktop UI & UX Polish (Milestone 1):**
+  - Shell-level `RuntimesProvider` (`frontend/src/lib/runtimes-context.tsx`) keeps `/runtimes` verification report, active install state, and live `runtime:progress` logs persistent across tab navigation without re-running `check_runtimes()`.
+  - Clickable bottom-left sidebar version card & popover (`VersionUpdateCard.tsx` + shared `useUpdateCheck` hook, EN/VI/JA): shows `Installed v2.0.0`, manual **`Check for updates`** (`POST /api/v1/system/updates/check`), **`Other versions`** link (`https://github.com/mtv287/Football-AI/releases`), and inline status/error feedback.
+  - Genericized `/live` `screenHint` copy across EN/VI/JA (no third-party brand mentions).
+- **Phase A — StatsBomb Events & Deterministic Outcome Probabilities (Milestone 2):**
+  - Consolidated atomic SQLite **`SCHEMA_VERSION = 3`** migration (`backend/app/storage/db.py`): adds `match_team_stats` and `match_events` tables and expands `tracks`/`detections.object_class` `CHECK` constraints to `('player', 'goalkeeper', 'referee', 'ball')` with pre-transaction `PRAGMA foreign_keys = OFF` and `PRAGMA foreign_key_check`.
+  - **StatsBomb Open Data events** parser & bounded collector (`statsbomb_events.py`, `statsbomb.py`, `GET /api/v1/football/matches/{match_id}/events`) with full provenance and Hudl/StatsBomb attribution.
+  - Deterministic **Dixon-Coles Poisson + Elo** engine (`probabilities.py`, `GET /api/v1/intelligence/matches/{match_id}/probabilities`, `GET /api/v1/intelligence/teams/predict`): chronologically leakage-safe, exact `100.0%` rounding, `insufficient_data` gating.
+  - Tactical Press Room Match Center UI (`MatchProbabilitiesCard.tsx`, `MatchEventsPanel.tsx` with SVG 120×80 shot map and filterable timeline, EN/VI/JA) plus report & RAG integration.
+- **Phase B — CV & Live Capture Upgrades (Milestone 3):**
+  - **4-corner Pitch ROI polygon** filtering (`backend/app/cv/roi.py`, `PitchRoiEditor.tsx`, `GET /api/v1/videos/{id}/thumbnail`) in both `/videos` and `/live`.
+  - Safe local **football/futsal fine-tuned YOLO** support (`models_catalog.py`, `GET /api/v1/videos/models`, dynamic COCO vs. 4-class `player`/`goalkeeper`/`referee`/`ball` per-class ByteTrack with disjoint track IDs, GK/referee excluded from outfield KMeans `k=2`, zero remote auto-download).
+  - **Ball temporal smoothing & outlier jump filter** (`ball_tracker.py`: size/aspect gate, timestamp-based alpha-beta smoother, 2-frame pass re-acquisition).
+  - Strictly quality-gated `estimated` **possession %** and **pass counts** (`possession.py`, dynamically updating `unavailable_metrics` and `CVTacticalPanel` / `LiveMetricsPanel`).
+  - **Live screen capture upgrade:** monotonic deadline pacing (`live/worker.py`), reusable-GDI-buffer `PrintWindow` (`27.6 FPS` @ 1080p), and optional MIT-licensed **`windows-capture`** WGC backend (`30.0 FPS`, `0.05 ms` read mean; `wgc` extra in `pyproject.toml`).
+- **LLM Grounding Alignment (Milestone 4):**
+  - `grounding.py` allows StatsBomb `measured` event metrics and `computed` Poisson/Elo percentages on non-CV match queries, keeps physical CV claims (`km run`, `m/s`, `xG`) strictly blocked, and allows CV possession/passes only when quality gating passed (`estimated`).
+### Changed
+- Bumped version to **`2.0.0`** across all 5 manifests (`backend/app/__init__.py`, `backend/pyproject.toml`, `frontend/package.json` + `package-lock.json`, `frontend/src-tauri/Cargo.toml` + `Cargo.lock`, `frontend/src-tauri/tauri.conf.json`) and `scripts/build_release.ps1`.
+
 ## [1.0.2] - 2026-12-26 (Runtimes Error Clarity, CUDA Install Order & Sidebar Version)
 ### Fixed
 - **Surface real Tauri string errors on `/runtimes` (`frontend/src/app/runtimes/page.tsx`):** Added private `formatTauriError(err, fallback)` helper so string rejections from Tauri `invoke()` (plus `Error.message` and message-bearing objects) appear in the error banner instead of duplicating `"Installation error"`.

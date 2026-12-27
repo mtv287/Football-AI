@@ -1,6 +1,6 @@
-# FOOTBALL AI — Final University Demo Script (`v1.0.0`)
+# FOOTBALL AI — Final University Demo Script (`v2.0.0`)
 
-A repeatable **8–10 minute** live presentation walkthrough for the local-first **FOOTBALL AI** platform (`v1.0.0`), designed for a single Windows workstation with an NVIDIA RTX 3050 6 GB GPU and zero paid APIs.
+A repeatable **8–10 minute** live presentation walkthrough for the local-first **FOOTBALL AI** platform (`v2.0.0`), designed for a single Windows workstation with an NVIDIA RTX 3050 6 GB GPU and zero paid APIs.
 
 ---
 
@@ -40,14 +40,14 @@ Run these checks **before** presenting so the demo is fast and survives unstable
 2. Open **Command Center (`/`)** and switch language briefly (**EN → VI → JA → EN**) to show full i18n in the matte **Tactical Press Room** UI.
 3. Open **System Telemetry (`/system`)**:
    - Point out live NVML **GPU VRAM**, **Ollama `qwen3:1.7b`**, **SQLite WAL + FTS5 RAG index**, and bounded single-GPU queues (`llm`, `gpu`, `football_sync`).
-   - Scroll to **Software Updates** and optionally click **Check for Updates** (note: strictly manual/opt-in — zero background network calls on launch, never auto-downloads or executes binaries).
+   - Click the bottom-left sidebar **`v2.0.0` · Check for updates** card to open the inline popover (`Installed v2.0.0`, manual **`Check for updates`**, and **`Other versions`** link — strictly opt-in, zero background network calls or auto-installs).
 
 ### Act 2 — Keyless Football Data & Deterministic Stats (1.5 min)
 1. Open **Football Data Hub (`/football`)**.
    - Show the 3 keyless collectors (**OpenFootball CC0**, **StatsBomb Open Data**, **TheSportsDB free tier**) plus optional `football-data.org` v4 key support.
    - Toggle **Computed vs Upstream** standings and switch `total` / `home` / `away`.
    - **Talking point:** Every record carries source provenance (`source_name`, `source_url`, `retrieved_at`). Computed tables are deterministically derived from match rows with knockout stages excluded — zero LLM math.
-2. Click any match scoreline to open **Match Center (`/matches/detail?id=...`)** and open a team page to show **form, home/away splits, and same-source H2H**.
+2. Click any match scoreline to open **Match Center (`/matches/detail?id=...`)** to show **Dixon-Coles Poisson + Elo Win/Draw/Loss probabilities (`computed`)**, plus **StatsBomb Open Data events** (comparison bars, SVG 120×80 shot map, filterable timeline) when synced for a supported match. Open a team page for **form, home/away splits, and same-source H2H**.
 
 ### Act 3 — Batch Video & Computer Vision Lab (2 min)
 1. Open **Video & CV Lab (`/videos`)** and select `football1.mp4` (or upload a short MP4 clip).

@@ -90,6 +90,17 @@ Snapshot copy of `data/football_ai.db` (`10.0 MB` WAL, `793` RAG docs), mocked O
 | Static `frontend/out/` export | **`1.55 MB`** (`63` files) | `1.19 MB` total JS across all routes; largest chunk `213.9 KB` (`framework-*.js`) |
 
 ## Observed Limitations & Tuning Guidance
+### 7. `v2.0.0` Live Screen Capture Backend Benchmark (`scripts/bench_screen_capture.py`)
+Measured on Windows 11 Build 26200 + RTX 3050 (`1920x1032` window & primary monitor, 40 frames @ 30 FPS deadline pacing):
+
+| Target / Backend | Frames OK | Mean Read (ms) | P50 Read (ms) | Effective FPS |
+|---|---:|---:|---:|---:|
+| Primary Monitor (`WGC`, `windows-capture`) | 40/40 | **0.05** | **0.01** | **30.0** |
+| Primary Monitor (`ImageGrab` fallback) | 40/40 | 29.87 | 28.98 | 28.0 |
+| Window (`WGC`, `windows-capture`) | 40/40 | **0.05** | **0.02** | **30.0** |
+| Window (buffer-reused `PrintWindow`) | 40/40 | 29.71 | 28.90 | 27.6 |
+
+## Observed Limitations & Tuning Guidance
 1. **Cold load spike:** The very first Ollama load after a reboot/cold cache took ~48 s; `FAI_OLLAMA_TIMEOUT_S=120` accommodates this safely. Subsequent reloads from OS cache take ~2.5 s.
 2. **VRAM accounting on Windows WDDM:** NVML `mem.used` reports ~140 MiB more than `nvidia-smi` (includes driver-reserved memory), while `vram_free_mb` matches `nvidia-smi` within 1 MiB.
 3. **1.7B model factual accuracy without RAG:** During live API testing with `think=false`, `qwen3:1.7b` gave an inaccurate definition of "false nine". Keep responses tagged `source: "llm_generated"` and do not rely on ungrounded 1.7B weights for football facts — Phase 4 RAG + structured CV/DB context is required. Larger quantized models (e.g., 4B Q4) may be evaluated later once Phase 2 VRAM budgets are measured.

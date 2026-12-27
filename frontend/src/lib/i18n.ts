@@ -563,6 +563,7 @@ const MESSAGES = {
       passesWord: "passes",
       captureBackendLabel: "Capture",
       roiFilteredLabel: "ROI Filtered",
+      insufficientData: "Insufficient data",
     },
   },
   vi: {
@@ -1050,6 +1051,7 @@ const MESSAGES = {
       passesWord: "đường chuyền",
       captureBackendLabel: "Bộ bắt hình",
       roiFilteredLabel: "Đã lọc ROI",
+      insufficientData: "Chưa đủ dữ liệu",
     },
   },
   ja: {
@@ -1537,6 +1539,7 @@ const MESSAGES = {
       passesWord: "本",
       captureBackendLabel: "キャプチャ",
       roiFilteredLabel: "ROI除外",
+      insufficientData: "データ不足",
     },
   },
 } as const;

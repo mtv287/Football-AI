@@ -414,6 +414,8 @@ def compute_cv_tactical_summary(
     frame_timestamps: dict[int, float] = {}
     player_conf_sum = 0.0
     total_p_dets = 0
+    outfield_p_dets = 0
+    outfield_unknown_dets = 0
     ball_conf_sum = 0.0
     ball_dets: list[DetectionRecord] = []
     team_points: dict[str, list[tuple[float, float]]] = {"team_0": [], "team_1": [], "unknown": []}
@@ -436,6 +438,10 @@ def compute_cv_tactical_summary(
                     if det.track_id is not None
                     else "unknown"
                 )
+                if det.object_class == "player":
+                    outfield_p_dets += 1
+                    if team == "unknown":
+                        outfield_unknown_dets += 1
                 pt = (det.foot_x_norm, det.foot_y_norm)
                 team_points.setdefault(team, []).append(pt)
                 if det.track_id is not None and det.track_id in conf_by_track:
@@ -474,7 +480,7 @@ def compute_cv_tactical_summary(
     t0_n = len(team_points["team_0"])
     t1_n = len(team_points["team_1"])
     unk_n = len(team_points["unknown"])
-    unknown_ratio = (unk_n / total_p_dets) if total_p_dets > 0 else 0.0
+    unknown_ratio = (outfield_unknown_dets / outfield_p_dets) if outfield_p_dets > 0 else 0.0
 
     t0_side, t0_name = _resolve_mapped_team(link.team_0_match_side if link else None, match)
     t1_side, t1_name = _resolve_mapped_team(link.team_1_match_side if link else None, match)

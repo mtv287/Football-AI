@@ -151,9 +151,12 @@ class RollingTeamClassifier:
 class _WindowFrame:
     seq: int
     loop_epoch: int
+    monotonic_ts: float
     players: tuple[tuple[float, float, TeamId, float, int | None], ...]
     balls: tuple[tuple[float, float, float], ...]
     aspect_ratio: float
+    outfield_count: int = 0
+    outfield_unknown_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -168,6 +171,8 @@ class _WindowAggregate:
     win_ball_frames: int
     sep_dists: list[float]
     sep_dx: list[float]
+    outfield_total: int
+    outfield_unknown: int
 
 
 class RollingLiveAnalytics:
@@ -224,6 +229,8 @@ class RollingLiveAnalytics:
 
         players: list[tuple[float, float, TeamId, float, int | None]] = []
         balls: list[tuple[float, float, float]] = []
+        outfield_count = 0
+        outfield_unknown_count = 0
         fw, fh = max(1, frame_w), max(1, frame_h)
 
         for det in detections:
@@ -237,6 +244,10 @@ class RollingLiveAnalytics:
                     if det.track_id is not None
                     else ("unknown", 0.0)
                 )
+                if det.object_class == "player":
+                    outfield_count += 1
+                    if team == "unknown":
+                        outfield_unknown_count += 1
                 players.append((round(cx, 5), round(foot_y, 5), team, tconf, det.track_id))
             elif det.object_class == "ball":
                 balls.append((round(cx, 5), round(cy, 5), det.conf))
@@ -250,9 +261,12 @@ class RollingLiveAnalytics:
             _WindowFrame(
                 seq=seq,
                 loop_epoch=loop_epoch,
+                monotonic_ts=monotonic_now,
                 players=tuple(players),
                 balls=tuple(balls),
                 aspect_ratio=fw / fh,
+                outfield_count=outfield_count,
+                outfield_unknown_count=outfield_unknown_count,
             )
         )
 
@@ -272,8 +286,12 @@ class RollingLiveAnalytics:
         win_ball_frames = 0
         sep_dists: list[float] = []
         sep_dx: list[float] = []
+        outfield_total = 0
+        outfield_unknown = 0
 
         for frame in self._window:
+            outfield_total += frame.outfield_count
+            outfield_unknown += frame.outfield_unknown_count
             f_t0: list[tuple[float, float]] = []
             f_t1: list[tuple[float, float]] = []
             for px, py, team, tconf, tid in frame.players:
@@ -310,6 +328,8 @@ class RollingLiveAnalytics:
             win_ball_frames=win_ball_frames,
             sep_dists=sep_dists,
             sep_dx=sep_dx,
+            outfield_total=outfield_total,
+            outfield_unknown=outfield_unknown,
         )
 
     def _compute_ball_block(self, win_ball_ratio: float, has_ball_data: bool) -> dict[str, Any]:
@@ -464,7 +484,9 @@ class RollingLiveAnalytics:
         t0_n = len(agg.team_pts["team_0"])
         t1_n = len(agg.team_pts["team_1"])
         unk_n = len(agg.team_pts["unknown"])
-        unknown_ratio = (unk_n / win_p_dets) if win_p_dets else 0.0
+        unknown_ratio = (
+            (agg.outfield_unknown / agg.outfield_total) if agg.outfield_total else 0.0
+        )
         win_ball_ratio = (agg.win_ball_frames / agg.win_len) if agg.win_len else 0.0
         session_ball_ratio = (
             self._total_frames_with_ball / self._total_frames if self._total_frames else 0.0
@@ -473,10 +495,11 @@ class RollingLiveAnalytics:
             win_ball_ratio >= self._ball_min_ratio
             and len(agg.ball_pts) >= MIN_BALL_DETECTIONS_FOR_ANALYTICS
         )
+        base_ts = self._window[0].monotonic_ts if self._window else 0.0
         poss_frames = [
             PossessionFrame(
                 frame_idx=f.seq,
-                timestamp_s=f.seq / max(0.5, self._sample_fps),
+                timestamp_s=max(0.0, f.monotonic_ts - base_ts),
                 aspect_ratio=f.aspect_ratio,
                 ball_xy=(f.balls[0][0], f.balls[0][1]) if f.balls else None,
                 players=tuple((px, py, team, tid) for px, py, team, _, tid in f.players),

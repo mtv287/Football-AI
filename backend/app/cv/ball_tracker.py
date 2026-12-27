@@ -138,8 +138,9 @@ class BallTemporalFilter:
             self._accepted += 1
             return [self._smooth_detection(det, cx, cy, fw, fh)]
 
+        eff_max_gap = max(self._max_gap_s, 2.5 / max(0.25, self._sample_fps))
         dt = max(1.0 / self._sample_fps, timestamp_s - self._last_ts)
-        if timestamp_s < self._last_ts or dt > self._max_gap_s:
+        if timestamp_s < self._last_ts or dt > eff_max_gap:
             det, cx, cy = max(plausible, key=lambda item: item[0].conf)
             self._cx, self._cy, self._vx, self._vy, self._last_ts = cx, cy, 0.0, 0.0, timestamp_s
             self._pending = None
@@ -182,7 +183,7 @@ class BallTemporalFilter:
             p_limit = min(0.35, max(0.08, self._max_speed * p_dt))
             if (
                 timestamp_s >= p_ts
-                and p_dt <= self._max_gap_s
+                and p_dt <= eff_max_gap
                 and math.hypot(cx - px, cy - py) <= p_limit
             ):
                 self._cx = cx

@@ -192,6 +192,7 @@ def test_worker_runs_job_with_stub_analyzer(
     heatmaps = tmp_path / "h"
     uploads.mkdir()
     models.mkdir()
+    (models / "yolo11n.pt").write_bytes(b"stub")
 
     vid_file = uploads / "11111111-1111-4111-8111-111111111111.mp4"
     writer = cv2.VideoWriter(str(vid_file), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (160, 120))

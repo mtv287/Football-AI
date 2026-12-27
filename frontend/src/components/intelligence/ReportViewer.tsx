@@ -27,6 +27,32 @@ function narrativePlaceholderText(status: string): string {
   return "Structured report ready. Click 'Generate AI Summary' to draft a grounded tactical summary with local Qwen3.";
 }
 
+interface ComputedProbSummary {
+  home_win_pct: number;
+  draw_pct: number;
+  away_win_pct: number;
+}
+
+function parseComputedProbabilities(raw: unknown): ComputedProbSummary | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (rec.status !== "computed") return null;
+  const h = rec.home_win_pct;
+  const d = rec.draw_pct;
+  const a = rec.away_win_pct;
+  if (
+    typeof h !== "number" ||
+    !Number.isFinite(h) ||
+    typeof d !== "number" ||
+    !Number.isFinite(d) ||
+    typeof a !== "number" ||
+    !Number.isFinite(a)
+  ) {
+    return null;
+  }
+  return { home_win_pct: h, draw_pct: d, away_win_pct: a };
+}
+
 export function ReportViewer({ report, onUpdated }: ReportViewerProps) {
   const { t } = useI18n();
   const [generating, setGenerating] = useState(false);
@@ -181,6 +207,23 @@ export function ReportViewer({ report, onUpdated }: ReportViewerProps) {
         </section>
 
         {/* Warnings & Unavailable Metrics */}
+        {(() => {
+          const probSummary = parseComputedProbabilities(
+            structured.football_analytics?.outcome_probabilities,
+          );
+          if (!probSummary) return null;
+          return (
+            <div className="tpr-inset flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs tabular-nums">
+              <span className="font-medium text-slate-200">{t.matchIntel.probTitle}</span>
+              <span className="font-mono text-[11px] text-emerald-300">
+                {t.matchIntel.probHomeWin} {probSummary.home_win_pct.toFixed(1)}% ·{" "}
+                {t.matchIntel.probDraw} {probSummary.draw_pct.toFixed(1)}% ·{" "}
+                {t.matchIntel.probAwayWin} {probSummary.away_win_pct.toFixed(1)}%
+              </span>
+            </div>
+          );
+        })()}
+
         {structured.warnings.length > 0 ? (
           <div className="space-y-1.5 rounded-md border border-amber-400/30 bg-amber-400/10 p-3.5 text-xs text-amber-200">
             <p className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">

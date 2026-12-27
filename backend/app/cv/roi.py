@@ -23,15 +23,33 @@ def _shoelace_area(poly: RoiPolygon) -> float:
     return abs(acc) * 0.5
 
 
+def _on_segment(p: RoiPoint, q: RoiPoint, r: RoiPoint, eps: float = 1e-9) -> bool:
+    return (
+        min(p[0], r[0]) - eps <= q[0] <= max(p[0], r[0]) + eps
+        and min(p[1], r[1]) - eps <= q[1] <= max(p[1], r[1]) + eps
+    )
+
+
 def _segments_intersect(a: RoiPoint, b: RoiPoint, c: RoiPoint, d: RoiPoint) -> bool:
     def _orient(p: RoiPoint, q: RoiPoint, r: RoiPoint) -> float:
         return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
 
+    eps = 1e-9
     o1 = _orient(a, b, c)
     o2 = _orient(a, b, d)
     o3 = _orient(c, d, a)
     o4 = _orient(c, d, b)
-    if (o1 > 0) != (o2 > 0) and (o3 > 0) != (o4 > 0):
+    if ((o1 > eps and o2 < -eps) or (o1 < -eps and o2 > eps)) and (
+        (o3 > eps and o4 < -eps) or (o3 < -eps and o4 > eps)
+    ):
+        return True
+    if abs(o1) <= eps and _on_segment(a, c, b, eps):
+        return True
+    if abs(o2) <= eps and _on_segment(a, d, b, eps):
+        return True
+    if abs(o3) <= eps and _on_segment(c, a, d, eps):
+        return True
+    if abs(o4) <= eps and _on_segment(c, b, d, eps):
         return True
     return False
 

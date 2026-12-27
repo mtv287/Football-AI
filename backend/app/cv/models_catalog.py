@@ -50,6 +50,9 @@ def validate_local_model_name(models_dir: Path, name: str) -> str:
     cleaned = name.strip()
     if not _SAFE_MODEL_RE.match(cleaned) or ".." in cleaned:
         raise ValueError("model_name must be a safe bare .pt filename inside models/")
+    candidate = models_dir / cleaned
+    if _is_reparse_or_symlink(candidate):
+        raise ValueError("symlink model weights are not permitted")
     resolved = safe_resolve_under(models_dir, cleaned)
     if _is_reparse_or_symlink(resolved):
         raise ValueError("symlink model weights are not permitted")

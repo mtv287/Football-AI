@@ -15,7 +15,9 @@ export function useUpdateCheck(fallbackErrorMessage: string) {
 
   useEffect(() => {
     return () => {
-      abortRef.current?.abort();
+      const ctrl = abortRef.current;
+      abortRef.current = null;
+      ctrl?.abort();
     };
   }, []);
 
@@ -33,14 +35,14 @@ export function useUpdateCheck(fallbackErrorMessage: string) {
         setResult(res);
       }
     } catch (err) {
-      if (isAbortError(err)) {
-        if (abortRef.current === controller) {
-          setResult(null);
-          setError(fallbackErrorMessage);
-        }
+      if (abortRef.current !== controller) {
         return;
       }
       setResult(null);
+      if (isAbortError(err)) {
+        setError(fallbackErrorMessage);
+        return;
+      }
       setError(err instanceof Error ? err.message : fallbackErrorMessage);
     } finally {
       window.clearTimeout(timeoutId);

@@ -334,3 +334,72 @@ def test_v2_to_v3_migration_expands_object_class_and_preserves_rows(tmp_path: Pa
         assert {"match_team_stats", "match_events"} <= tables
         assert ro.execute("PRAGMA user_version").fetchone()[0] == 3
 
+
+def test_init_db_v0_with_legacy_two_class_tables_preserves_detections(tmp_path: Path) -> None:
+    """Ensure user_version=0 DB with pre-existing 2-class tables does NOT cascade-delete rows."""
+    db_path = tmp_path / "legacy_v0.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE videos (
+            id TEXT PRIMARY KEY, original_name TEXT NOT NULL, storage_relpath TEXT NOT NULL,
+            sha256 TEXT NOT NULL, size_bytes INTEGER NOT NULL, container TEXT NOT NULL,
+            codec TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+            fps REAL NOT NULL, duration_s REAL NOT NULL, frame_count INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE analysis_jobs (
+            id TEXT PRIMARY KEY, video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0.0,
+            stage TEXT NOT NULL DEFAULT 'queued', frames_total INTEGER NOT NULL DEFAULT 0,
+            frames_processed INTEGER NOT NULL DEFAULT 0, config_json TEXT NOT NULL,
+            provenance_json TEXT NOT NULL DEFAULT '{}', error_code TEXT, error_message TEXT,
+            unload_ollama INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+            started_at TEXT, finished_at TEXT
+        );
+        CREATE TABLE tracks (
+            job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+            track_id INTEGER NOT NULL,
+            object_class TEXT NOT NULL CHECK (object_class IN ('player', 'ball')),
+            first_frame INTEGER NOT NULL, last_frame INTEGER NOT NULL,
+            sample_count INTEGER NOT NULL, team_id TEXT, team_confidence REAL,
+            color_lab_json TEXT, label_source TEXT NOT NULL DEFAULT 'estimated',
+            PRIMARY KEY (job_id, track_id)
+        );
+        CREATE TABLE detections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL REFERENCES analysis_jobs(id) ON DELETE CASCADE,
+            frame_idx INTEGER NOT NULL, timestamp_s REAL NOT NULL, track_id INTEGER,
+            object_class TEXT NOT NULL CHECK (object_class IN ('player', 'ball')),
+            bbox_x1 REAL NOT NULL, bbox_y1 REAL NOT NULL, bbox_x2 REAL NOT NULL,
+            bbox_y2 REAL NOT NULL, cx_norm REAL NOT NULL, cy_norm REAL NOT NULL,
+            foot_x_norm REAL NOT NULL, foot_y_norm REAL NOT NULL, det_conf REAL NOT NULL,
+            source TEXT NOT NULL DEFAULT 'measured',
+            FOREIGN KEY (job_id, track_id) REFERENCES tracks(job_id, track_id) ON DELETE CASCADE
+        );
+        INSERT INTO videos VALUES (
+            'v0','a.mp4','a.mp4','abc',10,'mp4','h264',640,360,25.0,1.0,25,'2026-01-01T00:00:00Z'
+        );
+        INSERT INTO analysis_jobs (id,video_id,status,config_json,created_at)
+            VALUES ('j0','v0','succeeded','{}','2026-01-01T00:00:00Z');
+        INSERT INTO tracks VALUES ('j0',1,'player',0,0,1,'team_0',0.9,NULL,'estimated');
+        INSERT INTO detections (
+            job_id,frame_idx,timestamp_s,track_id,object_class,
+            bbox_x1,bbox_y1,bbox_x2,bbox_y2,
+            cx_norm,cy_norm,foot_x_norm,foot_y_norm,det_conf,source
+        ) VALUES ('j0',0,0.0,1,'player',0,0,10,20,0.1,0.1,0.1,0.2,0.9,'measured');
+        PRAGMA user_version = 0;
+        """
+    )
+    conn.close()
+
+    init_db(db_path)
+    repo = SQLiteAnalysisRepository(db_path)
+    assert len(repo.list_tracks("j0")) == 1
+    assert repo.count_detections("j0") == 1
+    with open_connection(db_path, readonly=True) as ro:
+        assert ro.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert ro.execute("PRAGMA user_version").fetchone()[0] == 3
+
+

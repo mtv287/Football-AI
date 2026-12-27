@@ -577,6 +577,7 @@ def persist_prepared_on(conn: sqlite3.Connection, prepared: PreparedBundle) -> d
                 source_url = excluded.source_url,
                 retrieved_at = excluded.retrieved_at,
                 extra_json = excluded.extra_json
+            WHERE match_events.match_id = excluded.match_id
             """,
             prepared.match_event_rows,
         )

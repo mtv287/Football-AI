@@ -10,6 +10,7 @@
 | 5b | Desktop shell: Tauri v2 Windows desktop app (`football-ai-desktop.exe`), static query-param export, zero-privilege capabilities, attach-or-spawn FastAPI supervisor with Win32 Job Object & PeekNamedPipe graceful exit | **Completed (2026-12-25)** |
 | 6 | Live analysis: stream ingestion (`file_replay`, webcam, opt-in SSRF-hardened `stream_url`), isolated real-time sampled CV worker, bounded rolling analytics & heatmaps, `/live` SSE/JPEG studio | **Completed (2026-12-26)** |
 | 7 | Optimization & release: profiling, dependency/secret audits, `v1.0.0` manifests, manual GitHub Releases update check, NSIS installer packaging, university demo script | **Completed (2026-12-26)** |
+| 8 | **`v2.0.0`** Desktop polish, StatsBomb events & Poisson/Elo probabilities (`SCHEMA_VERSION=3`), Pitch ROI, 4-class local YOLO, ball smoother, gated possession/passes, deadline-paced + optional WGC capture | **Completed (2026-12-27)** |
 
 ## Phase 1 acceptance criteria
 - [x] CUDA works (`torch 2.16.0+cu132`, FP16 1024x1024 matmul 0.19–0.23 ms on RTX 3050)
@@ -79,3 +80,12 @@
 - [x] Windows desktop NSIS packaging & reproducible release script (`scripts/build_release.ps1`): staged `FOOTBALL AI_1.0.0_x64-setup.exe` (`2.28 MB`), `football-ai-desktop.exe` (`8.77 MB`), and `SHA256SUMS.txt` in git-ignored `dist\release-v1.0.0\`
 - [x] University demo script & honest limitations (`DEMO_SCRIPT.md`) plus full docs update; parallel `security-reviewer` & `code-reviewer` findings resolved
 - [x] Final verification gates pass: `310` backend unit tests (`80%` branch cov, `ruff` clean), `48/48` frontend Vitest (`92.6%` lines / `83.6%` funcs, `tsc`/`eslint`/`next build`/`build:desktop` clean), `8/8` Rust unit tests (`clippy`/`fmt` clean), live `football-ai-desktop.exe` auto-start (`v1.0.0`, CSRF `403`, live GitHub `no_releases`, `0` orphans) + attach-mode smoke tests PASS
+
+## `v2.0.0` acceptance criteria
+- [x] Persistent shell-level `/runtimes` context (`RuntimesProvider`) + clickable bottom-left sidebar `VersionUpdateCard` (`v2.0.0` + `Check for updates` popover, EN/VI/JA) + generic `screenHint`
+- [x] Consolidated atomic `SCHEMA_VERSION=3` migration (`match_team_stats`, `match_events`, 4-class `tracks`/`detections` CHECK rebuild with FK check)
+- [x] StatsBomb Open Data events ingestion (`shots`, `passes`, `xG`, `possession`) with provenance + pure-Python Dixon-Coles Poisson + Elo outcome probabilities (`computed`, exact 100.0% rounding, `insufficient_data` gating) + Match Center UI & report summary strip
+- [x] 4-corner Pitch ROI polygon filtering in `/videos` & `/live`, local-only 4-class football/futsal YOLO catalog (`player`/`goalkeeper`/`referee`/`ball`, zero auto-download), timestamp-based ball temporal smoother & outlier jump filter, and strictly quality-gated `estimated` possession % and pass counts
+- [x] Deadline-paced screen capture with optional MIT-licensed `windows-capture` WGC backend (auto-detected) and automatic fallback to buffer-reused `PrintWindow` and `ImageGrab` (`scripts/bench_screen_capture.py`)
+- [x] LLM grounding updated for StatsBomb/probability queries and quality-gated CV possession/passes while blocking fabricated `km run`/`m/s`/`xG` on CV
+- [x] All 5 manifests + lockfiles + `scripts/build_release.ps1` bumped to `2.0.0` and portable `dist\release-v2.0.0\FootballAI-v2.0.0-win-x64.zip` + `SHA256SUMS.txt` packaged

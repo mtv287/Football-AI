@@ -2,40 +2,41 @@
 
 A local-first football (soccer) analysis platform: computer vision on match video and live streams, football data ingestion, tactical intelligence, and a grounded local AI chatbot. It uses **no paid AI APIs** — all inference runs on your own machine.
 
-> **Status:** **`v1.0.1`** — Single-ZIP Portable Package & Built-In Runtimes Manager, Live Studio, Discord-style Screen/Window Capture, 1–30 FPS Hardware Presets, Tactical Press Room UI, manual opt-in Update Check, and University Demo Script. See [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), and [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
+> **Status:** **`v2.0.0`** — Single-ZIP Portable Package & Persistent Runtimes Manager, clickable sidebar Version/Update popover, StatsBomb Open Data events & Dixon-Coles Poisson/Elo outcome probabilities (`SCHEMA_VERSION=3`), 4-corner Pitch ROI, local 4-class YOLO support, ball temporal smoothing, quality-gated `estimated` possession/passes, deadline-paced + optional WGC capture, and EN/VI/JA Tactical Press Room UI. See [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), and [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
 
 ## What works today (Phases 1–6)
 - **Local GPU & LLM Runtime:** PyTorch + CUDA (`scripts/verify_env.py`) and local Ollama + `qwen3:1.7b` (`scripts/bench_llm.py`)
 - **Computer Vision Pipeline (`backend/app/cv/`, `scripts/bench_cv_pipeline.py`):**
   - Streaming video upload (magic-byte + `ffprobe` container/codec/geometry validation)
   - Chunked 2–5 FPS sampling (`cv2.VideoCapture.grab()`)
-  - Ultralytics `yolo11n.pt` FP16 player & ball detection + player-only ByteTrack tracking (`lap`)
-  - Jersey-color team classification (HSV pitch-green mask + CIELAB KMeans)
-  - Normalized 2D density heatmaps (`all_players`, `team_0`, `team_1`, `ball`) as JSON & PNG
+  - Ultralytics `yolo11n.pt` (plus optional local-only football/futsal 4-class `.pt` weights: `player` / `goalkeeper` / `referee` / `ball`, never auto-downloaded) FP16 detection + per-class ByteTrack tracking (`lap`)
+  - 4-corner **Pitch ROI polygon** filtering (exclude spectators/coaches outside the pitch) and timestamp-based **ball temporal smoother / outlier jump filter**
+  - Jersey-color team classification (HSV pitch-green mask + CIELAB KMeans; excludes GK/referee when labeled)
+  - Normalized 2D density heatmaps (`all_players`, `team_0`, `team_1`, `ball`) as JSON & PNG plus quality-gated `estimated` possession % and pass counts (otherwise `insufficient_data`)
   - Isolated CV worker subprocess (zero `torch` in FastAPI, CUDA VRAM freed on exit) + SQLite WAL persistence
 - **Live Stream & Screen Capture Studio (`backend/app/live/`, `/live`):**
-  - Real-time sampled YOLO11n + ByteTrack + rolling team clustering & 32×18 spatial heatmaps (1–30 FPS, 4 hardware presets)
-  - Safe sources: local `file_replay` (demo clip or uploaded video), local **Webcam**, **Windows Screen / Window Capture** (`PrintWindow` captures browser/YouTube windows even behind overlapping windows), and opt-in SSRF-hardened `rtsp`/`rtsps`/`http`/`https` streams (`FAI_LIVE_ALLOW_STREAM_URL=true`)
+  - Real-time sampled YOLO11n (or local 4-class `.pt`) + ByteTrack + Pitch ROI + ball smoother + rolling team clustering & 32×18 spatial heatmaps (1–30 FPS, 4 hardware presets)
+  - Safe sources: local `file_replay` (demo clip or uploaded video), local **Webcam**, deadline-paced **Windows Screen / Window Capture** (optional MIT-licensed `windows-capture` WGC backend with automatic fallback to buffer-reused `PrintWindow` and `ImageGrab`), and opt-in SSRF-hardened `rtsp`/`rtsps`/`http`/`https` streams (`FAI_LIVE_ALLOW_STREAM_URL=true`)
   - 1-slot latest-frame mailbox (flat RAM), SSE telemetry with automatic polling fallback, and JPEG Blob preview
 - **Football Data Engine (`backend/app/football/`, SQLite WAL behind `FootballDataRepository` Protocol):**
-  - Keyless collectors: **OpenFootball** (CC0), **StatsBomb Open Data** (with attribution + bounded lineups), **TheSportsDB Free Tier** (`key=123`)
+  - Keyless collectors: **OpenFootball** (CC0), **StatsBomb Open Data** (with attribution + bounded lineups + match events: shots, passes, xG, possession), **TheSportsDB Free Tier** (`key=123`)
   - Optional **football-data.org v4** collector activated via `FAI_FOOTBALL_DATA_API_KEY` in `backend/.env`
   - Hardened outbound HTTP (HTTPS host allowlists, byte caps, sliding-window rate limits, `429`/`503` backoff, secret redaction) and per-record provenance (`source_name`, `source_url`, `retrieved_at`)
 - **Football Intelligence Engine (`backend/app/intelligence/`, SQLite WAL + FTS5 + local CPU vectors):**
-  - Deterministic stats (`computed`): derived league tables, team form/streaks/home-away/HT-FT splits, same-source H2H, scope-isolated NULL-safe player summaries
+  - Deterministic stats (`computed`): derived league tables, team form/streaks/home-away/HT-FT splits, same-source H2H, scope-isolated NULL-safe player summaries, and **Dixon-Coles Poisson + Elo** Win/Draw/Loss (%) outcome probabilities (`computed`)
   - Honest CV tactical analytics (`measured` + `estimated` in `image_normalized` coordinates) with ball-recall quality gating (`>= 15%`), explicit unavailable-metric disclosures, and user-confirmed job-to-match linking
   - Two-tier CPU-only embeddings (Tier 0 zero-download NumPy trigram default; Tier 1 optional `[intel]` CPU ONNX via `fastembed`) + SQL-first hybrid FTS5/Vector RRF retrieval
-  - Grounded local Qwen3 chatbot with prompt-injection sanitization, isolated `<evidence_...>` context, deterministic pre-LLM abstention, and post-LLM citation/CV claim validation
-  - Two-layer persisted match/CV reports (deterministic JSON + optional `llm_generated` narrative)
+  - Grounded local Qwen3 chatbot with prompt-injection sanitization, isolated `<evidence_...>` context, deterministic pre-LLM abstention (reads pre-computed StatsBomb/probability tables and quality-gated CV estimates; never fabricates metrics), and post-LLM citation/CV claim validation
+  - Two-layer persisted match/CV reports (deterministic JSON + outcome probability strip + optional `llm_generated` narrative)
 - **Next.js 15 Studio & Tauri v2 Desktop Shell (`frontend/`, `frontend/src-tauri/`):**
-  - Matte **Tactical Press Room** UI with **EN / VI / JA** i18n across 12 statically exportable App Router routes (Command Center, Video & CV Lab, Live Studio, Football Data Hub, Match Center, Team Analytics + H2H, Players, Reports & Search, Grounded AI Chat, System Telemetry)
+  - Matte **Tactical Press Room** UI with **EN / VI / JA** i18n across 13 statically exportable App Router routes (Command Center, Video & CV Lab, Live Studio, Football Data Hub, Match Center with events/shot map/probabilities, Team Analytics + H2H, Players, Reports & Search, Grounded AI Chat, System Telemetry, Persistent Runtimes Manager) plus clickable bottom-left **`v2.0.0`** update popover
   - Dual-mode build: web mode (`http://127.0.0.1:3000`) with hardened loopback rewrite proxy and native Windows desktop shell (`football-ai-desktop.exe` via Tauri v2 + WebView2) with Win32 Job Object + `PeekNamedPipe` graceful backend cleanup
 - **FastAPI backend (localhost only):**
   - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/system/updates/check` (manual opt-in) · `POST /api/v1/chat` (optional `grounding=true`)
-  - `POST/GET /api/v1/videos[/{video_id}[/jobs]]` · `GET /api/v1/jobs[/{job_id}[/results|/heatmaps/{scope}]]`
+  - `POST/GET /api/v1/videos[/{video_id}[/jobs|/thumbnail]]` · `GET /api/v1/videos/models` · `GET /api/v1/jobs[/{job_id}[/results|/heatmaps/{scope}]]`
   - `GET  /api/v1/live/sources` · `GET /api/v1/live/status` · `POST /api/v1/live/start` · `POST /api/v1/live/stop` · `GET /api/v1/live/events` · `GET /api/v1/live/frame` · `GET /api/v1/live/heatmaps/{scope}`
-  - `GET  /api/v1/football/sources` · `POST /api/v1/football/sync` · `GET /api/v1/football/sync/runs[/{run_id}]` · `leagues` · `teams` · `players` · `matches`
-  - `PUT/GET/DELETE /api/v1/intelligence/jobs/{job_id}/match-link` · `tactical-summary` · `standings/computed` · `analytics` · `head-to-head` · `summary` · `index/rebuild` · `search` · `chat` · `reports[/{report_id}[/narrative]]`
+  - `GET  /api/v1/football/sources` · `POST /api/v1/football/sync` · `GET /api/v1/football/sync/runs[/{run_id}]` · `leagues` · `teams` · `players` · `matches[/{match_id}/events]`
+  - `PUT/GET/DELETE /api/v1/intelligence/jobs/{job_id}/match-link` · `tactical-summary` · `standings/computed` · `analytics` · `head-to-head` · `summary` · `matches/{match_id}/probabilities` · `teams/predict` · `index/rebuild` · `search` · `chat` · `reports[/{report_id}[/narrative]]`
 
 ## Requirements
 | Component | Requirement | Notes |
@@ -97,8 +98,8 @@ cd ..
 > **Sample clip:** Place any short legal football `.mp4` clip at `data\football1.mp4` for the built-in Live Demo Replay option and CV benchmarks (`data/` and `*.mp4` are git-ignored).
 
 ## Run
-### Option A — Portable ZIP Desktop App (v1.0.1, Recommended)
-Download **`FootballAI-v1.0.1-win-x64.zip`** from Releases (or build locally with `scripts\build_release.ps1`), extract it to a writable folder, and run **`FOOTBALL AI.exe`**.
+### Option A — Portable ZIP Desktop App (v2.0.0, Recommended)
+Download **`FootballAI-v2.0.0-win-x64.zip`** from Releases (or build locally with `scripts\build_release.ps1`), extract it to a writable folder, and run **`FOOTBALL AI.exe`**.
 
 - On first run, if Python 3.13, `backend\.venv`, PyTorch, or `models\yolo11n.pt` are missing, FOOTBALL AI opens cleanly into the built-in **Runtimes** screen.
 - Click **Setup Missing** to install required components in order with live streamed logs; once verified, the app auto-starts the local backend and resumes into the Command Center without restarting.
@@ -107,7 +108,7 @@ Download **`FootballAI-v1.0.1-win-x64.zip`** from Releases (or build locally wit
 ```powershell
 # Build the portable ZIP + SHA256SUMS.txt locally from the repo root:
 powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1
-# Output: dist\release-v1.0.1\FootballAI-v1.0.1-win-x64.zip
+# Output: dist\release-v2.0.0\FootballAI-v2.0.0-win-x64.zip
 
 # Or run in hot-reload Tauri dev mode:
 cd frontend

@@ -73,6 +73,7 @@ class MatchProbabilitiesResult:
     elo_model: ModelBreakdown | None
     source: Literal["computed"] = "computed"
     method: str = "ensemble_50_dixon_coles_poisson_50_elo"
+    is_partial: bool = False
 
 
 def _round_to_100(p_home: float, p_draw: float, p_away: float) -> tuple[float, float, float]:
@@ -248,13 +249,14 @@ def _evaluate_from_matches(
     away_team_name: str,
     source_name: str,
     as_of_utc: str | None,
+    is_partial: bool = False,
 ) -> MatchProbabilitiesResult:
-    prior_matches.sort(key=_chronological_key)
-    ratings, counts = _compute_elo_ratings(prior_matches)
+    ordered = sorted(prior_matches, key=_chronological_key)
+    ratings, counts = _compute_elo_ratings(ordered)
     home_n = counts.get(home_team_id, 0)
     away_n = counts.get(away_team_id, 0)
 
-    if len(prior_matches) < MIN_PRIOR_LEAGUE_MATCHES or home_n == 0 or away_n == 0:
+    if len(ordered) < MIN_PRIOR_LEAGUE_MATCHES or home_n == 0 or away_n == 0:
         return MatchProbabilitiesResult(
             status="insufficient_data",
             match_id=match_id,
@@ -265,12 +267,12 @@ def _evaluate_from_matches(
             away_team_name=away_team_name,
             source_name=source_name,
             as_of_utc=as_of_utc,
-            prior_matches_used=len(prior_matches),
+            prior_matches_used=len(ordered),
             home_prior_matches=home_n,
             away_prior_matches=away_n,
             reason=(
                 f"Need >= {MIN_PRIOR_LEAGUE_MATCHES} prior finished matches and >= 1 for each "
-                f"team (got {len(prior_matches)} total, home={home_n}, away={away_n})."
+                f"team (got {len(ordered)} total, home={home_n}, away={away_n})."
             ),
             home_win_pct=None,
             draw_pct=None,
@@ -284,17 +286,18 @@ def _evaluate_from_matches(
             top_scorelines=(),
             poisson_model=None,
             elo_model=None,
+            is_partial=is_partial,
         )
 
-    draws = sum(1 for it in prior_matches if it.match.home_score == it.match.away_score)
+    draws = sum(1 for it in ordered if it.match.home_score == it.match.away_score)
     draw_rate = (draws + DRAW_RATE_PRIOR_WEIGHT * DRAW_RATE_PRIOR) / (
-        len(prior_matches) + DRAW_RATE_PRIOR_WEIGHT
+        len(ordered) + DRAW_RATE_PRIOR_WEIGHT
     )
     elo_h = ratings.get(home_team_id, ELO_INITIAL)
     elo_a = ratings.get(away_team_id, ELO_INITIAL)
     pe_h, pe_d, pe_a = _elo_three_way(elo_h, elo_a, draw_rate)
 
-    lh, la = _compute_poisson_lambdas(prior_matches, home_team_id, away_team_id)
+    lh, la = _compute_poisson_lambdas(ordered, home_team_id, away_team_id)
     pp_h, pp_d, pp_a, over25, btts, top3 = _poisson_grid_metrics(lh, la)
 
     ens_h, ens_d, ens_a = _round_to_100(
@@ -315,7 +318,7 @@ def _evaluate_from_matches(
         away_team_name=away_team_name,
         source_name=source_name,
         as_of_utc=as_of_utc,
-        prior_matches_used=len(prior_matches),
+        prior_matches_used=len(ordered),
         home_prior_matches=home_n,
         away_prior_matches=away_n,
         reason=None,
@@ -331,6 +334,7 @@ def _evaluate_from_matches(
         top_scorelines=top3,
         poisson_model=ModelBreakdown(*p_rnd),
         elo_model=ModelBreakdown(*e_rnd),
+        is_partial=is_partial,
     )
 
 
@@ -342,7 +346,9 @@ def compute_match_probabilities(
     if target is None:
         return None
     m = target.match
-    all_matches, _ = _fetch_all_matches(repo, league_id=m.league_id, source_name=m.source_name)
+    all_matches, truncated = _fetch_all_matches(
+        repo, league_id=m.league_id, source_name=m.source_name
+    )
     finished = _finished_scored(all_matches)
     cutoff = m.kickoff_utc
     prior = [
@@ -364,6 +370,7 @@ def compute_match_probabilities(
         away_team_name=target.away_team_name,
         source_name=m.source_name,
         as_of_utc=cutoff,
+        is_partial=truncated,
     )
 
 
@@ -388,7 +395,7 @@ def compute_matchup_probabilities(
             "Matchup prediction requires teams from the same source "
             f"('{home.source_name}' != '{away.source_name}')"
         )
-    all_matches, _ = _fetch_all_matches(
+    all_matches, truncated = _fetch_all_matches(
         repo, league_id=league_id, source_name=home.source_name
     )
     finished = _finished_scored(all_matches)
@@ -411,4 +418,5 @@ def compute_matchup_probabilities(
         away_team_name=away.name,
         source_name=home.source_name,
         as_of_utc=as_of_utc,
+        is_partial=truncated,
     )

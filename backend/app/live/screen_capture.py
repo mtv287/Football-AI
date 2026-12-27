@@ -61,6 +61,69 @@ class _BitmapInfo(ctypes.Structure):
     _fields_ = [("bmiHeader", _BitmapInfoHeader), ("bmiColors", wintypes.DWORD * 3)]
 
 
+def _configure_win32_signatures() -> None:
+    """Declare explicit 64-bit-safe Win32 ctypes signatures once at module load."""
+    if sys.platform != "win32":
+        return
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    dwmapi = ctypes.windll.dwmapi
+
+    user32.GetWindowDC.argtypes = [wintypes.HWND]
+    user32.GetWindowDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
+    user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+    user32.PrintWindow.restype = wintypes.BOOL
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(_Rect)]
+    user32.GetWindowRect.restype = wintypes.BOOL
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteObject.restype = wintypes.BOOL
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    gdi32.DeleteDC.restype = wintypes.BOOL
+    gdi32.GetDIBits.argtypes = [
+        wintypes.HDC,
+        wintypes.HBITMAP,
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.c_void_p,
+        ctypes.POINTER(_BitmapInfo),
+        wintypes.UINT,
+    ]
+    gdi32.GetDIBits.restype = ctypes.c_int
+
+    dwmapi.DwmGetWindowAttribute.argtypes = [
+        wintypes.HWND,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
+
+_configure_win32_signatures()
+_HGDI_ERROR = (1 << (ctypes.sizeof(ctypes.c_void_p) * 8)) - 1
+
+
 def _get_window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
     """Return ``(left, top, right, bottom)`` excluding invisible DWM shadow borders."""
     if sys.platform != "win32" or hwnd <= 0:
@@ -88,8 +151,9 @@ def _get_window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
 class _PrintWindowBackend:
     """Reusable-GDI-buffer ``PrintWindow`` capture backend (zero per-frame alloc churn)."""
 
-    def __init__(self, hwnd: int) -> None:
+    def __init__(self, hwnd: int, *, max_dim: int = 4096) -> None:
         self._hwnd = hwnd
+        self._max_dim = max(120, int(max_dim))
         self._mem_dc: Any = None
         self._bmp: Any = None
         self._old_obj: Any = None
@@ -141,6 +205,10 @@ class _PrintWindowBackend:
                 gdi32.DeleteDC(mem_dc)
                 return False
             old_obj = gdi32.SelectObject(mem_dc, bmp)
+            if not old_obj or int(old_obj) == _HGDI_ERROR:
+                gdi32.DeleteObject(bmp)
+                gdi32.DeleteDC(mem_dc)
+                return False
             bmi = _BitmapInfo()
             bmi.bmiHeader.biSize = ctypes.sizeof(_BitmapInfoHeader)
             bmi.bmiHeader.biWidth = w
@@ -168,7 +236,9 @@ class _PrintWindowBackend:
             return None
         w = int(rect.right - rect.left)
         h = int(rect.bottom - rect.top)
-        if w <= 0 or h <= 0 or not self._ensure_surface(w, h):
+        if w <= 0 or h <= 0 or w > self._max_dim or h > self._max_dim:
+            return None
+        if not self._ensure_surface(w, h):
             return None
 
         ok = user32.PrintWindow(wintypes.HWND(self._hwnd), self._mem_dc, _PW_RENDERFULLCONTENT)
@@ -177,7 +247,7 @@ class _PrintWindowBackend:
         lines = gdi32.GetDIBits(
             self._mem_dc, self._bmp, 0, h, self._buf, ctypes.byref(self._bmi), _DIB_RGB_COLORS
         )
-        if lines <= 0:
+        if lines != h:
             return None
         bgra = np.frombuffer(self._buf, dtype=np.uint8).reshape((h, w, 4))
         bgr = bgra[:, :, :3].copy()
@@ -216,6 +286,8 @@ class _WgcBackend:
 
         @capture.event
         def on_frame_arrived(frame: Any, _control: Any) -> None:
+            if self._closed:
+                return
             try:
                 buf = frame.frame_buffer
                 if buf.ndim != 3 or buf.shape[2] < 3:
@@ -223,7 +295,8 @@ class _WgcBackend:
                 # Copy out of mapped D3D staging memory before callback returns.
                 bgr = np.array(buf[:, :, :3], copy=True, order="C")
                 with self._lock:
-                    self._frame = bgr
+                    if not self._closed:
+                        self._frame = bgr
                 self._ready.set()
             except Exception as exc:
                 logger.debug("WGC frame callback skipped: %s", exc)
@@ -237,6 +310,10 @@ class _WgcBackend:
         # Wait briefly for the first GPU frame to confirm capture works on this target.
         self._ready.wait(timeout=1.2)
 
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
     def has_frame(self) -> bool:
         with self._lock:
             return self._frame is not None
@@ -249,6 +326,8 @@ class _WgcBackend:
 
     def close(self) -> None:
         self._closed = True
+        with self._lock:
+            self._frame = None
         ctrl = self._control
         self._control = None
         if ctrl is not None:
@@ -378,7 +457,7 @@ class ScreenCapture:
                 logger.info("WGC init unavailable, falling back to PrintWindow: %s", exc)
 
         if self._hwnd > 0:
-            self._pw = _PrintWindowBackend(self._hwnd)
+            self._pw = _PrintWindowBackend(self._hwnd, max_dim=self._max_dim)
             self._backend_name = "printwindow"
 
     @property
@@ -420,14 +499,18 @@ class ScreenCapture:
                 return (False, None)
 
         if self._wgc is not None:
-            frame = self._wgc.grab()
-            if frame is not None:
-                return (True, self._fit_frame(frame))
+            if self._wgc.is_closed:
+                self._wgc.close()
+                self._wgc = None
+            else:
+                frame = self._wgc.grab()
+                if frame is not None:
+                    return (True, self._fit_frame(frame))
 
         bbox: tuple[int, int, int, int] | None = None
         if self._hwnd > 0:
             if self._pw is None:
-                self._pw = _PrintWindowBackend(self._hwnd)
+                self._pw = _PrintWindowBackend(self._hwnd, max_dim=self._max_dim)
             try:
                 win_bgr = self._pw.grab()
             except Exception:

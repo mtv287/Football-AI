@@ -1158,8 +1158,7 @@ export interface ScorelineProbability {
   probability_pct: number;
 }
 
-export interface MatchProbabilitiesResult {
-  status: "computed" | "insufficient_data";
+interface MatchProbabilitiesBase {
   match_id: string | null;
   league_id: string | null;
   home_team_id: string;
@@ -1171,19 +1170,41 @@ export interface MatchProbabilitiesResult {
   prior_matches_used: number;
   home_prior_matches: number;
   away_prior_matches: number;
-  reason: string | null;
-  home_win_pct: number | null;
-  draw_pct: number | null;
-  away_win_pct: number | null;
-  poisson_lambda_home: number | null;
-  poisson_lambda_away: number | null;
-  elo_home: number | null;
-  elo_away: number | null;
-  over_2_5_pct: number | null;
-  btts_pct: number | null;
-  top_scorelines: ScorelineProbability[];
-  poisson_model: ProbabilityBreakdown | null;
-  elo_model: ProbabilityBreakdown | null;
   source: "computed";
   method: string;
+  is_partial?: boolean;
 }
+
+export type MatchProbabilitiesResult =
+  | (MatchProbabilitiesBase & {
+      status: "computed";
+      reason: null;
+      home_win_pct: number;
+      draw_pct: number;
+      away_win_pct: number;
+      poisson_lambda_home: number;
+      poisson_lambda_away: number;
+      elo_home: number;
+      elo_away: number;
+      over_2_5_pct: number;
+      btts_pct: number;
+      top_scorelines: ScorelineProbability[];
+      poisson_model: ProbabilityBreakdown;
+      elo_model: ProbabilityBreakdown;
+    })
+  | (MatchProbabilitiesBase & {
+      status: "insufficient_data";
+      reason: string | null;
+      home_win_pct: null;
+      draw_pct: null;
+      away_win_pct: null;
+      poisson_lambda_home: null;
+      poisson_lambda_away: null;
+      elo_home: null;
+      elo_away: null;
+      over_2_5_pct: null;
+      btts_pct: null;
+      top_scorelines: ScorelineProbability[];
+      poisson_model: null;
+      elo_model: null;
+    });

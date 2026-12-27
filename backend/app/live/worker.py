@@ -29,6 +29,7 @@ import numpy as np
 
 from app.cv.ball_tracker import BallTemporalFilter
 from app.cv.models import JobConfig, RawDetection, TeamId
+from app.cv.models_catalog import validate_local_model_name
 from app.cv.pipeline import YoloByteTrackAnalyzer
 from app.cv.roi import RoiPolygon, is_detection_in_roi, validate_roi_polygon
 from app.live.analytics import RollingLiveAnalytics, RollingTeamClassifier
@@ -406,9 +407,11 @@ def run_worker_session(
     cfg: dict[str, Any], ipc_stream: BinaryIO, stop_event: threading.Event
 ) -> int:
     """Run the isolated live CV pipeline until ``stop_event`` or source termination."""
-    weights_path = safe_resolve_under(
-        Path(str(cfg["models_dir"])), str(cfg.get("model_name", "yolo11n.pt"))
+    models_dir = Path(str(cfg["models_dir"]))
+    safe_model_name = validate_local_model_name(
+        models_dir, str(cfg.get("model_name", "yolo11n.pt"))
     )
+    weights_path = safe_resolve_under(models_dir, safe_model_name)
     resolved = _build_resolved_source(cfg)
     raw_target = str(resolved.target) if resolved.source_type == "stream_url" else None
 

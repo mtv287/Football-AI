@@ -67,9 +67,18 @@ export function VersionUpdateCard({ appVersion }: VersionUpdateCardProps) {
     : "text-[#9ca8b8]";
 
   return (
-    <div ref={containerRef} className="relative border-t border-[#232b36] p-2.5">
+    <div
+      ref={containerRef}
+      onBlur={(e) => {
+        if (open && e.relatedTarget && !containerRef.current?.contains(e.relatedTarget as Node)) {
+          setOpen(false);
+        }
+      }}
+      className="relative border-t border-[#232b36] p-2.5"
+    >
       {open ? (
         <div
+          id="version-update-popover"
           role="dialog"
           aria-label={t.nav.versionPopoverLabel}
           className="absolute bottom-full left-2.5 right-2.5 z-50 mb-2 rounded-md border border-[#303b4a] bg-[#101318] p-3 shadow-xl shadow-black/50"
@@ -106,11 +115,20 @@ export function VersionUpdateCard({ appVersion }: VersionUpdateCardProps) {
           {error || result ? (
             <div className="mt-2.5 border-t border-[#232b36] pt-2 text-[11px] leading-relaxed">
               {error ? (
-                <p className="text-rose-300" data-testid="version-popover-status">
+                <p
+                  role="alert"
+                  className="text-rose-300"
+                  data-testid="version-popover-status"
+                >
                   {error}
                 </p>
               ) : result ? (
-                <div className="space-y-1" data-testid="version-popover-status">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-1"
+                  data-testid="version-popover-status"
+                >
                   <p className={`font-medium ${statusTone}`}>
                     {statusText}
                     {result.latest_version ? ` · v${result.latest_version}` : ""}
@@ -139,6 +157,7 @@ export function VersionUpdateCard({ appVersion }: VersionUpdateCardProps) {
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-controls={open ? "version-update-popover" : undefined}
         onClick={() => setOpen((prev) => !prev)}
         className="flex w-full items-center justify-between rounded-md border border-[#232b36] bg-[#101318] px-3 py-2 text-left transition-colors hover:border-[#303b4a] hover:bg-[#161b22]"
       >

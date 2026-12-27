@@ -36,3 +36,19 @@ def test_list_and_validate_local_cv_models(tmp_path: Path) -> None:
     for bad in ("../yolo11n.pt", "sub/yolo11n.pt", "missing.pt", "evil.exe", "bad..name.pt"):
         with pytest.raises(ValueError):
             validate_local_model_name(tmp_path, bad)
+
+
+def test_validate_local_model_name_rejects_symlink_before_resolve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.cv.models_catalog as cat
+
+    target = tmp_path / "yolo11n.pt"
+    target.write_bytes(b"weights")
+    link = tmp_path / "alias.pt"
+    link.write_bytes(b"weights")
+
+    # Simulate symlink/reparse point on the unresolved candidate path only.
+    monkeypatch.setattr(cat, "_is_reparse_or_symlink", lambda p: p == link)
+    with pytest.raises(ValueError, match="symlink"):
+        validate_local_model_name(tmp_path, "alias.pt")

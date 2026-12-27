@@ -47,3 +47,15 @@ def test_ball_filter_rejects_single_frame_jump_and_reacquires_persistent_pass() 
     assert len(a4) == 1
     flt.reset()
     assert flt.stats().ball_raw_detections == 0
+
+
+def test_ball_filter_low_sample_fps_and_out_of_order_timestamps() -> None:
+    flt = BallTemporalFilter(sample_fps=0.5)
+    assert len(flt.filter_frame([_ball(200, 500)], timestamp_s=0.0, width=1000, height=1000)) == 1
+    # At 0.5 FPS (dt=2.0s), effective max gap >= 5.0s so outlier jump is still rejected.
+    assert flt.filter_frame([_ball(950, 50)], timestamp_s=2.0, width=1000, height=1000) == []
+    assert flt.stats().ball_outliers_rejected == 1
+
+    # Out-of-order timestamp resets cleanly instead of crashing or drifting backward.
+    res = flt.filter_frame([_ball(300, 500)], timestamp_s=0.5, width=1000, height=1000)
+    assert len(res) == 1

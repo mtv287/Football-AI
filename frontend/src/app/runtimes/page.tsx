@@ -56,6 +56,14 @@ export default function RuntimesPage() {
   } = useRuntimes();
 
   const logEndRef = useRef<HTMLPreElement | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     void ensureChecked(t.runtimes.checkErrorTitle);
@@ -77,7 +85,7 @@ export default function RuntimesPage() {
     }
     markAutoStartAttempted();
     void handleStartBackend(t.runtimes.backendErrorTitle).then((snap) => {
-      if (snap && isBackendOnline(snap)) {
+      if (isMountedRef.current && snap && isBackendOnline(snap)) {
         router.push("/");
       }
     });

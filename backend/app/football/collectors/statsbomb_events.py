@@ -13,6 +13,8 @@ _SHOT_ON_TARGET_OUTCOMES = frozenset({"goal", "saved", "saved to post"})
 _MIN_COORD = 0.0
 _MAX_PITCH_X = 120.0
 _MAX_PITCH_Y = 80.0
+MAX_RAW_EVENTS = 10_000
+MAX_KEY_EVENTS_OUT = 2_000
 
 
 def _nested_name(obj: Any) -> str | None:
@@ -23,6 +25,8 @@ def _nested_name(obj: Any) -> str | None:
 
 def _parse_xy(raw: Any) -> tuple[float | None, float | None]:
     if not isinstance(raw, list) or len(raw) < 2:
+        return (None, None)
+    if isinstance(raw[0], bool) or isinstance(raw[1], bool):
         return (None, None)
     try:
         x = float(raw[0])
@@ -105,7 +109,7 @@ def parse_statsbomb_events(
     events_out: list[MatchEventRecord] = []
     total_poss_events = 0
 
-    for idx, raw in enumerate(payload):
+    for idx, raw in enumerate(payload[:MAX_RAW_EVENTS]):
         if not isinstance(raw, dict):
             continue
 
@@ -140,9 +144,10 @@ def parse_statsbomb_events(
         if ev_idx is None:
             ev_idx = idx
         ev_uuid = opt_str(raw.get("id"), max_len=64) or f"{sb_match_id}-{ev_idx}"
-        event_id = f"{source_name}:event:{ev_uuid}"
+        event_id = f"{source_name}:event:{sb_match_id}:{ev_uuid}"
         loc_x, loc_y = _parse_xy(raw.get("location"))
         safe_team_id = team_id if (team_id and team_id in known_team_ids) else None
+        can_append_event = len(events_out) < MAX_KEY_EVENTS_OUT
 
         if ev_type_name == "pass" and bucket is not None:
             pass_obj = raw.get("pass") if isinstance(raw.get("pass"), dict) else {}
@@ -166,63 +171,65 @@ def parse_statsbomb_events(
             card_name = _nested_name(foul_obj.get("card"))
             if card_name:
                 card_outcome = _record_card(bucket, card_name)
-                events_out.append(
-                    MatchEventRecord(
-                        id=event_id,
-                        match_id=match_id,
-                        team_id=safe_team_id,
-                        player_id=player_id,
-                        player_name=player_name,
-                        event_index=ev_idx,
-                        period=period,
-                        minute=minute,
-                        second=second,
-                        event_type="card",
-                        outcome=card_outcome,
-                        xg=None,
-                        location_x=loc_x,
-                        location_y=loc_y,
-                        end_x=None,
-                        end_y=None,
-                        body_part=None,
-                        technique=None,
-                        source_name=source_name,
-                        source_url=source_url,
-                        retrieved_at=retrieved_at,
-                        extra={"card_type": card_name, "source_event": "foul_committed"},
+                if can_append_event:
+                    events_out.append(
+                        MatchEventRecord(
+                            id=event_id,
+                            match_id=match_id,
+                            team_id=safe_team_id,
+                            player_id=player_id,
+                            player_name=player_name,
+                            event_index=ev_idx,
+                            period=period,
+                            minute=minute,
+                            second=second,
+                            event_type="card",
+                            outcome=card_outcome,
+                            xg=None,
+                            location_x=loc_x,
+                            location_y=loc_y,
+                            end_x=None,
+                            end_y=None,
+                            body_part=None,
+                            technique=None,
+                            source_name=source_name,
+                            source_url=source_url,
+                            retrieved_at=retrieved_at,
+                            extra={"card_type": card_name, "source_event": "foul_committed"},
+                        )
                     )
-                )
         elif ev_type_name == "bad behaviour" and bucket is not None:
             bb_obj = raw.get("bad_behaviour") if isinstance(raw.get("bad_behaviour"), dict) else {}
             card_name = _nested_name(bb_obj.get("card"))
             if card_name:
                 card_outcome = _record_card(bucket, card_name)
-                events_out.append(
-                    MatchEventRecord(
-                        id=event_id,
-                        match_id=match_id,
-                        team_id=safe_team_id,
-                        player_id=player_id,
-                        player_name=player_name,
-                        event_index=ev_idx,
-                        period=period,
-                        minute=minute,
-                        second=second,
-                        event_type="card",
-                        outcome=card_outcome,
-                        xg=None,
-                        location_x=loc_x,
-                        location_y=loc_y,
-                        end_x=None,
-                        end_y=None,
-                        body_part=None,
-                        technique=None,
-                        source_name=source_name,
-                        source_url=source_url,
-                        retrieved_at=retrieved_at,
-                        extra={"card_type": card_name, "source_event": "bad_behaviour"},
+                if can_append_event:
+                    events_out.append(
+                        MatchEventRecord(
+                            id=event_id,
+                            match_id=match_id,
+                            team_id=safe_team_id,
+                            player_id=player_id,
+                            player_name=player_name,
+                            event_index=ev_idx,
+                            period=period,
+                            minute=minute,
+                            second=second,
+                            event_type="card",
+                            outcome=card_outcome,
+                            xg=None,
+                            location_x=loc_x,
+                            location_y=loc_y,
+                            end_x=None,
+                            end_y=None,
+                            body_part=None,
+                            technique=None,
+                            source_name=source_name,
+                            source_url=source_url,
+                            retrieved_at=retrieved_at,
+                            extra={"card_type": card_name, "source_event": "bad_behaviour"},
+                        )
                     )
-                )
         elif ev_type_name == "shot":
             shot_obj = raw.get("shot") if isinstance(raw.get("shot"), dict) else {}
             outcome_name = _nested_name(shot_obj.get("outcome"))
@@ -231,8 +238,10 @@ def parse_statsbomb_events(
             end_x, end_y = _parse_xy(shot_obj.get("end_location"))
             is_goal = (outcome_name or "").lower() == "goal"
             is_penalty = (shot_type_name or "").lower() == "penalty"
+            is_shootout = period == 5
 
-            if bucket is not None:
+            # Exclude period 5 penalty shootout kicks from regulation/ET team stat totals.
+            if bucket is not None and period <= 4:
                 bucket["shots"] += 1
                 if (outcome_name or "").lower() in _SHOT_ON_TARGET_OUTCOMES:
                     bucket["shots_on_target"] += 1
@@ -240,33 +249,38 @@ def parse_statsbomb_events(
                     bucket["xg"] += xg
 
             mapped_type = "penalty" if is_penalty else ("goal" if is_goal else "shot")
-            events_out.append(
-                MatchEventRecord(
-                    id=event_id,
-                    match_id=match_id,
-                    team_id=safe_team_id,
-                    player_id=player_id,
-                    player_name=player_name,
-                    event_index=ev_idx,
-                    period=period,
-                    minute=minute,
-                    second=second,
-                    event_type=mapped_type,
-                    outcome=outcome_name,
-                    xg=xg,
-                    location_x=loc_x,
-                    location_y=loc_y,
-                    end_x=end_x,
-                    end_y=end_y,
-                    body_part=_nested_name(shot_obj.get("body_part")),
-                    technique=_nested_name(shot_obj.get("technique")),
-                    source_name=source_name,
-                    source_url=source_url,
-                    retrieved_at=retrieved_at,
-                    extra={"is_goal": is_goal, "shot_type": shot_type_name},
+            if can_append_event:
+                events_out.append(
+                    MatchEventRecord(
+                        id=event_id,
+                        match_id=match_id,
+                        team_id=safe_team_id,
+                        player_id=player_id,
+                        player_name=player_name,
+                        event_index=ev_idx,
+                        period=period,
+                        minute=minute,
+                        second=second,
+                        event_type=mapped_type,
+                        outcome=outcome_name,
+                        xg=xg,
+                        location_x=loc_x,
+                        location_y=loc_y,
+                        end_x=end_x,
+                        end_y=end_y,
+                        body_part=_nested_name(shot_obj.get("body_part")),
+                        technique=_nested_name(shot_obj.get("technique")),
+                        source_name=source_name,
+                        source_url=source_url,
+                        retrieved_at=retrieved_at,
+                        extra={
+                            "is_goal": is_goal,
+                            "shot_type": shot_type_name,
+                            "is_shootout": is_shootout,
+                        },
+                    )
                 )
-            )
-        elif ev_type_name == "own goal for":
+        elif ev_type_name == "own goal for" and can_append_event:
             events_out.append(
                 MatchEventRecord(
                     id=event_id,
@@ -293,7 +307,7 @@ def parse_statsbomb_events(
                     extra={},
                 )
             )
-        elif ev_type_name == "substitution":
+        elif ev_type_name == "substitution" and can_append_event:
             sub_obj = raw.get("substitution") if isinstance(raw.get("substitution"), dict) else {}
             replacement_name = _nested_name(sub_obj.get("replacement"))
             events_out.append(

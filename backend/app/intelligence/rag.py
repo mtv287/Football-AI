@@ -610,3 +610,20 @@ class HybridRetriever:
                 )
             )
         return out
+
+    def get_cv_quality_gates(self, job_id: str, *, ball_min_ratio: float) -> tuple[bool, bool]:
+        """Return ``(allows_estimated_possession, allows_estimated_passes)`` for a CV job."""
+        from app.intelligence.cv_analytics import compute_cv_tactical_summary
+
+        summary = compute_cv_tactical_summary(
+            self._cv,
+            job_id,
+            ball_min_ratio=ball_min_ratio,
+        )
+        if summary is None:
+            return (False, False)
+        poss_ok = (summary.estimated.get("possession_estimate") or {}).get("status") == (
+            "estimated"
+        )
+        pass_ok = (summary.estimated.get("pass_estimate") or {}).get("status") == "estimated"
+        return (poss_ok, pass_ok)

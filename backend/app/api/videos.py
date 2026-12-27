@@ -255,7 +255,10 @@ async def list_videos(
     return [_video_resp(v) for v in rows]
 
 
-def _extract_thumbnail_jpeg(video_path: Any, max_width: int = 640) -> bytes | None:
+_THUMBNAIL_SEMAPHORE = asyncio.Semaphore(2)
+
+
+def _extract_thumbnail_jpeg(video_path: Any, max_dim: int = 640) -> bytes | None:
     import cv2
 
     cap = cv2.VideoCapture(str(video_path))
@@ -266,8 +269,8 @@ def _extract_thumbnail_jpeg(video_path: Any, max_width: int = 640) -> bytes | No
         if not ok or frame is None:
             return None
         fh, fw = frame.shape[:2]
-        if fw > max_width:
-            scale = max_width / float(fw)
+        if fw > max_dim or fh > max_dim:
+            scale = max_dim / float(max(fw, fh))
             frame = cv2.resize(
                 frame, (max(2, round(fw * scale)), max(2, round(fh * scale))),
                 interpolation=cv2.INTER_AREA,
@@ -305,7 +308,8 @@ async def get_video_thumbnail(video_id: UUID, request: Request) -> Response:
         raise HTTPException(status_code=404, detail="video artifact unavailable") from exc
     if not await asyncio.to_thread(path.is_file):
         raise HTTPException(status_code=404, detail="video file missing")
-    jpeg = await asyncio.to_thread(_extract_thumbnail_jpeg, path)
+    async with _THUMBNAIL_SEMAPHORE:
+        jpeg = await asyncio.to_thread(_extract_thumbnail_jpeg, path)
     if not jpeg:
         raise HTTPException(status_code=500, detail="could not extract video thumbnail")
     return Response(content=jpeg, media_type="image/jpeg")

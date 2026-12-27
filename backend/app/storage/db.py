@@ -571,11 +571,19 @@ V3_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """,
     """
     CREATE INDEX IF NOT EXISTS idx_match_events_match_order
-        ON match_events(match_id, period, minute, second, event_index)
+        ON match_events(match_id, period, minute, second, event_index, id)
     """,
     """
     CREATE INDEX IF NOT EXISTS idx_match_events_match_type
-        ON match_events(match_id, event_type)
+        ON match_events(match_id, event_type, period, minute, second, event_index, id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_events_team
+        ON match_events(team_id) WHERE team_id IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_match_events_player
+        ON match_events(player_id) WHERE player_id IS NOT NULL
     """,
 )
 
@@ -681,6 +689,9 @@ def _table_supports_four_classes(conn: sqlite3.Connection, table_name: str) -> b
 
 def _rebuild_cv_tables_for_v3(conn: sqlite3.Connection) -> None:
     """Expand tracks/detections object_class CHECK constraints to 4 classes (caller sets FK OFF)."""
+    fk_row = conn.execute("PRAGMA foreign_keys").fetchone()
+    if fk_row is not None and int(fk_row[0]) != 0:
+        raise RuntimeError("_rebuild_cv_tables_for_v3 requires PRAGMA foreign_keys = OFF")
     conn.execute("DROP TABLE IF EXISTS detections_new")
     conn.execute("DROP TABLE IF EXISTS tracks_new")
     conn.execute(_REBUILD_TRACKS_SQL)
@@ -731,7 +742,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
             f"Database schema version {current} is newer than supported {SCHEMA_VERSION}"
         )
 
-    needs_v3_rebuild = current >= 1 and current < 3 and (
+    needs_v3_rebuild = current < 3 and (
         not _table_supports_four_classes(conn, "tracks")
         or not _table_supports_four_classes(conn, "detections")
     )
@@ -756,9 +767,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
                     conn.execute(stmt)
                 conn.execute("PRAGMA user_version = 2")
             if current < 3:
-                if needs_v3_rebuild or not _table_supports_four_classes(conn, "tracks") or (
-                    not _table_supports_four_classes(conn, "detections")
-                ):
+                if needs_v3_rebuild:
                     _rebuild_cv_tables_for_v3(conn)
                 for stmt in V3_SCHEMA_STATEMENTS:
                     conn.execute(stmt)

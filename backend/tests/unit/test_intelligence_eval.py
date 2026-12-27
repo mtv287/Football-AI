@@ -373,3 +373,104 @@ def test_eval_bullet_list_negation_does_not_mask_forbidden_cv_claim() -> None:
     reply = "- Team 0 had 64% ball possession [E1]\n- Expected goals are unavailable."
     warnings = validate_grounded_reply(reply, valid_ids={"E1"}, has_cv_evidence=True)
     assert any("uncalibrated" in w.lower() or "forbidden" in w.lower() for w in warnings)
+
+
+# v2.0.0: Non-CV match queries asking about StatsBomb xG/possession/passes or Poisson/Elo W/D/L
+# MUST NOT be blocked by the CV abstention guard.
+@pytest.mark.parametrize(
+    "query",
+    [
+        "What was Arsenal's xG and possession % against Liverpool?",
+        "How many passes completed did Arsenal have in the match?",
+        "What are the Win Draw Loss probabilities for Arsenal vs Liverpool?",
+    ],
+)
+def test_eval_v2_non_cv_statsbomb_and_probability_queries_not_blocked(query: str) -> None:
+    from app.intelligence.grounding import detect_unsupported_cv_request
+
+    assert detect_unsupported_cv_request(query, has_cv_context=False) is None
+
+
+def test_eval_v2_cv_gated_possession_and_passes_allowed_when_quality_passed() -> None:
+    from app.intelligence.grounding import detect_unsupported_cv_request
+
+    assert (
+        detect_unsupported_cv_request(
+            "What was the estimated possession % in this video clip?",
+            has_cv_context=True,
+            cv_allows_possession=True,
+        )
+        is None
+    )
+    assert (
+        detect_unsupported_cv_request(
+            "What is the pass count in this CV clip?",
+            has_cv_context=True,
+            cv_allows_passes=True,
+        )
+        is None
+    )
+    # pass accuracy and passes completed stay blocked even when pass count is allowed.
+    assert (
+        detect_unsupported_cv_request(
+            "What is the pass accuracy in this CV clip?",
+            has_cv_context=True,
+            cv_allows_passes=True,
+        )
+        is not None
+    )
+    assert (
+        detect_unsupported_cv_request(
+            "How many passes completed in this CV clip?",
+            has_cv_context=True,
+            cv_allows_passes=True,
+        )
+        is not None
+    )
+    # Mixed allowed + forbidden query MUST stay blocked.
+    assert (
+        detect_unsupported_cv_request(
+            "What was the possession % and km run in this video clip?",
+            has_cv_context=True,
+            cv_allows_possession=True,
+            cv_allows_passes=True,
+        )
+        is not None
+    )
+    # Padding past 1024 characters MUST NOT bypass abstention.
+    padded = ("Tell me about this clip. " * 60) + "What was the player top speed in m/s?"
+    assert len(padded) > 1024
+    assert (
+        detect_unsupported_cv_request(
+            padded,
+            has_cv_context=True,
+            cv_allows_possession=True,
+        )
+        is not None
+    )
+    # Physical metrics (km run / xG) ALWAYS stay blocked even when possession/passes pass.
+    assert (
+        detect_unsupported_cv_request(
+            "How many km run in this video clip?",
+            has_cv_context=True,
+            cv_allows_possession=True,
+            cv_allows_passes=True,
+        )
+        is not None
+    )
+    # Validator suppresses possession warning only when explicitly allowed.
+    warnings = validate_grounded_reply(
+        "Estimated possession was 58.2% for team_0 [E1].",
+        valid_ids={"E1"},
+        has_cv_evidence=True,
+        allow_estimated_possession=True,
+    )
+    assert warnings == []
+    # Validator still flags pass accuracy % even when pass counts are allowed.
+    acc_warnings = validate_grounded_reply(
+        "Team 0 had pass accuracy of 88.5% [E1].",
+        valid_ids={"E1"},
+        has_cv_evidence=True,
+        allow_estimated_passes=True,
+    )
+    assert acc_warnings != []
