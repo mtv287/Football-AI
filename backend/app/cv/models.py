@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-ObjectClass = Literal["player", "ball"]
+ObjectClass = Literal["player", "goalkeeper", "referee", "ball"]
 TeamId = Literal["team_0", "team_1", "unknown"]
 HeatmapScope = Literal["all_players", "team_0", "team_1", "ball"]
 
@@ -20,12 +20,17 @@ class JobConfig:
     chunk_frames: int
     grid_w: int
     grid_h: int
+    roi_polygon: tuple[tuple[float, float], ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> JobConfig:
+        raw_roi = data.get("roi_polygon")
+        roi: tuple[tuple[float, float], ...] | None = None
+        if isinstance(raw_roi, (list, tuple)) and len(raw_roi) == 4:
+            roi = tuple((float(p[0]), float(p[1])) for p in raw_roi)
         return cls(
             model_name=str(data["model_name"]),
             imgsz=int(data["imgsz"]),
@@ -35,6 +40,7 @@ class JobConfig:
             chunk_frames=int(data["chunk_frames"]),
             grid_w=int(data["grid_w"]),
             grid_h=int(data["grid_h"]),
+            roi_polygon=roi,
         )
 
 

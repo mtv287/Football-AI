@@ -7,6 +7,7 @@ import type {
   LiveSourcesResponse,
   LiveSourceType,
   LiveStatusResponse,
+  RoiPolygon,
   StartLiveRequest,
 } from "@/lib/types";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -26,6 +27,7 @@ interface LiveControlPanelProps {
   sources: LiveSourcesResponse | null;
   status: LiveStatusResponse | null;
   busyAction: "starting" | "stopping" | null;
+  roiPolygon?: RoiPolygon | null;
   onStart: (req: StartLiveRequest) => Promise<void>;
   onStop: () => Promise<void>;
   onRefreshSources?: () => Promise<void>;
@@ -35,6 +37,7 @@ export function LiveControlPanel({
   sources,
   status,
   busyAction,
+  roiPolygon = null,
   onStart,
   onStop,
   onRefreshSources,
@@ -49,6 +52,7 @@ export function LiveControlPanel({
   const [sampleFps, setSampleFps] = useState<number>(5);
   const [imgsz, setImgsz] = useState<number>(640);
   const [windowS, setWindowS] = useState<number>(60);
+  const [modelName, setModelName] = useState<string>("");
   const [overlay, setOverlay] = useState<boolean>(true);
   const [unloadOllama, setUnloadOllama] = useState<boolean>(true);
   const defaultsHydratedRef = useRef(false);
@@ -61,6 +65,9 @@ export function LiveControlPanel({
     setImgsz(sources.defaults.imgsz);
     setWindowS(sources.defaults.window_s);
     setUnloadOllama(sources.defaults.unload_ollama);
+    if (sources.defaults.model_name) {
+      setModelName(sources.defaults.model_name);
+    }
     if (!sources.demo.available && sources.uploaded_videos.length > 0) {
       setSelectedVideoId(sources.uploaded_videos[0]?.id ?? "");
     }
@@ -91,6 +98,8 @@ export function LiveControlPanel({
       sample_fps: sampleFps,
       imgsz,
       window_s: windowS,
+      ...(modelName ? { model_name: modelName } : {}),
+      ...(roiPolygon ? { roi_polygon: roiPolygon } : {}),
       overlay,
       unload_ollama: unloadOllama,
     };
@@ -388,6 +397,27 @@ export function LiveControlPanel({
       </div>
 
       {/* Toggles */}
+      {sources?.models && sources.models.length > 0 ? (
+        <label className="block space-y-1.5 border-t border-[#232b36] pt-3.5 text-xs">
+          <span className="tpr-kicker block">{t.cvUpgrades.modelLabel}</span>
+          <select
+            disabled={controlsDisabled}
+            value={modelName}
+            onChange={(e) => setModelName(e.target.value)}
+            className="tpr-input w-full rounded-md px-2.5 py-2 font-mono text-xs focus:outline-none disabled:opacity-50"
+          >
+            {sources.models.map((m) => (
+              <option key={m.filename} value={m.filename}>
+                {m.filename} ({m.profile})
+              </option>
+            ))}
+          </select>
+          <span className="block text-[10.5px] leading-snug text-[#788496]">
+            {t.cvUpgrades.modelSecurityHint}
+          </span>
+        </label>
+      ) : null}
+
       <div className="space-y-2 border-t border-[#232b36] pt-3.5 text-xs text-slate-200">
         <label className="flex items-center gap-2.5">
           <input

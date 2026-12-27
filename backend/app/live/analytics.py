@@ -16,6 +16,7 @@ import numpy as np
 
 from app.cv.heatmap import build_density_grid
 from app.cv.models import RawDetection, TeamId
+from app.cv.possession import PossessionFrame, estimate_possession_and_passes
 from app.cv.team import (
     MIN_ASSIGNMENT_CONFIDENCE,
     MIN_CLUSTER_SEPARATION,
@@ -230,14 +231,14 @@ class RollingLiveAnalytics:
             cx = max(0.0, min(1.0, ((x1 + x2) * 0.5) / fw))
             cy = max(0.0, min(1.0, ((y1 + y2) * 0.5) / fh))
             foot_y = max(0.0, min(1.0, y2 / fh))
-            if det.object_class == "player":
+            if det.object_class in ("player", "goalkeeper"):
                 team, tconf = (
                     team_by_track.get(det.track_id, ("unknown", 0.0))
                     if det.track_id is not None
                     else ("unknown", 0.0)
                 )
                 players.append((round(cx, 5), round(foot_y, 5), team, tconf, det.track_id))
-            else:
+            elif det.object_class == "ball":
                 balls.append((round(cx, 5), round(cy, 5), det.conf))
 
         self._total_player_dets += len(players)
@@ -379,6 +380,8 @@ class RollingLiveAnalytics:
         win_ball_ratio: float,
         ball_det_count: int,
         has_ball_data: bool,
+        possession_estimated: bool = False,
+        passes_estimated: bool = False,
     ) -> dict[str, Any]:
         warnings = [
             "Coordinates are image_normalized (uncalibrated frame), not top-down pitch meters.",
@@ -415,7 +418,12 @@ class RollingLiveAnalytics:
                 "ball_analytics": ball_rel,
             },
             "warnings": warnings,
-            "unavailable_metrics": [dict(item) for item in _UNAVAILABLE_CV_METRICS],
+            "unavailable_metrics": [
+                dict(item)
+                for item in _UNAVAILABLE_CV_METRICS
+                if not (possession_estimated and item["metric"] == "possession_pct")
+                and not (passes_estimated and item["metric"] == "pass_count")
+            ],
         }
 
     def _build_heatmaps(self, agg: _WindowAggregate) -> dict[str, dict[str, Any]]:
@@ -444,6 +452,9 @@ class RollingLiveAnalytics:
         dropped_frames: int,
         loop_count: int,
         peak_torch_vram_mb: float | None = None,
+        capture_backend: str | None = None,
+        roi_filtered_out_count: int = 0,
+        ball_filter_stats: dict[str, int] | None = None,
     ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         """Compute rolling telemetry snapshot and 4 rolling ``image_normalized`` heatmap grids."""
         agg = self._aggregate_window()
@@ -462,38 +473,62 @@ class RollingLiveAnalytics:
             win_ball_ratio >= self._ball_min_ratio
             and len(agg.ball_pts) >= MIN_BALL_DETECTIONS_FOR_ANALYTICS
         )
+        poss_frames = [
+            PossessionFrame(
+                frame_idx=f.seq,
+                timestamp_s=f.seq / max(0.5, self._sample_fps),
+                aspect_ratio=f.aspect_ratio,
+                ball_xy=(f.balls[0][0], f.balls[0][1]) if f.balls else None,
+                players=tuple((px, py, team, tid) for px, py, team, _, tid in f.players),
+            )
+            for f in self._window
+        ]
+        possession_est, pass_est = estimate_possession_and_passes(
+            poss_frames,
+            ball_detection_ratio=win_ball_ratio,
+            unknown_team_ratio=unknown_ratio,
+            sample_fps=self._sample_fps,
+            ball_min_ratio=self._ball_min_ratio,
+        )
+
+        measured: dict[str, Any] = {
+            "source": "measured",
+            "frames_processed": self._total_frames,
+            "window_frames": agg.win_len,
+            "window_capacity": self._window_frames,
+            "effective_window_s": round(self._window_frames / max(0.5, self._sample_fps), 1),
+            "window_capped": self._window_capped,
+            "dropped_frames": dropped_frames,
+            "loop_count": loop_count,
+            "target_sample_fps": self._sample_fps,
+            "effective_fps": self._effective_fps(),
+            "imgsz": self._imgsz,
+            "inference_ms_ema": (
+                round(self._inference_ms_ema, 2) if self._inference_ms_ema is not None else None
+            ),
+            "peak_torch_vram_mb": peak_torch_vram_mb,
+            "players_current": agg.counts[-1] if agg.counts else 0,
+            "players_per_frame": {
+                "min": int(arr_counts.min()) if arr_counts is not None else 0,
+                "mean": round(avg_players, 2),
+                "max": int(arr_counts.max()) if arr_counts is not None else 0,
+            },
+            "unique_track_ids_window": agg.unique_tracks,
+            "player_detections_session": self._total_player_dets,
+            "ball_detections_session": self._total_ball_dets,
+            "ball_detections_window": len(agg.ball_pts),
+            "frames_with_ball_window": agg.win_ball_frames,
+            "ball_detection_ratio": round(win_ball_ratio, 4),
+            "session_ball_detection_ratio": round(session_ball_ratio, 4),
+            "roi_filtered_out_count": roi_filtered_out_count,
+        }
+        if capture_backend is not None:
+            measured["capture_backend"] = capture_backend
+        if ball_filter_stats is not None:
+            measured.update(ball_filter_stats)
 
         telemetry: dict[str, Any] = {
-            "measured": {
-                "source": "measured",
-                "frames_processed": self._total_frames,
-                "window_frames": agg.win_len,
-                "window_capacity": self._window_frames,
-                "effective_window_s": round(self._window_frames / max(0.5, self._sample_fps), 1),
-                "window_capped": self._window_capped,
-                "dropped_frames": dropped_frames,
-                "loop_count": loop_count,
-                "target_sample_fps": self._sample_fps,
-                "effective_fps": self._effective_fps(),
-                "imgsz": self._imgsz,
-                "inference_ms_ema": (
-                    round(self._inference_ms_ema, 2) if self._inference_ms_ema is not None else None
-                ),
-                "peak_torch_vram_mb": peak_torch_vram_mb,
-                "players_current": agg.counts[-1] if agg.counts else 0,
-                "players_per_frame": {
-                    "min": int(arr_counts.min()) if arr_counts is not None else 0,
-                    "mean": round(avg_players, 2),
-                    "max": int(arr_counts.max()) if arr_counts is not None else 0,
-                },
-                "unique_track_ids_window": agg.unique_tracks,
-                "player_detections_session": self._total_player_dets,
-                "ball_detections_session": self._total_ball_dets,
-                "ball_detections_window": len(agg.ball_pts),
-                "frames_with_ball_window": agg.win_ball_frames,
-                "ball_detection_ratio": round(win_ball_ratio, 4),
-                "session_ball_detection_ratio": round(session_ball_ratio, 4),
-            },
+            "measured": measured,
             "estimated": {
                 "source": "estimated",
                 "coordinate_space": "image_normalized",
@@ -531,6 +566,8 @@ class RollingLiveAnalytics:
                     ),
                 },
                 "ball_analytics": self._compute_ball_block(win_ball_ratio, has_ball_data),
+                "possession_estimate": possession_est,
+                "pass_estimate": pass_est,
             },
             "data_quality": self._build_quality(
                 win_len=agg.win_len,
@@ -540,6 +577,8 @@ class RollingLiveAnalytics:
                 win_ball_ratio=win_ball_ratio,
                 ball_det_count=len(agg.ball_pts),
                 has_ball_data=has_ball_data,
+                possession_estimated=possession_est.get("status") == "estimated",
+                passes_estimated=pass_est.get("status") == "estimated",
             ),
         }
         return telemetry, self._build_heatmaps(agg)

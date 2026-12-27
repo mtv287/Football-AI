@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from app.cv.possession import PossessionFrame, estimate_possession_and_passes
 from app.storage.football_models import MatchWithTeams
 from app.storage.intelligence_models import VideoMatchLinkRecord
 from app.storage.repository import AnalysisRepository, DetectionRecord, JobRecord, TrackRecord
@@ -81,12 +82,29 @@ def format_cv_summary_text(summary: CVTacticalSummary) -> str:
         if ball["status"] == "insufficient_data"
         else f"ball_status=estimated ball_x={ball.get('mean_x_norm')}"
     )
+    poss = est.get("possession_estimate") or {}
+    passes = est.get("pass_estimate") or {}
+    if poss.get("status") == "estimated":
+        poss_note = (
+            f"estimated_possession={t0_lbl}:{poss['team_0_pct']}%/"
+            f"{t1_lbl}:{poss['team_1_pct']}%"
+        )
+    else:
+        poss_note = "possession=insufficient_data"
+    if passes.get("status") == "estimated":
+        passes_summary = (
+            f"estimated_passes={t0_lbl}:{passes['team_0_passes']}/"
+            f"{t1_lbl}:{passes['team_1_passes']}"
+        )
+    else:
+        passes_summary = "passes=insufficient_data"
     avg_p = m["players_per_frame"]["mean"]
     return (
         f"CV clip {summary.video_name or summary.video_id} job {summary.job_id} "
         f"(coord=image_normalized, NOT pitch meters): frames={m['frames_processed']}, "
         f"avg_players/frame={avg_p}, raw_track_ids={m['unique_track_ids_raw']}(fragmented), "
-        f"ball_ratio={m['ball_detection_ratio']} ({ball_note}; no possession %, no km run, no xG); "
+        f"ball_ratio={m['ball_detection_ratio']} ({ball_note}; {poss_note}; {passes_summary}; "
+        f"no km run, no xG); "
         f"{t0_lbl} share={est['team_detection_share']['team_0_share']} "
         f"mean_x={t0['mean_x_norm']}; "
         f"{t1_lbl} share={est['team_detection_share']['team_1_share']} "
@@ -303,6 +321,8 @@ def _build_quality(
     unknown_ratio: float,
     short_track_ratio: float,
     has_confirmed_mapping: bool,
+    possession_estimated: bool = False,
+    passes_estimated: bool = False,
 ) -> dict[str, Any]:
     warnings = [
         "Coordinates are image_normalized (uncalibrated broadcast frame), not pitch meters.",
@@ -352,7 +372,12 @@ def _build_quality(
             "track_continuity": track_rel,
         },
         "warnings": warnings,
-        "unavailable_metrics": [dict(item) for item in _UNAVAILABLE_CV_METRICS],
+        "unavailable_metrics": [
+            dict(item)
+            for item in _UNAVAILABLE_CV_METRICS
+            if not (possession_estimated and item["metric"] == "possession_pct")
+            and not (passes_estimated and item["metric"] == "pass_count")
+        ],
     }
 
 
@@ -377,7 +402,7 @@ def compute_cv_tactical_summary(
     video = cv_repo.get_video(resolved_job.video_id)
     aspect_ratio = (video.width / video.height) if (video and video.height > 0) else (16.0 / 9.0)
     tracks = cv_repo.list_tracks(job_id)
-    player_tracks = [t for t in tracks if t.object_class == "player"]
+    player_tracks = [t for t in tracks if t.object_class in ("player", "goalkeeper")]
     team_by_track = {t.track_id: (t.team_id or "unknown") for t in player_tracks}
     conf_by_track = {
         t.track_id: t.team_confidence for t in player_tracks if t.team_confidence is not None
@@ -386,6 +411,7 @@ def compute_cv_tactical_summary(
     frames_seen: set[int] = set()
     players_by_frame: dict[int, int] = {}
     ball_frames: set[int] = set()
+    frame_timestamps: dict[int, float] = {}
     player_conf_sum = 0.0
     total_p_dets = 0
     ball_conf_sum = 0.0
@@ -394,11 +420,14 @@ def compute_cv_tactical_summary(
     team_confs: dict[str, list[float]] = {"team_0": [], "team_1": [], "unknown": []}
     frame_team_pts: dict[int, dict[str, list[tuple[float, float]]]] = {}
     frame_players: dict[int, list[tuple[float, float, str]]] = {}
+    poss_frame_players: dict[int, list[tuple[float, float, str, int | None]]] = {}
+    poss_frame_ball: dict[int, tuple[float, float]] = {}
 
     for chunk in _iter_detection_chunks(cv_repo, job_id):
         for det in chunk:
             frames_seen.add(det.frame_idx)
-            if det.object_class == "player":
+            frame_timestamps.setdefault(det.frame_idx, det.timestamp_s)
+            if det.object_class in ("player", "goalkeeper"):
                 players_by_frame[det.frame_idx] = players_by_frame.get(det.frame_idx, 0) + 1
                 player_conf_sum += det.det_conf
                 total_p_dets += 1
@@ -415,10 +444,14 @@ def compute_cv_tactical_summary(
                 frame_players.setdefault(det.frame_idx, []).append(
                     (det.foot_x_norm, det.foot_y_norm, team)
                 )
+                poss_frame_players.setdefault(det.frame_idx, []).append(
+                    (det.foot_x_norm, det.foot_y_norm, team, det.track_id)
+                )
             elif det.object_class == "ball":
                 ball_frames.add(det.frame_idx)
                 ball_conf_sum += det.det_conf
                 ball_dets.append(det)
+                poss_frame_ball.setdefault(det.frame_idx, (det.cx_norm, det.cy_norm))
 
     frames_processed = max(
         int(resolved_job.frames_processed),
@@ -481,6 +514,23 @@ def compute_cv_tactical_summary(
         "mean_player_det_conf": mean_p_conf,
         "mean_ball_det_conf": mean_b_conf,
     }
+    poss_frames = [
+        PossessionFrame(
+            frame_idx=fidx,
+            timestamp_s=frame_timestamps.get(fidx, 0.0),
+            aspect_ratio=aspect_ratio,
+            ball_xy=poss_frame_ball.get(fidx),
+            players=tuple(poss_frame_players.get(fidx, ())),
+        )
+        for fidx in ordered_frames
+    ]
+    possession_est, pass_est = estimate_possession_and_passes(
+        poss_frames,
+        ball_detection_ratio=ball_ratio,
+        unknown_team_ratio=unknown_ratio,
+        sample_fps=float(resolved_job.config.get("sample_fps") or 5.0),
+        ball_min_ratio=ball_min_ratio,
+    )
     estimated: dict[str, Any] = {
         "source": "estimated",
         "coordinate_space": "image_normalized",
@@ -515,6 +565,8 @@ def compute_cv_tactical_summary(
             ball_min_ratio=ball_min_ratio,
             aspect_ratio=aspect_ratio,
         ),
+        "possession_estimate": possession_est,
+        "pass_estimate": pass_est,
     }
     quality = _build_quality(
         frames_processed=frames_processed,
@@ -525,6 +577,8 @@ def compute_cv_tactical_summary(
         unknown_ratio=unknown_ratio,
         short_track_ratio=short_ratio,
         has_confirmed_mapping=has_mapping,
+        possession_estimated=possession_est.get("status") == "estimated",
+        passes_estimated=pass_est.get("status") == "estimated",
     )
     return CVTacticalSummary(
         job_id=resolved_job.id,

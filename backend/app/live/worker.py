@@ -27,8 +27,10 @@ from typing import Any, BinaryIO
 import cv2
 import numpy as np
 
+from app.cv.ball_tracker import BallTemporalFilter
 from app.cv.models import JobConfig, RawDetection, TeamId
 from app.cv.pipeline import YoloByteTrackAnalyzer
+from app.cv.roi import RoiPolygon, is_detection_in_roi, validate_roi_polygon
 from app.live.analytics import RollingLiveAnalytics, RollingTeamClassifier
 from app.live.ipc import (
     MAX_JPEG_BYTES,
@@ -59,6 +61,8 @@ _TEAM_COLORS_BGR: dict[str, tuple[int, int, int]] = {
     "team_0": (153, 211, 52),
     "team_1": (248, 189, 56),
     "unknown": (160, 160, 168),
+    "goalkeeper": (240, 140, 220),
+    "referee": (60, 215, 250),
     "ball": (40, 225, 255),
 }
 
@@ -207,6 +211,7 @@ def _capture_loop(
     epoch = 0
     frame_in_epoch = 0
     epoch_start = time.monotonic()
+    screen_next_deadline = epoch_start
     consecutive_failures = 0
 
     try:
@@ -255,8 +260,14 @@ def _capture_loop(
                 if sleep_s > 0:
                     stop_event.wait(min(sleep_s, 0.25))
             elif source_type == "screen":
-                # Pace desktop screenshots gently so capture doesn't spin CPU at 200+ grabs/s.
-                stop_event.wait(1.0 / 30.0)
+                # Monotonic deadline pacing (matches file_replay) so capture time doesn't add
+                # on top of a fixed sleep interval.
+                now_mono = time.monotonic()
+                screen_next_deadline += frame_interval
+                if screen_next_deadline < now_mono:
+                    screen_next_deadline = now_mono
+                else:
+                    stop_event.wait(min(screen_next_deadline - now_mono, 0.1))
     except Exception as exc:
         logger.warning("Capture thread error: %s", scrub_log_secrets(str(exc), raw_target))
         mailbox.mark_ended(("capture_error", "Live capture source encountered an error"))
@@ -277,6 +288,7 @@ def render_preview_jpeg(
     preview_width: int,
     jpeg_quality: int,
     overlay: bool,
+    roi_polygon: RoiPolygon | None = None,
 ) -> bytes:
     """Resize frame, draw optional minimal overlays, and encode bounded in-memory JPEG."""
     fh, fw = frame_bgr.shape[:2]
@@ -289,6 +301,13 @@ def render_preview_jpeg(
         else frame_bgr.copy()
     )
 
+    if overlay and roi_polygon is not None:
+        pts = np.array(
+            [[round(x * out_w), round(y * out_h)] for x, y in roi_polygon],
+            dtype=np.int32,
+        )
+        cv2.polylines(canvas, [pts], isClosed=True, color=(129, 185, 16), thickness=1)
+
     if overlay:
         for det in detections:
             x1, y1, x2, y2 = det.bbox
@@ -299,6 +318,20 @@ def render_preview_jpeg(
                 cy = (sy1 + sy2) // 2
                 r = max(5, (sx2 - sx1) // 2 + 2)
                 cv2.circle(canvas, (cx, cy), r, _TEAM_COLORS_BGR["ball"], 2, cv2.LINE_AA)
+            elif det.object_class in ("goalkeeper", "referee"):
+                color = _TEAM_COLORS_BGR[det.object_class]
+                cv2.rectangle(canvas, (sx1, sy1), (sx2, sy2), color, 1, cv2.LINE_AA)
+                tag = "GK" if det.object_class == "goalkeeper" else "REF"
+                cv2.putText(
+                    canvas,
+                    tag,
+                    (sx1, max(12, sy1 - 4)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.36,
+                    color,
+                    1,
+                    cv2.LINE_AA,
+                )
             else:
                 team = (
                     team_by_track.get(det.track_id, ("unknown", 0.0))[0]
@@ -387,6 +420,7 @@ def run_worker_session(
     overlay = bool(cfg.get("overlay", True))
     grid_w = int(cfg.get("grid_w", 32))
     grid_h = int(cfg.get("grid_h", 18))
+    roi_poly = validate_roi_polygon(cfg.get("roi_polygon"))
 
     job_cfg = JobConfig(
         model_name=weights_path.name,
@@ -397,12 +431,14 @@ def run_worker_session(
         chunk_frames=30,
         grid_w=grid_w,
         grid_h=grid_h,
+        roi_polygon=roi_poly,
     )
     cap = open_capture(
         resolved,
         open_timeout_ms=int(cfg.get("open_timeout_ms", 5000)),
         read_timeout_ms=int(cfg.get("read_timeout_ms", 5000)),
     )
+    capture_backend: str | None = getattr(cap, "backend_name", None)
 
     mailbox = LatestFrameMailbox()
     capture_thread = threading.Thread(
@@ -421,7 +457,9 @@ def run_worker_session(
     capture_thread.start()
 
     analyzer = YoloByteTrackAnalyzer(weights_path=weights_path, config=job_cfg)
+    ball_filter = BallTemporalFilter(sample_fps=sample_fps)
     team_clf = RollingTeamClassifier()
+    roi_filtered_out = 0
     requested_frames = max(30, round(window_s * sample_fps))
     window_frames = min(MAX_ROLLING_WINDOW_FRAMES, requested_frames)
     analytics = RollingLiveAnalytics(
@@ -465,12 +503,30 @@ def run_worker_session(
             next_tick = max(now + tick_interval, next_tick + tick_interval)
             if item.loop_epoch != last_epoch:
                 analyzer.reset_tracker()
+                ball_filter.reset()
                 team_clf.reset_tracks(keep_centers=True)
                 last_epoch = item.loop_epoch
 
             t0 = time.perf_counter()
-            dets = analyzer.analyze_frame(item.image, frame_idx=out_seq)
+            raw_dets = analyzer.analyze_frame(item.image, frame_idx=out_seq)
             inf_ms = (time.perf_counter() - t0) * 1000.0
+            fh, fw = item.image.shape[:2]
+
+            if roi_poly is not None:
+                kept: list[RawDetection] = []
+                for d in raw_dets:
+                    if is_detection_in_roi(d, fw, fh, roi_poly):
+                        kept.append(d)
+                    else:
+                        roi_filtered_out += 1
+                raw_dets = kept
+
+            non_ball = [d for d in raw_dets if d.object_class != "ball"]
+            raw_balls = [d for d in raw_dets if d.object_class == "ball"]
+            smooth_balls = ball_filter.filter_frame(
+                raw_balls, timestamp_s=time.monotonic(), width=fw, height=fh
+            )
+            dets = [*non_ball, *smooth_balls]
 
             for det in dets:
                 if det.object_class == "player" and det.track_id is not None:
@@ -483,7 +539,6 @@ def run_worker_session(
                     team_by_track.setdefault(det.track_id, team_clf.classify_track(det.track_id))
 
             out_seq += 1
-            fh, fw = item.image.shape[:2]
             analytics.record_frame(
                 seq=out_seq,
                 monotonic_now=time.monotonic(),
@@ -498,6 +553,9 @@ def run_worker_session(
                 dropped_frames=dropped,
                 loop_count=item.loop_epoch,
                 peak_torch_vram_mb=_read_current_vram_mb(analyzer),
+                capture_backend=getattr(cap, "backend_name", capture_backend),
+                roi_filtered_out_count=roi_filtered_out,
+                ball_filter_stats=ball_filter.stats().to_dict(),
             )
             jpeg_bytes = render_preview_jpeg(
                 item.image,
@@ -506,6 +564,7 @@ def run_worker_session(
                 preview_width=preview_width,
                 jpeg_quality=jpeg_quality,
                 overlay=overlay,
+                roi_polygon=roi_poly,
             )
             write_bytes_packet(ipc_stream, PACKET_JPEG, out_seq, jpeg_bytes)
             write_json_packet(

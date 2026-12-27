@@ -13,6 +13,8 @@ vi.mock("@/lib/api", () => ({
     Boolean(err && typeof err === "object" && "name" in err && (err as { name: unknown }).name === "AbortError"),
   uploadVideo: vi.fn(),
   createAnalysisJob: vi.fn(),
+  listCvModels: vi.fn(),
+  fetchVideoThumbnailBlobUrl: vi.fn(),
   triggerSync: vi.fn(),
   rebuildRagIndex: vi.fn(),
 }));
@@ -78,6 +80,21 @@ describe("VideoUploadDropzone, CreateJobModal, SourcesSyncPanel & MatchesTable",
     const user = userEvent.setup();
     const onCreated = vi.fn();
     const onClose = vi.fn();
+    vi.mocked(api.listCvModels).mockResolvedValueOnce({
+      default_model: "yolo11n.pt",
+      models: [
+        {
+          filename: "yolo11n.pt",
+          size_mb: 5.4,
+          is_default: true,
+          profile: "coco_default",
+          classes: ["player", "ball"],
+          license_note: "Ultralytics AGPL-3.0",
+        },
+      ],
+      security_notice: "Local .pt only",
+    });
+    vi.mocked(api.fetchVideoThumbnailBlobUrl).mockResolvedValueOnce(null);
     vi.mocked(api.createAnalysisJob).mockResolvedValueOnce({
       id: "j-1",
       video_id: "v-1",
@@ -97,6 +114,7 @@ describe("VideoUploadDropzone, CreateJobModal, SourcesSyncPanel & MatchesTable",
     });
 
     render(<CreateJobModal video={VIDEO} onClose={onClose} onCreated={onCreated} />);
+    await screen.findByText(/Local \.pt weights only/i);
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -105,10 +123,12 @@ describe("VideoUploadDropzone, CreateJobModal, SourcesSyncPanel & MatchesTable",
 
     await waitFor(() =>
       expect(api.createAnalysisJob).toHaveBeenCalledWith("v-1", {
+        model_name: "yolo11n.pt",
         sample_fps: 5,
         imgsz: 960,
         player_conf: 0.25,
         ball_conf: 0.15,
+        roi_polygon: null,
         unload_ollama: true,
       }),
     );

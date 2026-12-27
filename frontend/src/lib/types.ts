@@ -179,11 +179,60 @@ export interface VideoDetailResponse extends VideoResponse {
   latest_job: JobResponse | null;
 }
 
+export type RoiPoint = [number, number];
+export type RoiPolygon = [RoiPoint, RoiPoint, RoiPoint, RoiPoint];
+
+export interface CvModelEntry {
+  filename: string;
+  size_mb: number;
+  is_default: boolean;
+  profile: string;
+  classes: string[];
+  license_note: string;
+}
+
+export interface CvModelsCatalogResponse {
+  default_model: string;
+  models: CvModelEntry[];
+  security_notice: string;
+}
+
+export type PossessionEstimate =
+  | {
+      status: "insufficient_data";
+      reason: string;
+    }
+  | {
+      status: "estimated";
+      team_0_pct: number;
+      team_1_pct: number;
+      team_0_frames: number;
+      team_1_frames: number;
+      controlled_frames: number;
+      note: string;
+    };
+
+export type PassEstimate =
+  | {
+      status: "insufficient_data";
+      reason: string;
+    }
+  | {
+      status: "estimated";
+      team_0_passes: number;
+      team_1_passes: number;
+      total_passes: number;
+      controlled_frames: number;
+      note: string;
+    };
+
 export interface CreateJobRequest {
+  model_name?: string;
   sample_fps?: number;
   imgsz?: number;
   player_conf?: number;
   ball_conf?: number;
+  roi_polygon?: RoiPolygon | null;
   unload_ollama?: boolean;
 }
 
@@ -673,6 +722,8 @@ export interface CVTacticalSummary {
             unmatched_count: number;
           };
         };
+    possession_estimate?: PossessionEstimate;
+    pass_estimate?: PassEstimate;
   };
   data_quality: {
     overall_reliability: "reliable" | "limited" | "insufficient";
@@ -849,7 +900,10 @@ export interface LiveSourcesResponse {
     window_s: number;
     unload_ollama: boolean;
     preview_width: number;
+    model_name?: string;
   };
+  models?: CvModelEntry[];
+  models_security_notice?: string;
 }
 
 export interface StartLiveRequest {
@@ -862,6 +916,8 @@ export interface StartLiveRequest {
   sample_fps?: number;
   imgsz?: number;
   window_s?: number;
+  model_name?: string | null;
+  roi_polygon?: RoiPolygon | null;
   overlay?: boolean;
   unload_ollama?: boolean;
 }
@@ -900,6 +956,12 @@ export interface LiveMeasuredTelemetry {
   frames_with_ball_window: number;
   ball_detection_ratio: number;
   session_ball_detection_ratio: number;
+  roi_filtered_out_count?: number;
+  capture_backend?: string;
+  ball_raw_detections?: number;
+  ball_accepted_detections?: number;
+  ball_outliers_rejected?: number;
+  ball_size_rejected?: number;
 }
 
 export interface LiveEstimatedTelemetry {
@@ -923,6 +985,8 @@ export interface LiveEstimatedTelemetry {
     mean_horizontal_delta_t1_minus_t0: number | null;
   };
   ball_analytics: CVTacticalSummary["estimated"]["ball_analytics"];
+  possession_estimate?: PossessionEstimate;
+  pass_estimate?: PassEstimate;
 }
 
 export type ReliabilityLevel = "reliable" | "limited" | "insufficient";

@@ -123,6 +123,8 @@ export function LiveMetricsPanel({
   const { t } = useI18n();
   const { measured, estimated, data_quality: quality } = telemetry;
   const ball = estimated.ball_analytics;
+  const possEst = estimated.possession_estimate;
+  const passEst = estimated.pass_estimate;
 
   const scopeLabels: Record<HeatmapScope, string> = {
     all_players: t.live.scopeAllPlayers,
@@ -372,6 +374,30 @@ export function LiveMetricsPanel({
                     : `t0 ${formatPercent(ball.nearest_team_proximity.team_0_share)} · t1 ${formatPercent(ball.nearest_team_proximity.team_1_share)} (${t.live.notPossessionNote})`}
                 </p>
               </div>
+              {possEst ? (
+                <div className="tpr-inset p-3.5">
+                  <span className="tpr-kicker block">{t.cvUpgrades.possessionTitle}</span>
+                  {possEst.status === "estimated" ? (
+                    <p className="mt-1 font-mono text-sm font-semibold text-slate-100">
+                      t0 {possEst.team_0_pct.toFixed(1)}% · t1 {possEst.team_1_pct.toFixed(1)}%
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-amber-300">{possEst.reason}</p>
+                  )}
+                </div>
+              ) : null}
+              {passEst ? (
+                <div className="tpr-inset p-3.5">
+                  <span className="tpr-kicker block">{t.cvUpgrades.passesTitle}</span>
+                  {passEst.status === "estimated" ? (
+                    <p className="mt-1 font-mono text-sm font-semibold text-slate-100">
+                      t0 {passEst.team_0_passes} · t1 {passEst.team_1_passes}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-amber-300">{passEst.reason}</p>
+                  )}
+                </div>
+              ) : null}
             </div>
           </div>
         </section>

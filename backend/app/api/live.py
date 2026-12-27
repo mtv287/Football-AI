@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.background import BackgroundTask
 
 from app.cv.models import HeatmapScope
+from app.cv.models_catalog import validate_local_model_name
+from app.cv.roi import validate_roi_polygon
 from app.live.lifecycle import is_live_shutting_down
 from app.live.manager import (
     LiveGpuBusyError,
@@ -47,8 +49,18 @@ class StartLiveRequest(BaseModel):
     sample_fps: float | None = Field(default=None, ge=1.0, le=30.0, allow_inf_nan=False)
     imgsz: int | None = Field(default=None, ge=320, le=1280)
     window_s: float | None = Field(default=None, ge=15.0, le=300.0, allow_inf_nan=False)
+    model_name: str | None = Field(default=None, max_length=68)
+    roi_polygon: list[list[float]] | None = None
     overlay: bool = True
     unload_ollama: bool | None = None
+
+    @field_validator("roi_polygon")
+    @classmethod
+    def _validate_roi(cls, value: list[list[float]] | None) -> list[list[float]] | None:
+        if value is None:
+            return None
+        poly = validate_roi_polygon(value)
+        return [[x, y] for x, y in poly] if poly is not None else None
 
     @field_validator("device_index", "window_hwnd", mode="before")
     @classmethod
@@ -119,6 +131,19 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
     """Start the single isolated live CV worker behind the single-GPU limiter."""
     _enforce_start_rate_limit(request)
     settings = request.app.state.settings
+    selected_model = settings.cv_default_model
+    if body.model_name is not None:
+        try:
+            selected_model = await asyncio.to_thread(
+                validate_local_model_name, settings.models_dir, body.model_name
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    roi_tuple = (
+        tuple((float(p[0]), float(p[1])) for p in body.roi_polygon)
+        if body.roi_polygon is not None
+        else None
+    )
     config = LiveConfig(
         source_type=body.source_type,
         video_id=body.video_id,
@@ -133,7 +158,7 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         window_s=body.window_s if body.window_s is not None else settings.live_default_window_s,
         player_conf=settings.cv_default_player_conf,
         ball_conf=settings.cv_default_ball_conf,
-        model_name=settings.cv_default_model,
+        model_name=selected_model,
         preview_width=settings.live_preview_width,
         jpeg_quality=settings.live_jpeg_quality,
         overlay=body.overlay,
@@ -145,6 +170,7 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         grid_w=settings.cv_heatmap_grid_w,
         grid_h=settings.cv_heatmap_grid_h,
         ball_min_ratio=settings.cv_ball_min_ratio_for_ball_analytics,
+        roi_polygon=roi_tuple,
     )
 
     try:

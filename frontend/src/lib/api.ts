@@ -5,6 +5,7 @@ import type {
   ComputedStandingsResult,
   CreateJobRequest,
   CreateReportRequest,
+  CvModelsCatalogResponse,
   CVTacticalSummary,
   DiagnosticsResponse,
   HeadToHeadResult,
@@ -344,6 +345,42 @@ export function listVideos(
     `/api/v1/videos${buildQuery({ limit: params?.limit, offset: params?.offset })}`,
     { signal },
   );
+}
+
+export function listCvModels(signal?: AbortSignal): Promise<CvModelsCatalogResponse> {
+  return requestJson<CvModelsCatalogResponse>("/api/v1/videos/models", { signal });
+}
+
+/**
+ * Fetch the first frame JPEG of an uploaded video via fetch() + SOI magic-byte verification
+ * so CORP: same-origin remains untouched. Caller MUST call URL.revokeObjectURL() on cleanup.
+ */
+export async function fetchVideoThumbnailBlobUrl(
+  videoId: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/v1/videos/${encodeSeg(videoId)}/thumbnail`, {
+      method: "GET",
+      signal,
+    });
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return null;
+  }
+  if (!res.ok) return null;
+  const rawMime = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (rawMime !== "image/jpeg") return null;
+  const buffer = await res.arrayBuffer();
+  if (signal?.aborted) {
+    throw new DOMException("Thumbnail fetch aborted", "AbortError");
+  }
+  const bytes = new Uint8Array(buffer);
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_LIVE_FRAME_BYTES || !hasJpegMagicBytes(bytes)) {
+    return null;
+  }
+  return URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 }
 
 export function getVideo(videoId: string, signal?: AbortSignal): Promise<VideoDetailResponse> {

@@ -548,6 +548,22 @@ const MESSAGES = {
       statCorners: "Corners",
       statFouls: "Fouls",
     },
+    cvUpgrades: {
+      modelLabel: "Detection Model (local models/)",
+      modelSecurityHint:
+        "Local .pt weights only (no remote auto-download). Fine-tuned player/goalkeeper/referee/ball weights are detected automatically.",
+      roiTitle: "Pitch ROI Polygon (4 corners)",
+      roiHint: "Exclude spectators, coaches, and sidelines outside the pitch.",
+      roiEnable: "Enable Pitch ROI",
+      roiReset: "Reset Quad",
+      roiClear: "Clear",
+      roiCorner: "Corner",
+      possessionTitle: "Estimated Possession %",
+      passesTitle: "Estimated Passes",
+      passesWord: "passes",
+      captureBackendLabel: "Capture",
+      roiFilteredLabel: "ROI Filtered",
+    },
   },
   vi: {
     brand: {
@@ -1019,6 +1035,22 @@ const MESSAGES = {
       statCorners: "Phạt góc",
       statFouls: "Phạm lỗi",
     },
+    cvUpgrades: {
+      modelLabel: "Mô hình nhận diện (thư mục models/ cục bộ)",
+      modelSecurityHint:
+        "Chỉ dùng tệp .pt cục bộ (không tự tải từ xa). Tự nhận diện trọng số tinh chỉnh 4 lớp: player / goalkeeper / referee / ball.",
+      roiTitle: "Vùng sân ROI (4 góc)",
+      roiHint: "Loại bỏ khán giả, HLV và khu vực ngoài đường biên.",
+      roiEnable: "Bật vùng ROI sân",
+      roiReset: "Đặt lại 4 góc",
+      roiClear: "Xóa ROI",
+      roiCorner: "Góc",
+      possessionTitle: "Kiểm soát bóng Ước lượng %",
+      passesTitle: "Số đường chuyền Ước lượng",
+      passesWord: "đường chuyền",
+      captureBackendLabel: "Bộ bắt hình",
+      roiFilteredLabel: "Đã lọc ROI",
+    },
   },
   ja: {
     brand: {
@@ -1489,6 +1521,22 @@ const MESSAGES = {
       statInterceptions: "インターセプト",
       statCorners: "コーナー",
       statFouls: "ファウル",
+    },
+    cvUpgrades: {
+      modelLabel: "検出モデル（ローカル models/）",
+      modelSecurityHint:
+        "ローカルの .pt 重みのみ使用（外部自動ダウンロード無効）。4クラス（player / goalkeeper / referee / ball）重みを自動判別します。",
+      roiTitle: "ピッチ ROI ポリゴン（4頂点）",
+      roiHint: "観客・監督・サイドライン外の検出を除外します。",
+      roiEnable: "ROI フィルタを有効化",
+      roiReset: "リセット",
+      roiClear: "解除",
+      roiCorner: "頂点",
+      possessionTitle: "推定ボール支配率 %",
+      passesTitle: "推定パス本数",
+      passesWord: "本",
+      captureBackendLabel: "キャプチャ",
+      roiFilteredLabel: "ROI除外",
     },
   },
 } as const;

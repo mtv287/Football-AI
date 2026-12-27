@@ -2,8 +2,9 @@
 
 import { Activity, Radio, Video } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
-import type { LiveStatusResponse } from "@/lib/types";
+import type { LiveStatusResponse, RoiPolygon } from "@/lib/types";
 import type { LiveTransportMode } from "@/lib/use-live-session";
+import { PitchRoiEditor } from "@/components/cv/PitchRoiEditor";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
@@ -11,12 +12,16 @@ interface LivePreviewViewportProps {
   status: LiveStatusResponse | null;
   frameUrl: string | null;
   transport: LiveTransportMode;
+  roiPolygon?: RoiPolygon | null;
+  onRoiChange?: (next: RoiPolygon | null) => void;
 }
 
 export function LivePreviewViewport({
   status,
   frameUrl,
   transport,
+  roiPolygon = null,
+  onRoiChange,
 }: LivePreviewViewportProps) {
   const { t } = useI18n();
   const measured = status?.telemetry?.measured ?? null;
@@ -47,6 +52,11 @@ export function LivePreviewViewport({
           <ProvenanceBadge tag="measured" compact />
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          {measured?.capture_backend ? (
+            <span className="rounded-md border border-emerald-500/25 bg-[#101318] px-2 py-0.5 font-mono uppercase text-emerald-300">
+              {t.cvUpgrades.captureBackendLabel}: {measured.capture_backend}
+            </span>
+          ) : null}
           <span className="rounded-md border border-[#232b36] bg-[#161b22] px-2 py-0.5 font-mono text-[#cbd5e1]">
             {transportLabel}
           </span>
@@ -113,6 +123,15 @@ export function LivePreviewViewport({
             </p>
           </div>
         </div>
+
+        {onRoiChange ? (
+          <PitchRoiEditor
+            value={roiPolygon}
+            onChange={onRoiChange}
+            previewImageUrl={frameUrl}
+            disabled={status?.active ?? false}
+          />
+        ) : null}
       </div>
     </section>
   );

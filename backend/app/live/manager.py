@@ -207,6 +207,11 @@ class SubprocessLiveRunner:
                 "grid_w": config.grid_w,
                 "grid_h": config.grid_h,
                 "ball_min_ratio": config.ball_min_ratio,
+                "roi_polygon": (
+                    [[x, y] for x, y in config.roi_polygon]
+                    if config.roi_polygon is not None
+                    else None
+                ),
                 "allow_stream_url": self._settings.live_allow_stream_url,
                 "allow_private_streams": self._settings.live_allow_private_streams,
                 "allowed_hosts": list(self._settings.live_stream_allowed_hosts),

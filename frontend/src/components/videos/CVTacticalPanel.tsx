@@ -2,6 +2,7 @@
 
 import { AlertTriangle, Ban } from "lucide-react";
 import { formatDuration, formatNumber, formatPercent } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import type { CVTacticalSummary, TeamSpatialBlock } from "@/lib/types";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -70,8 +71,11 @@ function ThirdsBar({
 }
 
 export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
+  const { t } = useI18n();
   const { measured, estimated, data_quality: quality } = summary;
   const ball = estimated.ball_analytics;
+  const possEst = estimated.possession_estimate;
+  const passEst = estimated.pass_estimate;
 
   return (
     <div className="space-y-5">
@@ -199,6 +203,57 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
               </p>
             </div>
           </div>
+
+          {possEst || passEst ? (
+            <div className="grid gap-3.5 text-xs tabular-nums sm:grid-cols-2">
+              {possEst ? (
+                <div className="tpr-inset p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="tpr-kicker">{t.cvUpgrades.possessionTitle}</span>
+                    {possEst.status === "estimated" ? (
+                      <ProvenanceBadge tag="estimated" compact />
+                    ) : null}
+                  </div>
+                  {possEst.status === "estimated" ? (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="flex justify-between font-mono text-sm font-semibold">
+                        <span className="text-emerald-400">t0 {possEst.team_0_pct.toFixed(1)}%</span>
+                        <span className="text-sky-400">t1 {possEst.team_1_pct.toFixed(1)}%</span>
+                      </div>
+                      <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#161b22]">
+                        <div className="h-full bg-emerald-500" style={{ width: `${possEst.team_0_pct}%` }} />
+                        <div className="h-full bg-sky-400" style={{ width: `${possEst.team_1_pct}%` }} />
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-amber-300">
+                      insufficient_data — {possEst.reason}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+              {passEst ? (
+                <div className="tpr-inset p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="tpr-kicker">{t.cvUpgrades.passesTitle}</span>
+                    {passEst.status === "estimated" ? (
+                      <ProvenanceBadge tag="estimated" compact />
+                    ) : null}
+                  </div>
+                  {passEst.status === "estimated" ? (
+                    <p className="mt-2 font-mono text-sm font-semibold text-slate-100">
+                      t0 {passEst.team_0_passes} · t1 {passEst.team_1_passes} ({passEst.total_passes}{" "}
+                      {t.cvUpgrades.passesWord})
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-amber-300">
+                      insufficient_data — {passEst.reason}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </section>
 

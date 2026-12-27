@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useI18n } from "@/lib/i18n";
-import type { HeatmapScope } from "@/lib/types";
+import type { HeatmapScope, RoiPolygon } from "@/lib/types";
 import { useLiveSession } from "@/lib/use-live-session";
 import { LiveControlPanel } from "@/components/live/LiveControlPanel";
 import { LiveMetricsPanel } from "@/components/live/LiveMetricsPanel";
@@ -12,6 +12,7 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 export default function LiveStudioPage() {
   const { t } = useI18n();
   const [heatmapScope, setHeatmapScope] = useState<HeatmapScope>("all_players");
+  const [roiPolygon, setRoiPolygon] = useState<RoiPolygon | null>(null);
   const {
     sources,
     status,
@@ -58,13 +59,20 @@ export default function LiveStudioPage() {
             sources={sources}
             status={status}
             busyAction={busyAction}
+            roiPolygon={roiPolygon}
             onStart={start}
             onStop={stop}
             onRefreshSources={refreshSources}
           />
         </div>
         <div className="lg:col-span-7">
-          <LivePreviewViewport status={status} frameUrl={frameUrl} transport={transport} />
+          <LivePreviewViewport
+            status={status}
+            frameUrl={frameUrl}
+            transport={transport}
+            roiPolygon={roiPolygon}
+            onRoiChange={setRoiPolygon}
+          />
         </div>
       </div>
 

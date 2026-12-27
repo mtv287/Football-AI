@@ -33,6 +33,7 @@ class LiveConfig:
     grid_w: int = 32
     grid_h: int = 18
     ball_min_ratio: float = 0.15
+    roi_polygon: tuple[tuple[float, float], ...] | None = None
 
     def to_public_dict(self, *, redacted_source: str | None = None) -> dict[str, Any]:
         return {
@@ -52,6 +53,9 @@ class LiveConfig:
             "jpeg_quality": self.jpeg_quality,
             "overlay": self.overlay,
             "unload_ollama": self.unload_ollama,
+            "roi_polygon": (
+                [[x, y] for x, y in self.roi_polygon] if self.roi_polygon is not None else None
+            ),
         }
 
 

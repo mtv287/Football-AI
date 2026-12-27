@@ -18,9 +18,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.cv.ball_tracker import BallTemporalFilter
 from app.cv.heatmap import build_density_grid, render_heatmap_png
-from app.cv.models import HeatmapScope, JobConfig, RawDetection
+from app.cv.models import HeatmapScope, JobConfig, ObjectClass, RawDetection
 from app.cv.protocols import FrameAnalyzer
+from app.cv.roi import is_detection_in_roi, validate_roi_polygon
 from app.cv.team import JerseyTeamClassifier
 from app.storage.repository import (
     AnalysisRepository,
@@ -37,6 +39,62 @@ COCO_PERSON = 0
 COCO_BALL = 32
 DEFAULT_MAX_SAMPLED_FRAMES = 15_000
 ProgressCallback = Callable[[float, str, int], None]
+
+_CLASS_TRACK_ID_OFFSETS: dict[ObjectClass, int] = {
+    "player": 0,
+    "goalkeeper": 1_000_000,
+    "referee": 2_000_000,
+    "ball": 0,
+}
+_CLASS_ALIASES: dict[str, ObjectClass] = {
+    "player": "player",
+    "players": "player",
+    "goalkeeper": "goalkeeper",
+    "gk": "goalkeeper",
+    "keeper": "goalkeeper",
+    "goalie": "goalkeeper",
+    "referee": "referee",
+    "ref": "referee",
+    "official": "referee",
+    "referees": "referee",
+    "ball": "ball",
+    "football": "ball",
+    "soccer ball": "ball",
+    "sports ball": "ball",
+}
+
+
+def resolve_model_class_map(names: Any) -> tuple[dict[int, ObjectClass], str]:
+    """Map model ``names`` dict/list into canonical classes and detect COCO vs 4-class mode."""
+    raw_items: list[tuple[int, str]] = []
+    if isinstance(names, dict):
+        for k, v in names.items():
+            try:
+                raw_items.append((int(k), str(v).strip().lower()))
+            except (TypeError, ValueError):
+                continue
+    elif isinstance(names, (list, tuple)):
+        for idx, v in enumerate(names):
+            raw_items.append((idx, str(v).strip().lower()))
+
+    mapped: dict[int, ObjectClass] = {}
+    has_explicit_player = any(label in ("player", "players") for _, label in raw_items)
+    for cls_id, label in raw_items:
+        if label in _CLASS_ALIASES:
+            mapped[cls_id] = _CLASS_ALIASES[label]
+        elif label == "person" and not has_explicit_player:
+            mapped[cls_id] = "player"
+
+    if not mapped:
+        return ({COCO_PERSON: "player", COCO_BALL: "ball"}, "coco")
+
+    mapped_values = set(mapped.values())
+    mode = (
+        "football_4class"
+        if ("goalkeeper" in mapped_values or "referee" in mapped_values)
+        else "coco"
+    )
+    return (mapped, mode)
 
 
 @dataclass
@@ -55,10 +113,16 @@ class YoloByteTrackAnalyzer:
         self._weights_path = weights_path
         self._config = config
         self._model: Any | None = None
-        self._tracker: Any | None = None
+        self._trackers: dict[ObjectClass, Any] = {}
+        self._class_map: dict[int, ObjectClass] = {COCO_PERSON: "player", COCO_BALL: "ball"}
+        self._class_mode: str = "coco"
         self._device: int | str = "cpu"
         self._use_fp16 = False
         self._peak_vram_mb: float | None = None
+
+    @property
+    def class_mode(self) -> str:
+        return self._class_mode
 
     def _build_tracker(self) -> Any:
         from ultralytics.trackers.byte_tracker import BYTETracker
@@ -71,9 +135,9 @@ class YoloByteTrackAnalyzer:
         bt_cfg.track_buffer = max(10, round(self._config.sample_fps * 3.0))
         return BYTETracker(bt_cfg)
 
-    def _ensure_loaded(self) -> tuple[Any, Any]:
-        if self._model is not None and self._tracker is not None:
-            return self._model, self._tracker
+    def _ensure_loaded(self) -> tuple[Any, dict[ObjectClass, Any]]:
+        if self._model is not None and self._trackers:
+            return self._model, self._trackers
         if not self._weights_path.is_file():
             raise FileNotFoundError(
                 f"YOLO weights file '{self._weights_path.name}' not found in models directory"
@@ -91,14 +155,21 @@ class YoloByteTrackAnalyzer:
             logger.warning("CUDA unavailable in CV worker; falling back to CPU")
 
         self._model = YOLO(str(self._weights_path))
-        self._tracker = self._build_tracker()
-        return self._model, self._tracker
+        self._class_map, self._class_mode = resolve_model_class_map(
+            getattr(self._model, "names", None)
+        )
+        person_classes = sorted(
+            {cls for cls in self._class_map.values() if cls != "ball"}
+        ) or ["player"]
+        self._trackers = {cls: self._build_tracker() for cls in person_classes}
+        return self._model, self._trackers
 
     def analyze_frame(self, image: Any, *, frame_idx: int) -> list[RawDetection]:
-        model, tracker = self._ensure_loaded()
+        model, trackers = self._ensure_loaded()
         min_conf = min(self._config.player_conf, self._config.ball_conf)
+        target_cls_ids = sorted(self._class_map.keys())
         kwargs: dict[str, Any] = {
-            "classes": [COCO_PERSON, COCO_BALL],
+            "classes": target_cls_ids,
             "imgsz": self._config.imgsz,
             "conf": min_conf,
             "device": self._device,
@@ -113,35 +184,55 @@ class YoloByteTrackAnalyzer:
 
         boxes = results[0].boxes
         out: list[RawDetection] = []
+        cls_tensor = boxes.cls
+        conf_tensor = boxes.conf
 
-        # 1) Track players only via ByteTrack (smooth motion, high frame-to-frame IoU).
-        player_mask = (boxes.cls == COCO_PERSON) & (boxes.conf >= self._config.player_conf)
-        if bool(player_mask.any().item()):
-            player_boxes = boxes[player_mask].cpu().numpy()
-            tracked = tracker.update(player_boxes, image)
-            for row in tracked:
-                bbox = (
-                    round(float(row[0]), 2),
-                    round(float(row[1]), 2),
-                    round(float(row[2]), 2),
-                    round(float(row[3]), 2),
-                )
-                out.append(RawDetection("player", bbox, round(float(row[5]), 4), int(row[4])))
+        # 1) Track non-ball classes independently via per-class ByteTrack with disjoint ID ranges.
+        for canon_cls, tracker in trackers.items():
+            cls_ids = [cid for cid, mapped in self._class_map.items() if mapped == canon_cls]
+            if not cls_ids:
+                continue
+            mask = (conf_tensor >= self._config.player_conf)
+            cls_match = cls_tensor == cls_ids[0]
+            for extra_id in cls_ids[1:]:
+                cls_match = cls_match | (cls_tensor == extra_id)
+            mask = mask & cls_match
+            if bool(mask.any().item()):
+                cls_boxes = boxes[mask].cpu().numpy()
+                tracked = tracker.update(cls_boxes, image)
+                offset = _CLASS_TRACK_ID_OFFSETS[canon_cls]
+                for row in tracked:
+                    bbox = (
+                        round(float(row[0]), 2),
+                        round(float(row[1]), 2),
+                        round(float(row[2]), 2),
+                        round(float(row[3]), 2),
+                    )
+                    out.append(
+                        RawDetection(
+                            canon_cls, bbox, round(float(row[5]), 4), offset + int(row[4])
+                        )
+                    )
 
         # 2) Keep raw ball detections directly so fast-moving balls aren't dropped by ByteTrack.
-        ball_mask = (boxes.cls == COCO_BALL) & (boxes.conf >= self._config.ball_conf)
-        if bool(ball_mask.any().item()):
-            ball_boxes = boxes[ball_mask]
-            for xyxy, conf in zip(
-                ball_boxes.xyxy.cpu().tolist(), ball_boxes.conf.cpu().tolist(), strict=True
-            ):
-                bbox = (
-                    round(float(xyxy[0]), 2),
-                    round(float(xyxy[1]), 2),
-                    round(float(xyxy[2]), 2),
-                    round(float(xyxy[3]), 2),
-                )
-                out.append(RawDetection("ball", bbox, round(float(conf), 4), None))
+        ball_ids = [cid for cid, mapped in self._class_map.items() if mapped == "ball"]
+        if ball_ids:
+            ball_match = cls_tensor == ball_ids[0]
+            for extra_id in ball_ids[1:]:
+                ball_match = ball_match | (cls_tensor == extra_id)
+            ball_mask = ball_match & (conf_tensor >= self._config.ball_conf)
+            if bool(ball_mask.any().item()):
+                ball_boxes = boxes[ball_mask]
+                for xyxy, conf in zip(
+                    ball_boxes.xyxy.cpu().tolist(), ball_boxes.conf.cpu().tolist(), strict=True
+                ):
+                    bbox = (
+                        round(float(xyxy[0]), 2),
+                        round(float(xyxy[1]), 2),
+                        round(float(xyxy[2]), 2),
+                        round(float(xyxy[3]), 2),
+                    )
+                    out.append(RawDetection("ball", bbox, round(float(conf), 4), None))
 
         return out
 
@@ -150,9 +241,9 @@ class YoloByteTrackAnalyzer:
 
     def reset_tracker(self) -> None:
         """Reset ByteTrack state (e.g. on looped replay wrap) without reloading YOLO weights."""
-        if self._tracker is None:
+        if not self._trackers:
             return
-        self._tracker = self._build_tracker()
+        self._trackers = {cls: self._build_tracker() for cls in self._trackers}
 
     def close(self) -> None:
         if self._model is None:
@@ -162,11 +253,11 @@ class YoloByteTrackAnalyzer:
 
             self._peak_vram_mb = round(torch.cuda.max_memory_allocated() / 2**20, 1)
             self._model = None
-            self._tracker = None
+            self._trackers = {}
             torch.cuda.empty_cache()
         else:
             self._model = None
-            self._tracker = None
+            self._trackers = {}
 
 
 def _to_detection_record(
@@ -251,9 +342,9 @@ def _assign_and_persist_teams(
         tid: (a.team_id, a.confidence, a.color_lab) for tid, a in assignments.items()
     }
     team_by_track: dict[int, str] = {tid: a.team_id for tid, a in assignments.items()}
-    # Ensure player tracks that yielded no valid torso crops are explicitly marked "unknown".
+    # Ensure non-ball tracks without outfield jersey samples are explicitly marked "unknown".
     for tid, acc in tracks.items():
-        if acc.object_class == "player" and tid not in db_updates:
+        if acc.object_class != "ball" and tid not in db_updates:
             db_updates[tid] = ("unknown", 0.0, (0.0, 0.0, 0.0))
             team_by_track[tid] = "unknown"
 
@@ -287,6 +378,8 @@ def run_analysis_pipeline(
         ),
     )
 
+    roi_poly = validate_roi_polygon(config.roi_polygon)
+    ball_filter = BallTemporalFilter(sample_fps=config.sample_fps)
     team_clf = JerseyTeamClassifier()
     tracks: dict[int, _TrackAccumulator] = {}
     player_pts: dict[int | None, list[tuple[float, float]]] = {}
@@ -296,6 +389,7 @@ def run_analysis_pipeline(
     player_det_count = 0
     ball_det_count = 0
     frames_with_ball = 0
+    roi_filtered_out = 0
 
     try:
         for chunk in iter_frame_chunks(
@@ -310,21 +404,38 @@ def run_analysis_pipeline(
             for frame in chunk.frames:
                 fh, fw = frame.image.shape[:2]
                 raw_dets = analyzer.analyze_frame(frame.image, frame_idx=frame.frame_idx)
+
+                if roi_poly is not None:
+                    kept: list[RawDetection] = []
+                    for d in raw_dets:
+                        if is_detection_in_roi(d, fw, fh, roi_poly):
+                            kept.append(d)
+                        else:
+                            roi_filtered_out += 1
+                    raw_dets = kept
+
+                non_ball_dets = [d for d in raw_dets if d.object_class != "ball"]
+                raw_ball_dets = [d for d in raw_dets if d.object_class == "ball"]
+                smooth_balls = ball_filter.filter_frame(
+                    raw_ball_dets, timestamp_s=frame.timestamp_s, width=fw, height=fh
+                )
+                frame_dets = [*non_ball_dets, *smooth_balls]
                 frame_has_ball = False
 
-                for det in raw_dets:
+                for det in frame_dets:
                     rec = _to_detection_record(
                         job_id, frame.frame_idx, frame.timestamp_s, det, fw, fh
                     )
                     chunk_records.append(rec)
-                    if det.object_class == "player":
+                    if det.object_class in ("player", "goalkeeper"):
                         player_det_count += 1
                         player_pts.setdefault(det.track_id, []).append(
                             (rec.foot_x_norm, rec.foot_y_norm)
                         )
-                        if det.track_id is not None:
+                        # Only outfield players enter KMeans k=2 team clustering.
+                        if det.object_class == "player" and det.track_id is not None:
                             team_clf.add_sample(det.track_id, frame.image, det.bbox)
-                    else:
+                    elif det.object_class == "ball":
                         ball_det_count += 1
                         frame_has_ball = True
                         ball_pts.append((rec.cx_norm, rec.cy_norm))
@@ -394,22 +505,31 @@ def run_analysis_pipeline(
 
     elapsed_s = round(time.perf_counter() - started, 2)
     peak_vram_fn = getattr(analyzer, "peak_vram_mb", None)
+    class_mode = getattr(analyzer, "class_mode", "coco")
+    b_stats = ball_filter.stats().to_dict()
     return {
         "model_name": config.model_name,
+        "model_class_mode": class_mode,
         "imgsz": config.imgsz,
         "sample_fps": config.sample_fps,
         "player_conf": config.player_conf,
         "ball_conf": config.ball_conf,
-        "tracker": "bytetrack_players_only",
-        "ball_method": "raw_yolo_detections",
+        "tracker": "bytetrack_per_class",
+        "ball_method": "alpha_beta_smoothed_yolo",
         "team_method": "hsv_grass_mask_cielab_kmeans_k2",
         "coordinate_space": "image_normalized",
+        "roi_enabled": roi_poly is not None,
+        "roi_filtered_out_count": roi_filtered_out,
         "frames_processed": frames_processed,
         "player_detections": player_det_count,
         "ball_detections": ball_det_count,
         "frames_with_ball": frames_with_ball,
         "ball_detection_ratio": round(frames_with_ball / frames_processed, 4),
-        "unique_player_tracks": sum(1 for t in tracks.values() if t.object_class == "player"),
+        **b_stats,
+        "unique_player_tracks": sum(
+            1 for t in tracks.values() if t.object_class in ("player", "goalkeeper")
+        ),
+        "referee_tracks": sum(1 for t in tracks.values() if t.object_class == "referee"),
         "team_track_counts": team_counts,
         "elapsed_s": elapsed_s,
         "processing_fps": round(frames_processed / elapsed_s, 2) if elapsed_s > 0 else None,

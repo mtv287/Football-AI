@@ -17,6 +17,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from app.config import Settings
+from app.cv.models_catalog import SECURITY_NOTICE, list_local_cv_models
 from app.live.models import LiveConfig, ResolvedSource
 from app.storage.repository import AnalysisRepository
 from app.video.storage import safe_resolve_under
@@ -535,7 +536,12 @@ def build_sources_catalog(settings: Settings, repo: AnalysisRepository) -> dict[
             "window_s": settings.live_default_window_s,
             "unload_ollama": settings.cv_unload_ollama_default,
             "preview_width": settings.live_preview_width,
+            "model_name": settings.cv_default_model,
         },
+        "models": list_local_cv_models(
+            settings.models_dir, default_model=settings.cv_default_model
+        ),
+        "models_security_notice": SECURITY_NOTICE,
     }
 
 

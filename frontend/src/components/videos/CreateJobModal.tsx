@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Play, X } from "lucide-react";
-import { createAnalysisJob } from "@/lib/api";
+import { createAnalysisJob, fetchVideoThumbnailBlobUrl, listCvModels } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import type { JobResponse, VideoResponse } from "@/lib/types";
+import type { CvModelEntry, JobResponse, RoiPolygon, VideoResponse } from "@/lib/types";
+import { PitchRoiEditor } from "@/components/cv/PitchRoiEditor";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 
 interface CreateJobModalProps {
@@ -22,9 +23,46 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
   const [imgsz, setImgsz] = useState<number>(640);
   const [playerConf, setPlayerConf] = useState(0.25);
   const [ballConf, setBallConf] = useState(0.15);
+  const [modelName, setModelName] = useState<string>("");
+  const [models, setModels] = useState<CvModelEntry[]>([]);
+  const [roiPolygon, setRoiPolygon] = useState<RoiPolygon | null>(null);
+  const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   const [unloadOllama, setUnloadOllama] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let createdUrl: string | null = null;
+
+    void listCvModels(controller.signal)
+      .then((catalog) => {
+        if (controller.signal.aborted) return;
+        setModels(catalog.models);
+        setModelName(catalog.default_model);
+      })
+      .catch(() => {
+        // Leave default backend model if catalog fetch fails.
+      });
+
+    void fetchVideoThumbnailBlobUrl(video.id, controller.signal)
+      .then((url) => {
+        if (controller.signal.aborted) {
+          if (url) URL.revokeObjectURL(url);
+          return;
+        }
+        createdUrl = url;
+        setThumbUrl(url);
+      })
+      .catch(() => {
+        // Optional preview thumbnail; ignore failures.
+      });
+
+    return () => {
+      controller.abort();
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [video.id]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -47,10 +85,12 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
     setError(null);
     try {
       const job = await createAnalysisJob(video.id, {
+        ...(modelName ? { model_name: modelName } : {}),
         sample_fps: sampleFps,
         imgsz,
         player_conf: playerConf,
         ball_conf: ballConf,
+        roi_polygon: roiPolygon,
         unload_ollama: unloadOllama,
       });
       onCreated(job);
@@ -74,7 +114,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-[10px] border border-[#303b4a] bg-[#101318] p-6 outline-none"
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[10px] border border-[#303b4a] bg-[#101318] p-6 outline-none"
       >
         <div className="flex items-start justify-between gap-3 border-b border-[#232b36] pb-4">
           <div>
@@ -96,6 +136,26 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4 text-xs">
+          {models.length > 0 ? (
+            <label className="block space-y-1.5">
+              <span className="tpr-kicker block">{t.cvUpgrades.modelLabel}</span>
+              <select
+                value={modelName}
+                onChange={(e) => setModelName(e.target.value)}
+                className="tpr-input w-full rounded-md px-3 py-2 font-mono text-xs"
+              >
+                {models.map((m) => (
+                  <option key={m.filename} value={m.filename}>
+                    {m.filename} ({m.size_mb.toFixed(1)} MB · {m.profile})
+                  </option>
+                ))}
+              </select>
+              <span className="block text-[11px] text-[#788496]">
+                {t.cvUpgrades.modelSecurityHint}
+              </span>
+            </label>
+          ) : null}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block space-y-1.5">
               <span className="tpr-kicker block">Sample FPS (0.5 – 15)</span>
@@ -158,6 +218,13 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
               />
             </label>
           </div>
+
+          <PitchRoiEditor
+            value={roiPolygon}
+            onChange={setRoiPolygon}
+            previewImageUrl={thumbUrl}
+            disabled={submitting}
+          />
 
           <label className="tpr-inset flex items-start gap-3 p-3.5">
             <input

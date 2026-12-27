@@ -13,6 +13,8 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.cv.models import HeatmapScope, JobConfig
+from app.cv.models_catalog import SECURITY_NOTICE, list_local_cv_models, validate_local_model_name
+from app.cv.roi import validate_roi_polygon
 from app.services.limiter import QueueFullError
 from app.storage.repository import (
     DetectionRecord,
@@ -73,10 +75,12 @@ class VideoDetailResponse(VideoResponse):
 
 
 class CreateJobRequest(BaseModel):
+    model_name: str | None = Field(default=None, max_length=68)
     sample_fps: float | None = Field(default=None, ge=0.5, le=15.0, allow_inf_nan=False)
     imgsz: int | None = Field(default=None, ge=320, le=1280)
     player_conf: float | None = Field(default=None, gt=0.0, lt=1.0, allow_inf_nan=False)
     ball_conf: float | None = Field(default=None, gt=0.0, lt=1.0, allow_inf_nan=False)
+    roi_polygon: list[list[float]] | None = None
     unload_ollama: bool | None = None
 
     @field_validator("imgsz")
@@ -85,6 +89,14 @@ class CreateJobRequest(BaseModel):
         if value is not None and value % 32 != 0:
             raise ValueError("imgsz must be a multiple of 32")
         return value
+
+    @field_validator("roi_polygon")
+    @classmethod
+    def _validate_roi(cls, value: list[list[float]] | None) -> list[list[float]] | None:
+        if value is None:
+            return None
+        poly = validate_roi_polygon(value)
+        return [[x, y] for x, y in poly] if poly is not None else None
 
 
 class TrackResponse(BaseModel):
@@ -243,6 +255,62 @@ async def list_videos(
     return [_video_resp(v) for v in rows]
 
 
+def _extract_thumbnail_jpeg(video_path: Any, max_width: int = 640) -> bytes | None:
+    import cv2
+
+    cap = cv2.VideoCapture(str(video_path))
+    try:
+        if not cap.isOpened():
+            return None
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        if fw > max_width:
+            scale = max_width / float(fw)
+            frame = cv2.resize(
+                frame, (max(2, round(fw * scale)), max(2, round(fh * scale))),
+                interpolation=cv2.INTER_AREA,
+            )
+        encoded_ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        return buf.tobytes() if encoded_ok else None
+    finally:
+        cap.release()
+
+
+@router.get("/videos/models")
+async def list_cv_models(request: Request) -> dict[str, Any]:
+    """List verified local .pt model weights in models/ without importing torch."""
+    s = request.app.state.settings
+    models = await asyncio.to_thread(
+        list_local_cv_models, s.models_dir, default_model=s.cv_default_model
+    )
+    return {
+        "default_model": s.cv_default_model,
+        "models": models,
+        "security_notice": SECURITY_NOTICE,
+    }
+
+
+@router.get("/videos/{video_id}/thumbnail")
+async def get_video_thumbnail(video_id: UUID, request: Request) -> Response:
+    """Extract the first frame of an uploaded video as a bounded JPEG thumbnail."""
+    vid = str(video_id)
+    video = await asyncio.to_thread(request.app.state.repo.get_video, vid)
+    if video is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    try:
+        path = safe_resolve_under(request.app.state.settings.uploads_dir, video.storage_relpath)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="video artifact unavailable") from exc
+    if not await asyncio.to_thread(path.is_file):
+        raise HTTPException(status_code=404, detail="video file missing")
+    jpeg = await asyncio.to_thread(_extract_thumbnail_jpeg, path)
+    if not jpeg:
+        raise HTTPException(status_code=500, detail="could not extract video thumbnail")
+    return Response(content=jpeg, media_type="image/jpeg")
+
+
 @router.get("/videos/{video_id}", response_model=VideoDetailResponse)
 async def get_video(video_id: UUID, request: Request) -> VideoDetailResponse:
     vid = str(video_id)
@@ -264,8 +332,21 @@ async def create_analysis_job(
         raise HTTPException(status_code=404, detail="video not found")
 
     s = request.app.state.settings
+    selected_model = s.cv_default_model
+    if req.model_name is not None:
+        try:
+            selected_model = await asyncio.to_thread(
+                validate_local_model_name, s.models_dir, req.model_name
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    roi_tuple = (
+        tuple((float(p[0]), float(p[1])) for p in req.roi_polygon)
+        if req.roi_polygon is not None
+        else None
+    )
     config = JobConfig(
-        model_name=s.cv_default_model,
+        model_name=selected_model,
         imgsz=req.imgsz if req.imgsz is not None else s.cv_default_imgsz,
         sample_fps=req.sample_fps if req.sample_fps is not None else s.cv_default_sample_fps,
         player_conf=req.player_conf if req.player_conf is not None else s.cv_default_player_conf,
@@ -273,6 +354,7 @@ async def create_analysis_job(
         chunk_frames=s.cv_chunk_frames,
         grid_w=s.cv_heatmap_grid_w,
         grid_h=s.cv_heatmap_grid_h,
+        roi_polygon=roi_tuple,
     )
     unload = (
         req.unload_ollama if req.unload_ollama is not None else s.cv_unload_ollama_default

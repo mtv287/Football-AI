@@ -25,6 +25,8 @@ dependencies = [
 cv = ["ultralytics>=8.3", "opencv-python>=4.10", "lap>=0.5.12"]
 # Optional CPU-only ONNX dense embeddings (zero torch dependency).
 intel = ["fastembed>=0.4"]
+# Optional MIT-licensed Windows Graphics Capture (WGC) for smoother screen/window capture.
+wgc = ["windows-capture>=2.0,<3"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "pytest-cov>=5.0", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]
