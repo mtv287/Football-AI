@@ -105,3 +105,6 @@
 - [x] **4-Class Football Weights Readiness:** Added `scripts/eval_cv_weights.py` and updated `models/README.md` to benchmark local 4-class `.pt` models against `yolo11n.pt` (ball recall lift & `possession %` / `pass counts` gate unlock status).
 - [x] **Live-Data Policy (no live Google scraping):** Enforced & documented in `http.py`, `pre_match_context.py`, `DECISIONS.md` (`D-030`), and UI badge.
 - [x] **Linked Local Media Library (zero-copy, no 250 MB cap):** Added `storage_mode`/`linked_path` (`SCHEMA_VERSION = 5`), Win32 `GetOpenFileNameW` native picker (`media_picker.rs`), per-launch `X-FAI-Desktop-Token`, `POST /api/v1/videos/link`, `PATCH /api/v1/videos/{id}/relink`, non-destructive `DELETE /api/v1/videos/{id}`, `Missing file` / `Relink` / `Remove` UI on `/videos`, and linked/missing handling in `/live`'s replay picker.
+
+## Backlog (v2.5.3 — Desktop Media UX — Completed)
+- [x] **Promote `Link Local Video` to the primary `/videos` zone (Desktop mode):** Replaced the prominent `250 MB` upload dropzone in Tauri desktop mode with a main **`Link Local Video` (Zero-Copy, no 250 MB cap)** card (keeping the `250 MB` HTTP upload dropzone for Web Studio / browser mode).

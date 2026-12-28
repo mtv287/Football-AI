@@ -24,9 +24,9 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
-from app.cv.models import JobConfig
-from app.cv.pipeline import YoloByteTrackAnalyzer
-from app.video.sampler import iter_frame_chunks
+from app.cv.models import JobConfig  # noqa: E402
+from app.cv.pipeline import YoloByteTrackAnalyzer  # noqa: E402
+from app.video.sampler import iter_frame_chunks  # noqa: E402
 
 POSSESSION_BALL_GATE = 0.15
 PASS_BALL_GATE = 0.25
