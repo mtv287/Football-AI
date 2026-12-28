@@ -1,18 +1,20 @@
 @import "tailwindcss";
 
 @theme inline {
-  /* Layer 2 — Semantic color mappings for Tailwind utilities */
-  --color-canvas: #090b0e;
-  --color-rail: #0c0f14;
-  --color-surface-1: #101318;
-  --color-surface-2: #161b22;
-  --color-surface-3: #1d242e;
-  --color-line: #232b36;
-  --color-line-strong: #303b4a;
-  --color-pitch-400: #4ade80;
+  /* Layer 2 — Semantic Night-Stadium color mappings for Tailwind utilities */
+  --color-canvas: #081018;
+  --color-rail: #070e15;
+  --color-surface-1: #0e1722;
+  --color-surface-2: #142030;
+  --color-surface-3: #1a2a3e;
+  --color-line: #1e2e40;
+  --color-line-strong: #2c435c;
+  --color-pitch-400: #34d399;
   --color-pitch-500: #22c55e;
   --color-pitch-600: #16a34a;
-  --color-pitch-950: #04130a;
+  --color-pitch-950: #07130d;
+  --color-gold-400: #f5b942;
+  --color-gold-500: #f59e0b;
   /* Local EN / VI / JA-safe typography stack (zero external CDN requests) */
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Noto Sans", "Hiragino Sans",
@@ -25,58 +27,62 @@
 :root {
   color-scheme: dark;
 
-  /* ── Layer 1: Primitive Tokens (Direction A — Tactical Press Room) ── */
-  --tpr-obsidian-950: #090b0e;
-  --tpr-obsidian-925: #0c0f14;
-  --tpr-slate-900: #101318;
-  --tpr-slate-850: #161b22;
-  --tpr-slate-800: #1d242e;
-  --tpr-line-700: #232b36;
-  --tpr-line-600: #303b4a;
+  /* ── Layer 1: Primitive Tokens (Night-Stadium Dark Green/Navy + Pitch Emerald/Gold) ── */
+  --ns-night-950: #070e15;
+  --ns-night-900: #081018;
+  --ns-navy-850: #0e1722;
+  --ns-navy-800: #142030;
+  --ns-navy-750: #1a2a3e;
+  --ns-inset-925: #0a121b;
+  --ns-line-700: #1e2e40;
+  --ns-line-600: #2c435c;
 
-  --tpr-ink-100: #f1f5f9;
-  --tpr-ink-200: #cbd5e1;
-  --tpr-ink-300: #9ca8b8;
-  --tpr-ink-400: #788496;
+  --ns-ink-100: #f1f5f9;
+  --ns-ink-200: #d1dce8;
+  --ns-ink-300: #9fb2c7;
+  --ns-ink-400: #70869e;
 
-  --tpr-turf-500: #22c55e;
-  --tpr-turf-400: #4ade80;
-  --tpr-chalk-400: #38bdf8;
-  --tpr-amber-400: #fbbf24;
-  --tpr-indigo-400: #818cf8;
-  --tpr-crimson-400: #fb7185;
-  --tpr-crimson-500: #f43f5e;
+  --ns-emerald-500: #22c55e;
+  --ns-emerald-400: #34d399;
+  --ns-gold-400: #f5b942;
+  --ns-gold-500: #f59e0b;
+  --ns-gold-ink: #07130d;
+  --ns-sky-400: #38bdf8;
+  --ns-indigo-400: #818cf8;
+  --ns-crimson-400: #fb7185;
 
   /* ── Layer 2: Semantic Tokens ── */
-  --bg-canvas: var(--tpr-obsidian-950);
-  --bg-rail: var(--tpr-obsidian-925);
-  --bg-surface: var(--tpr-slate-900);
-  --bg-surface-elevated: var(--tpr-slate-850);
-  --bg-surface-hover: var(--tpr-slate-800);
-  --bg-inset: #0d1015;
+  --bg-canvas: var(--ns-night-900);
+  --bg-rail: var(--ns-night-950);
+  --bg-surface: var(--ns-navy-850);
+  --bg-surface-elevated: var(--ns-navy-800);
+  --bg-surface-hover: var(--ns-navy-750);
+  --bg-inset: var(--ns-inset-925);
 
-  --border-subtle: var(--tpr-line-700);
-  --border-strong: var(--tpr-line-600);
-  --border-focus: rgba(34, 197, 94, 0.7);
+  --border-subtle: var(--ns-line-700);
+  --border-strong: var(--ns-line-600);
+  --border-focus: rgba(52, 211, 153, 0.7);
 
-  --text-primary: var(--tpr-ink-100);
-  --text-secondary: var(--tpr-ink-300);
-  --text-muted: var(--tpr-ink-400);
+  --text-primary: var(--ns-ink-100);
+  --text-secondary: var(--ns-ink-300);
+  --text-muted: var(--ns-ink-400);
 
-  --accent-primary: var(--tpr-turf-500);
-  --accent-primary-hover: var(--tpr-turf-400);
-  --accent-on-primary: #04130a;
+  --accent-primary: var(--ns-emerald-500);
+  --accent-primary-hover: var(--ns-emerald-400);
+  --accent-on-primary: var(--ns-gold-ink);
+  --accent-gold-start: var(--ns-gold-400);
+  --accent-gold-end: var(--ns-gold-500);
 
-  --prov-measured: var(--tpr-turf-400);
-  --prov-computed: var(--tpr-chalk-400);
-  --prov-estimated: var(--tpr-amber-400);
-  --prov-llm: var(--tpr-indigo-400);
-  --prov-abstained: var(--tpr-crimson-400);
+  --prov-measured: var(--ns-emerald-400);
+  --prov-computed: var(--ns-sky-400);
+  --prov-estimated: var(--ns-gold-400);
+  --prov-llm: var(--ns-indigo-400);
+  --prov-abstained: var(--ns-crimson-400);
 
   /* ── Layer 3: Component Shape Tokens ── */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
 }
 
 html,
@@ -89,7 +95,6 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Matte obsidian canvas — no ambient blobs or GPU-heavy backdrop blur */
 body {
   min-height: 100vh;
 }
@@ -98,8 +103,29 @@ body {
   background-image: none;
 }
 
-/* ── Layer 3: Tactical Press Room Component Surfaces ── */
-/* Backward-compatible aliases keep unmigrated routes visually harmonious */
+/* ── Layer 3: Night-Stadium Launcher Surfaces ── */
+.ns-header-band {
+  background: linear-gradient(90deg, #0d2c24 0%, #0d2234 52%, #0a1828 100%);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ns-pill-dock {
+  background-color: var(--ns-night-950);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+}
+
+.ns-gold-cta {
+  background: linear-gradient(90deg, var(--accent-gold-start) 0%, var(--accent-gold-end) 100%);
+  color: var(--accent-on-primary);
+  font-weight: 600;
+  transition: filter 150ms ease, opacity 150ms ease;
+}
+
+.ns-gold-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
 .tpr-panel,
 .studio-panel,
 .liquid-glass {

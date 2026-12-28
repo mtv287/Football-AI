@@ -139,14 +139,14 @@ export function LiveControlPanel({
 
   return (
     <form onSubmit={handleSubmit} className="tpr-panel space-y-4 p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232b36] pb-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1e2e40] pb-3.5">
         <h2 className="text-sm font-semibold tracking-tight text-slate-100">{t.live.sourceTitle}</h2>
         <StatusBadge status={status?.state ?? "idle"} />
       </div>
 
-      {/* Source Selector Tabs */}
+      {/* Sleek Rounded-Full Source Selector Pill Bar */}
       <div
-        className="grid grid-cols-2 gap-1 rounded-md border border-[#232b36] bg-[#0d1015] p-1"
+        className="flex flex-wrap gap-1 rounded-full border border-[#1e2e40] bg-[#0a121b] p-1"
         role="tablist"
         aria-label={t.live.sourceTitle}
       >
@@ -165,14 +165,14 @@ export function LiveControlPanel({
               disabled={controlsDisabled || tab.disabled}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
               onClick={() => setSourceType(tab.id)}
-              className={`flex items-center justify-center gap-1.5 rounded-[5px] border px-2.5 py-2 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none ${
+              className={`flex min-w-[110px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none ${
                 active
-                  ? "border-[#303b4a] bg-[#1d242e] text-slate-100"
-                  : "border-transparent text-[#9ca8b8] hover:bg-[#161b22] hover:text-slate-100"
+                  ? "ns-gold-cta font-semibold text-[#07130d]"
+                  : "text-[#9fb2c7] hover:bg-[#142030] hover:text-white"
               }`}
             >
               <Icon
-                className={`h-3.5 w-3.5 shrink-0 ${active ? "text-emerald-400" : "text-[#788496]"}`}
+                className={`h-3.5 w-3.5 shrink-0 ${active ? "text-[#07130d]" : "text-[#70869e]"}`}
                 aria-hidden="true"
               />
               <span className="truncate">{tab.label}</span>
@@ -195,7 +195,7 @@ export function LiveControlPanel({
                 disabled={controlsDisabled}
                 value={selectedVideoId}
                 onChange={(e) => setSelectedVideoId(e.target.value)}
-                className="tpr-input w-full rounded-md px-3 py-2 text-xs focus:outline-none disabled:opacity-50"
+                className="tpr-input w-full rounded-xl px-3 py-2 text-xs focus:outline-none disabled:opacity-50"
               >
                 <option value="" disabled={!demoAvailable}>
                   {demoAvailable ? t.live.demoOption : t.live.demoUnavailable}
@@ -227,7 +227,7 @@ export function LiveControlPanel({
                   disabled={controlsDisabled || !screenEnabled}
                   value={windowHwnd}
                   onChange={(e) => setWindowHwnd(Number(e.target.value) || 0)}
-                  className="tpr-input w-full rounded-md px-3 py-2 text-xs focus:outline-none disabled:opacity-50"
+                  className="tpr-input w-full rounded-xl px-3 py-2 text-xs focus:outline-none disabled:opacity-50"
                 >
                   <option value={0}>{t.live.screenFullOption}</option>
                   {(sources?.screen?.windows ?? []).map((win) => (
@@ -242,15 +242,15 @@ export function LiveControlPanel({
                   type="button"
                   disabled={controlsDisabled}
                   onClick={() => void onRefreshSources()}
-                  className="inline-flex h-[34px] items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-50"
+                  className="inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-full border border-[#1e2e40] bg-[#142030] px-3 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#2c435c] hover:bg-[#1a2a3e] disabled:opacity-50"
                   title={t.live.screenRefreshBtn}
                 >
-                  <RefreshCw className="h-3.5 w-3.5 text-[#788496]" aria-hidden="true" />
+                  <RefreshCw className="h-3.5 w-3.5 text-[#70869e]" aria-hidden="true" />
                   <span className="sr-only sm:not-sr-only">{t.live.screenRefreshBtn}</span>
                 </button>
               ) : null}
             </div>
-            <p className="text-[11px] leading-relaxed text-[#9ca8b8]">{t.live.screenHint}</p>
+            <p className="text-[11px] leading-relaxed text-[#9fb2c7]">{t.live.screenHint}</p>
           </div>
         ) : sourceType === "webcam" ? (
           <label className="block space-y-1.5 text-xs">
@@ -264,13 +264,13 @@ export function LiveControlPanel({
               onChange={(e) =>
                 setDeviceIndex(Math.max(0, Math.min(maxWebcamIndex, Number(e.target.value) || 0)))
               }
-              className="tpr-input w-full rounded-md px-3 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
+              className="tpr-input w-full rounded-xl px-3 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
             />
           </label>
         ) : (
           <div className="space-y-2.5">
             {!streamEnabled ? (
-              <div className="flex items-start gap-2.5 rounded-md border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">
                 <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
                 <p>{t.live.streamDisabledNote}</p>
               </div>
@@ -283,17 +283,17 @@ export function LiveControlPanel({
                 value={streamUrl}
                 onChange={(e) => setStreamUrl(e.target.value)}
                 placeholder={t.live.streamUrlPlaceholder}
-                className="tpr-input w-full rounded-md px-3 py-2 font-mono text-xs placeholder:text-[#788496] focus:outline-none disabled:opacity-50"
+                className="tpr-input w-full rounded-xl px-3 py-2 font-mono text-xs placeholder:text-[#70869e] focus:outline-none disabled:opacity-50"
               />
             </label>
           </div>
         )}
       </div>
 
-      {/* Hardware Profile Presets */}
-      <div className="space-y-2 border-t border-[#232b36] pt-3.5 text-xs">
+      {/* Horizontal Pill Hardware Presets (Low PC | Balanced | High | Ultra) */}
+      <div className="space-y-2 border-t border-[#1e2e40] pt-3.5 text-xs">
         <span className="tpr-kicker block">{t.live.presetTitle}</span>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="flex flex-wrap gap-2">
           {HARDWARE_PRESETS.map((preset) => {
             const label =
               preset.id === "weak"
@@ -321,24 +321,26 @@ export function LiveControlPanel({
                 type="button"
                 disabled={controlsDisabled}
                 aria-pressed={selected}
+                title={hint}
                 onClick={() => {
                   setSampleFps(preset.sampleFps);
                   setImgsz(preset.imgsz);
                   setWindowS(preset.windowS);
                 }}
-                className={`rounded-md border px-3 py-2 text-left transition-colors duration-150 disabled:opacity-50 ${
+                className={`flex min-w-[96px] flex-1 cursor-pointer flex-col items-center justify-center rounded-full border px-3 py-2 text-center transition-colors duration-150 disabled:opacity-50 ${
                   selected
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                    : "border-[#232b36] bg-[#0d1015] text-slate-200 hover:border-[#303b4a] hover:bg-[#161b22]"
+                    ? "ns-gold-cta border-transparent text-[#07130d]"
+                    : "border-[#1e2e40] bg-[#0a121b] text-slate-200 hover:border-[#2c435c] hover:bg-[#142030]"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium">{label}</span>
-                  <span className="font-mono text-[10px] text-[#788496] tabular-nums">
-                    {preset.sampleFps}fps · {preset.imgsz}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[10.5px] leading-snug text-[#9ca8b8]">{hint}</p>
+                <span className="font-semibold leading-tight">{label}</span>
+                <span
+                  className={`mt-0.5 font-mono text-[10px] tabular-nums ${
+                    selected ? "text-[#07130d]/80" : "text-[#70869e]"
+                  }`}
+                >
+                  {preset.sampleFps}fps · {preset.imgsz}
+                </span>
               </button>
             );
           })}
@@ -353,7 +355,7 @@ export function LiveControlPanel({
             disabled={controlsDisabled}
             value={sampleFps}
             onChange={(e) => setSampleFps(Number(e.target.value))}
-            className="tpr-input w-full rounded-md px-2.5 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
+            className="tpr-input w-full rounded-xl px-2.5 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
           >
             {FPS_OPTIONS.map((fps) => (
               <option key={fps} value={fps}>
@@ -369,7 +371,7 @@ export function LiveControlPanel({
             disabled={controlsDisabled}
             value={imgsz}
             onChange={(e) => setImgsz(Number(e.target.value))}
-            className="tpr-input w-full rounded-md px-2.5 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
+            className="tpr-input w-full rounded-xl px-2.5 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
           >
             {IMGSZ_OPTIONS.map((sz) => (
               <option key={sz} value={sz}>
@@ -385,7 +387,7 @@ export function LiveControlPanel({
             disabled={controlsDisabled}
             value={windowS}
             onChange={(e) => setWindowS(Number(e.target.value))}
-            className="tpr-input w-full rounded-md px-2.5 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
+            className="tpr-input w-full rounded-xl px-2.5 py-2 font-mono text-xs tabular-nums focus:outline-none disabled:opacity-50"
           >
             {WINDOW_OPTIONS.map((sec) => (
               <option key={sec} value={sec}>
@@ -396,15 +398,14 @@ export function LiveControlPanel({
         </label>
       </div>
 
-      {/* Toggles */}
       {sources?.models && sources.models.length > 0 ? (
-        <label className="block space-y-1.5 border-t border-[#232b36] pt-3.5 text-xs">
+        <label className="block space-y-1.5 border-t border-[#1e2e40] pt-3.5 text-xs">
           <span className="tpr-kicker block">{t.cvUpgrades.modelLabel}</span>
           <select
             disabled={controlsDisabled}
             value={modelName}
             onChange={(e) => setModelName(e.target.value)}
-            className="tpr-input w-full rounded-md px-2.5 py-2 font-mono text-xs focus:outline-none disabled:opacity-50"
+            className="tpr-input w-full rounded-xl px-2.5 py-2 font-mono text-xs focus:outline-none disabled:opacity-50"
           >
             {sources.models.map((m) => (
               <option key={m.filename} value={m.filename}>
@@ -412,13 +413,13 @@ export function LiveControlPanel({
               </option>
             ))}
           </select>
-          <span className="block text-[10.5px] leading-snug text-[#788496]">
+          <span className="block text-[10.5px] leading-snug text-[#70869e]">
             {t.cvUpgrades.modelSecurityHint}
           </span>
         </label>
       ) : null}
 
-      <div className="space-y-2 border-t border-[#232b36] pt-3.5 text-xs text-slate-200">
+      <div className="space-y-2 border-t border-[#1e2e40] pt-3.5 text-xs text-slate-200">
         <label className="flex items-center gap-2.5">
           <input
             type="checkbox"
@@ -447,7 +448,7 @@ export function LiveControlPanel({
           <button
             type="submit"
             disabled={!canStart}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transition-none"
+            className="ns-gold-cta inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
             {busyAction === "starting" ? t.live.startingBtn : t.live.startBtn}
@@ -457,7 +458,7 @@ export function LiveControlPanel({
             type="button"
             disabled={stopDisabled}
             onClick={() => void onStop()}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-md border border-rose-500/35 bg-rose-500/15 px-4 py-2.5 text-xs font-semibold text-rose-200 transition-colors duration-150 hover:bg-rose-500/25 disabled:opacity-50 motion-reduce:transition-none"
+            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full border border-rose-500/35 bg-rose-500/15 px-5 py-2.5 text-xs font-semibold text-rose-200 transition-colors duration-150 hover:bg-rose-500/25 disabled:opacity-50"
           >
             <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
             {stopDisabled ? t.live.stoppingBtn : t.live.stopBtn}

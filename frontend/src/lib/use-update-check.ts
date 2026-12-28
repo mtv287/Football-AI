@@ -12,6 +12,10 @@ import type { UpdateCheckResponse } from "@/lib/types";
 
 const UPDATE_CHECK_TIMEOUT_MS = 20_000;
 
+export interface CheckUpdatesOptions {
+  silent?: boolean;
+}
+
 function formatUpdaterError(err: unknown, fallback: string): string {
   if (typeof err === "string" && err.trim()) return err;
   if (err instanceof Error && err.message.trim()) return err.message;
@@ -52,40 +56,54 @@ export function useUpdateCheck(fallbackErrorMessage: string) {
     };
   }, [cleanupListener]);
 
-  const checkUpdates = useCallback(async () => {
-    if (inFlightRef.current || updatingRef.current) return;
-    inFlightRef.current = true;
-    setChecking(true);
-    setError(null);
-    setUpdateError(null);
-    setUpdateProgress(null);
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT_MS);
-    try {
-      const res = await checkForUpdates(controller.signal);
-      if (abortRef.current === controller) {
+  const checkUpdates = useCallback(
+    async (options?: CheckUpdatesOptions) => {
+      const silent = options?.silent === true;
+      if (inFlightRef.current || updatingRef.current) return;
+      inFlightRef.current = true;
+      setChecking(true);
+      if (!silent) {
+        setError(null);
+        setUpdateError(null);
+        setUpdateProgress(null);
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT_MS);
+      try {
+        const res = await checkForUpdates(controller.signal);
+        if (abortRef.current !== controller) {
+          return;
+        }
+        // Fail silently on startup when the backend returns status="error" (offline / rate-limited).
+        if (silent && res.status === "error") {
+          return;
+        }
         setResult(res);
+      } catch (err) {
+        if (abortRef.current !== controller) {
+          return;
+        }
+        if (silent) {
+          return;
+        }
+        setResult(null);
+        if (isAbortError(err)) {
+          setError(fallbackErrorMessage);
+          return;
+        }
+        setError(formatUpdaterError(err, fallbackErrorMessage));
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          inFlightRef.current = false;
+          setChecking(false);
+        }
       }
-    } catch (err) {
-      if (abortRef.current !== controller) {
-        return;
-      }
-      setResult(null);
-      if (isAbortError(err)) {
-        setError(fallbackErrorMessage);
-        return;
-      }
-      setError(formatUpdaterError(err, fallbackErrorMessage));
-    } finally {
-      window.clearTimeout(timeoutId);
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-        inFlightRef.current = false;
-        setChecking(false);
-      }
-    }
-  }, [fallbackErrorMessage]);
+    },
+    [fallbackErrorMessage],
+  );
 
   const startSelfUpdate = useCallback(async () => {
     if (

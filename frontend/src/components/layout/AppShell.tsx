@@ -2,14 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
+  ArrowUpRight,
   Bot,
+  ChevronUp,
   FileText,
   Film,
   LayoutDashboard,
   Menu,
+  Play,
   Radio,
   Shield,
   Trophy,
@@ -18,20 +21,32 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
-import { RuntimesProvider } from "@/lib/runtimes-context";
+import { RuntimesProvider, useRuntimes } from "@/lib/runtimes-context";
+import { UpdateProvider, useOptionalUpdateContext } from "@/lib/update-context";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { TelemetryStrip } from "./TelemetryStrip";
+import { TopUpdateBanner } from "./TopUpdateBanner";
 import { VersionUpdateCard } from "./VersionUpdateCard";
+
+const GITHUB_REPO_URL = "https://github.com/mtv287/Football-AI";
 
 interface AppShellProps {
   children: ReactNode;
 }
 
-export function AppShell({ children }: AppShellProps) {
+function AppShellInner({ children }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const quickMenuRef = useRef<HTMLDivElement | null>(null);
   const { t } = useI18n();
+  const updateCtx = useOptionalUpdateContext();
+  const { report } = useRuntimes();
   const appVersion = process.env.NEXT_PUBLIC_APP_VERSION;
+
+  const updateAvailable = updateCtx?.result?.status === "update_available";
+  const missingRuntimes = Boolean(report && !report.all_required_ready);
+  const systemBadgeCount = (updateAvailable ? 1 : 0) + (missingRuntimes ? 1 : 0);
 
   const navItems = [
     { href: "/", label: t.nav.commandCenter, icon: LayoutDashboard, exact: true },
@@ -41,96 +56,132 @@ export function AppShell({ children }: AppShellProps) {
     { href: "/players", label: t.nav.players, icon: Users, exact: false },
     { href: "/reports", label: t.nav.reports, icon: FileText, exact: false },
     { href: "/chat", label: t.nav.chat, icon: Bot, exact: false },
-    { href: "/runtimes", label: t.nav.runtimes, icon: Wrench, exact: false },
-    { href: "/system", label: t.nav.system, icon: Activity, exact: false },
+    { href: "/system", label: t.nav.systemShort, icon: Activity, exact: false },
   ] as const;
 
   useEffect(() => {
-    if (!mobileOpen) return;
+    if (!mobileOpen && !quickMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileOpen(false);
+      if (e.key === "Escape") {
+        setMobileOpen(false);
+        setQuickMenuOpen(false);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (quickMenuRef.current && !quickMenuRef.current.contains(e.target as Node)) {
+        setQuickMenuOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mobileOpen]);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [mobileOpen, quickMenuOpen]);
 
   const isActive = (href: string, exact: boolean) => {
     if (exact) return pathname === href;
+    if (href === "/system") {
+      return (
+        pathname === "/system" ||
+        pathname.startsWith("/system/") ||
+        pathname === "/runtimes" ||
+        pathname.startsWith("/runtimes/")
+      );
+    }
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
-  const navContent = (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-[#232b36] px-4 py-3.5">
-        <Link href="/" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-          <div className="flex h-8 w-8 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-emerald-400">
-            <Shield className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold tracking-tight text-slate-100">
-              {t.brand.title}
-            </p>
-            <p className="truncate text-[11px] font-medium text-[#788496]">
-              {t.brand.subtitle}
-            </p>
-          </div>
-        </Link>
-        <button
-          type="button"
-          aria-label={t.nav.closeMenu}
-          onClick={() => setMobileOpen(false)}
-          className="rounded-md p-1.5 text-[#788496] transition-colors hover:bg-[#161b22] hover:text-slate-100 lg:hidden"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+  const onLive = pathname === "/live" || pathname.startsWith("/live/");
+  const bottomCtaHref = onLive ? "/videos" : "/live";
+  const bottomCtaLabel = onLive ? t.home.ctaUpload : t.nav.live;
 
-      <nav aria-label="Primary" className="flex-1 space-y-0.5 px-2.5 py-3">
-        {navItems.map((item) => {
-          const active = isActive(item.href, item.exact);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setMobileOpen(false)}
-              aria-current={active ? "page" : undefined}
-              className={`group relative flex items-center gap-3 rounded-md border px-3 py-2 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
-                active
-                  ? "border-[#232b36] bg-[#161b22] text-slate-100"
-                  : "border-transparent text-[#9ca8b8] hover:bg-[#101318] hover:text-slate-100"
-              }`}
-            >
-              {active ? (
-                <span
-                  className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-emerald-500"
-                  aria-hidden="true"
-                />
-              ) : null}
-              <Icon
-                className={`h-4 w-4 shrink-0 transition-colors duration-150 ${
-                  active ? "text-emerald-400" : "text-[#788496] group-hover:text-slate-300"
-                }`}
-                aria-hidden="true"
-              />
-              <span className="truncate">{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
-      {appVersion ? <VersionUpdateCard appVersion={appVersion} /> : null}
-    </div>
-  );
+  const quickActions = [
+    { href: "/videos", label: t.nav.videos, icon: Film },
+    { href: "/live", label: t.nav.live, icon: Radio },
+    { href: "/chat", label: t.nav.chat, icon: Bot },
+    { href: "/football", label: t.nav.football, icon: Trophy },
+    { href: "/runtimes", label: t.nav.runtimes, icon: Wrench },
+    { href: "/system", label: t.nav.system, icon: Activity },
+  ] as const;
 
   return (
-    <RuntimesProvider>
-      <div className="flex min-h-screen">
-      {/* Desktop Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-[#232b36] bg-rail lg:block">
-        {navContent}
-      </aside>
+    <div className="flex min-h-screen flex-col">
+      {/* Top Floating Pill Navigation Bar */}
+      <header className="ns-header-band sticky top-0 z-30 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3">
+          {/* Left: Brand + Mobile Menu */}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              aria-label={t.nav.openMenu}
+              aria-expanded={mobileOpen}
+              onClick={() => setMobileOpen(true)}
+              className="cursor-pointer rounded-full border border-[#1e2e40] bg-[#070e15] p-2 text-slate-200 transition-colors hover:border-[#2c435c] hover:bg-[#142030] lg:hidden"
+            >
+              <Menu className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <Link href="/" className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-400/35 bg-gradient-to-br from-emerald-500/25 to-[#0e1722] text-[#f5b942]">
+                <Shield className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <span className="truncate text-[15px] font-bold tracking-tight text-white">
+                {t.brand.title}
+              </span>
+            </Link>
+          </div>
 
-      {/* Mobile Drawer */}
+          {/* Center: Floating Pill Nav Dock */}
+          <nav
+            aria-label="Primary"
+            className="ns-pill-dock hidden items-center gap-0.5 p-1 lg:flex"
+          >
+            {navItems.map((item) => {
+              const active = isActive(item.href, item.exact);
+              const isSystem = item.href === "/system";
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                    active
+                      ? "bg-[#f1f5f9] font-semibold text-[#081018]"
+                      : "text-[#d1dce8] hover:bg-white/[0.08] hover:text-white"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {isSystem && systemBadgeCount > 0 ? (
+                    <span
+                      data-testid="system-nav-badge"
+                      className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#f5b942] px-1 font-mono text-[10px] font-bold text-[#07130d]"
+                    >
+                      {systemBadgeCount}
+                    </span>
+                  ) : null}
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* Right: Language Switcher + External GitHub Pill */}
+          <div className="flex shrink-0 items-center gap-2">
+            <LanguageSwitcher />
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden items-center gap-1 rounded-full border border-[#1e2e40] bg-[#070e15] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#2c435c] hover:bg-[#142030] sm:inline-flex"
+            >
+              <span>{t.nav.githubHub}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 text-[#9fb2c7]" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
       {mobileOpen ? (
         <div
           className="fixed inset-0 z-50 flex lg:hidden"
@@ -143,40 +194,136 @@ export function AppShell({ children }: AppShellProps) {
             className="fixed inset-0 bg-black/75"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 h-full w-60 border-r border-[#232b36] bg-[#0c0f14]">
-            {navContent}
+          <aside className="relative z-10 flex h-full w-64 flex-col border-r border-[#1e2e40] bg-[#070e15]">
+            <div className="flex items-center justify-between border-b border-[#1e2e40] px-4 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-[#f5b942]">
+                  <Shield className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-white">{t.brand.title}</p>
+                  <p className="text-[11px] text-[#70869e]">{t.brand.subtitle}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label={t.nav.closeMenu}
+                onClick={() => setMobileOpen(false)}
+                className="cursor-pointer rounded-full p-1.5 text-[#70869e] transition-colors hover:bg-[#142030] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <nav aria-label="Mobile" className="flex-1 space-y-1 p-3">
+              {navItems.map((item) => {
+                const active = isActive(item.href, item.exact);
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className={`flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-medium transition-colors ${
+                      active
+                        ? "bg-[#f1f5f9] font-semibold text-[#081018]"
+                        : "text-[#d1dce8] hover:bg-[#142030] hover:text-white"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+              <Link
+                href="/runtimes"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-medium text-[#d1dce8] transition-colors hover:bg-[#142030] hover:text-white"
+              >
+                <Wrench className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{t.nav.runtimes}</span>
+              </Link>
+            </nav>
           </aside>
         </div>
       ) : null}
 
       {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] bg-[#090b0e]/95 px-5 py-2.5 sm:px-7 lg:px-9">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              aria-label={t.nav.openMenu}
-              aria-expanded={mobileOpen}
-              onClick={() => setMobileOpen(true)}
-              className="rounded-md border border-[#232b36] bg-[#101318] p-1.5 text-slate-300 transition-colors hover:border-[#303b4a] hover:bg-[#161b22] lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-            <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#788496]">
-              {t.brand.studioLabel}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <TelemetryStrip />
-            <LanguageSwitcher />
-          </div>
-        </header>
+      <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pb-10 pt-5 sm:px-6 lg:px-8">
+        <TopUpdateBanner />
+        {children}
+      </main>
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 pb-12 pt-6 sm:px-7 lg:px-9">
-          {children}
-        </main>
-      </div>
-      </div>
+      {/* Persistent Bottom Launcher Bar */}
+      <footer className="sticky bottom-0 z-30 border-t border-[#1e2e40] bg-[#070e15]/95 px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
+          {/* Bottom-left: Dynamic App Version & Update Pill */}
+          <div className="shrink-0">
+            {appVersion ? <VersionUpdateCard appVersion={appVersion} /> : null}
+          </div>
+
+          {/* Center: Live Backend/GPU Telemetry */}
+          <div className="hidden min-w-0 flex-1 justify-center md:flex">
+            <TelemetryStrip />
+          </div>
+
+          {/* Right: Warm Gold Split Primary CTA */}
+          <div ref={quickMenuRef} className="relative shrink-0">
+            {quickMenuOpen ? (
+              <div
+                role="menu"
+                className="absolute bottom-full right-0 z-50 mb-2 w-52 rounded-2xl border border-[#2c435c] bg-[#0e1722] p-1.5 shadow-2xl shadow-black/70"
+              >
+                {quickActions.map((act) => {
+                  const Icon = act.icon;
+                  return (
+                    <Link
+                      key={act.href}
+                      href={act.href}
+                      role="menuitem"
+                      onClick={() => setQuickMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#d1dce8] transition-colors hover:bg-[#142030] hover:text-white"
+                    >
+                      <Icon className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                      <span>{act.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            <div className="ns-gold-cta inline-flex items-stretch overflow-hidden rounded-full shadow-lg shadow-black/30">
+              <Link
+                href={bottomCtaHref}
+                className="inline-flex items-center gap-2 whitespace-nowrap px-4 py-2 text-xs font-bold text-[#07130d]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span>{bottomCtaLabel}</span>
+              </Link>
+              <button
+                type="button"
+                aria-label={t.home.quickActionsLabel}
+                aria-haspopup="menu"
+                aria-expanded={quickMenuOpen}
+                onClick={() => setQuickMenuOpen((prev) => !prev)}
+                className="cursor-pointer border-l border-[#07130d]/20 px-2.5 text-[#07130d] transition-colors hover:bg-black/10"
+              >
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export function AppShell({ children }: AppShellProps) {
+  return (
+    <RuntimesProvider>
+      <UpdateProvider>
+        <AppShellInner>{children}</AppShellInner>
+      </UpdateProvider>
     </RuntimesProvider>
   );
 }

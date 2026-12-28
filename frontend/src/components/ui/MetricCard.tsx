@@ -23,7 +23,7 @@ export function MetricCard({
     <div className="tpr-panel tpr-panel-interactive p-5">
       <div className="flex items-center justify-between gap-2">
         <span className="tpr-kicker">{label}</span>
-        {icon ? <span className="text-[#788496]">{icon}</span> : null}
+        {icon ? <span className="text-[#70869e]">{icon}</span> : null}
       </div>
       <div className="mt-2.5 flex items-baseline justify-between gap-2">
         <p className="min-w-0 break-words font-mono text-2xl font-semibold tracking-tight text-slate-100 tabular-nums">
@@ -32,7 +32,7 @@ export function MetricCard({
         {provenance ? <ProvenanceBadge tag={provenance} compact /> : null}
       </div>
       {subtext ? (
-        <p className="mt-2 text-xs leading-relaxed text-[#9ca8b8]">{subtext}</p>
+        <p className="mt-2 text-xs leading-relaxed text-[#9fb2c7]">{subtext}</p>
       ) : null}
     </div>
   );

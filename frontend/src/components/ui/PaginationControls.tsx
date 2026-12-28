@@ -24,7 +24,7 @@ export function PaginationControls({
   const canNext = offset + limit < total;
 
   return (
-    <div className="flex items-center justify-between gap-3 border-t border-[#232b36] pt-3.5 text-xs text-[#9ca8b8]">
+    <div className="flex items-center justify-between gap-3 border-t border-[#1e2e40] pt-3.5 text-xs text-[#9fb2c7]">
       <span className="font-mono tabular-nums">
         {t.common.showing} {start}–{end} {t.common.of} {total.toLocaleString("en-US")}
       </span>
@@ -33,7 +33,7 @@ export function PaginationControls({
           type="button"
           disabled={!canPrev}
           onClick={() => onChangeOffset(Math.max(0, offset - limit))}
-          className="inline-flex items-center gap-1 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#1e2e40] bg-[#142030] px-3.5 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#2c435c] hover:bg-[#1a2a3e] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
           {t.common.prev}
@@ -42,7 +42,7 @@ export function PaginationControls({
           type="button"
           disabled={!canNext}
           onClick={() => onChangeOffset(offset + limit)}
-          className="inline-flex items-center gap-1 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#1e2e40] bg-[#142030] px-3.5 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#2c435c] hover:bg-[#1a2a3e] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {t.common.next}
           <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />

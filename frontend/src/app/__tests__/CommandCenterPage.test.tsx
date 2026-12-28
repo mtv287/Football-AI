@@ -149,23 +149,23 @@ describe("CommandCenterPage", () => {
       expect(screen.getByText("3 Leagues")).toBeInTheDocument();
     });
 
-    // Minimal Hero directly on canvas (no studio-panel card around h1)
-    const heading = screen.getByRole("heading", { name: "Tactical Analytics Command Center" });
-    expect(heading.closest(".studio-panel")).toBeNull();
-    expect(screen.getByRole("link", { name: "Upload Match Clip" })).toHaveClass("rounded-md");
-    expect(screen.getByRole("link", { name: "Grounded AI Chat" })).toHaveClass("rounded-md");
+    // Night-Stadium Hero Banner ("Ready to analyze") with split CTA & clean summary strip
+    const heading = screen.getByRole("heading", { name: "Ready to analyze" });
+    expect(heading).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Upload Match Clip" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Grounded AI Chat" })).toHaveClass("rounded-full");
 
     // Multicolor provenance badge row removed from main view
     expect(container.querySelector("[data-provenance]")).toBeNull();
 
-    // Matte VRAM bar with solid emerald fill
+    // Night-Stadium VRAM bar with solid emerald fill
     const vramBar = screen.getByRole("progressbar", { name: "GPU VRAM usage" });
-    expect(vramBar).toHaveClass("h-1.5", "rounded-sm", "bg-[#1d242e]");
+    expect(vramBar).toHaveClass("h-1.5", "rounded-full", "bg-[#162333]");
     expect(vramBar.firstElementChild).toHaveClass("bg-emerald-500");
 
     // Technical status badges
     const statusBadges = screen.getAllByText("Succeeded");
     expect(statusBadges.length).toBe(2);
-    expect(statusBadges[0]).toHaveClass("rounded-md", "bg-[#161b22]", "text-slate-100");
+    expect(statusBadges[0]).toHaveClass("rounded-full", "bg-[#142030]", "text-slate-100");
   });
 });

@@ -27,7 +27,7 @@ export function TeamCrest({ name, badgeUrl, size = "sm" }: TeamCrestProps) {
         alt={`${name} crest`}
         referrerPolicy="no-referrer"
         onError={() => setFailedUrl(safeSrc)}
-        className={`${SIZE_CLASSES[size]} shrink-0 rounded-md border border-[#232b36] bg-[#161b22] object-contain p-0.5`}
+        className={`${SIZE_CLASSES[size]} shrink-0 rounded-lg border border-[#1e2e40] bg-[#142030] object-contain p-0.5`}
       />
     );
   }
@@ -35,7 +35,7 @@ export function TeamCrest({ name, badgeUrl, size = "sm" }: TeamCrestProps) {
   return (
     <span
       aria-hidden="true"
-      className={`${SIZE_CLASSES[size]} inline-flex shrink-0 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] font-mono font-semibold text-slate-200`}
+      className={`${SIZE_CLASSES[size]} inline-flex shrink-0 items-center justify-center rounded-lg border border-[#1e2e40] bg-[#142030] font-mono font-semibold text-slate-200`}
     >
       {getTeamInitials(name)}
     </span>

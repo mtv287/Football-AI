@@ -1,10 +1,15 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SystemTelemetryPage from "@/app/system/page";
 import * as api from "@/lib/api";
 import { resetLocaleForTests } from "@/lib/i18n";
+import { AUTO_UPDATE_STORAGE_KEY } from "@/lib/update-context";
 import type { DiagnosticsResponse, HealthResponse, UpdateCheckResponse } from "@/lib/types";
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -17,7 +22,7 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
-const MOCK_HEALTH: HealthResponse = { status: "ok", version: "1.0.0" };
+const MOCK_HEALTH: HealthResponse = { status: "ok", version: "2.1.2" };
 const MOCK_DIAGNOSTICS: DiagnosticsResponse = {
   system: {
     cpu_percent: 12.5,
@@ -81,33 +86,54 @@ const MOCK_DIAGNOSTICS: DiagnosticsResponse = {
   },
 };
 
-describe("SystemTelemetryPage manual update check", () => {
+describe("SystemTelemetryPage tabs and update check", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     resetLocaleForTests("en");
     vi.clearAllMocks();
     vi.mocked(api.getHealth).mockResolvedValue(MOCK_HEALTH);
     vi.mocked(api.getDiagnostics).mockResolvedValue(MOCK_DIAGNOSTICS);
   });
 
-  it("never checks for updates automatically on mount", async () => {
+  it("renders Health | Runtimes | Diagnostics sub-tabs and persists auto-check toggle", async () => {
+    const user = userEvent.setup();
     render(<SystemTelemetryPage />);
+
     expect(await screen.findByText("Software Updates")).toBeInTheDocument();
-    expect(screen.getByText("v1.0.0")).toBeInTheDocument();
-    expect(api.checkForUpdates).not.toHaveBeenCalled();
+    const subNav = screen.getByRole("navigation", { name: "System Telemetry" });
+    expect(within(subNav).getByRole("button", { name: "Health" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(subNav).getByRole("link", { name: "Runtimes" })).toHaveAttribute(
+      "href",
+      "/runtimes",
+    );
+    expect(within(subNav).getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
+
+    const toggle = screen.getByRole("switch", { name: /Automatically check for updates/i });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(window.localStorage.getItem(AUTO_UPDATE_STORAGE_KEY)).toBe("false");
+
+    await user.click(screen.getByRole("button", { name: "Diagnostics" }));
+    expect(await screen.findByText("Hybrid Knowledge Index")).toBeInTheDocument();
+    expect(screen.getByText("Backend Runtime")).toBeInTheDocument();
   });
 
-  it("renders update_available with a pinned GitHub release link and clears stale state on error", async () => {
+  it("renders update_available with pinned GitHub release link and clears stale state on error", async () => {
     const updatePayload: UpdateCheckResponse = {
       status: "update_available",
-      current_version: "1.0.0",
-      latest_version: "1.1.0",
-      release_name: "FOOTBALL AI v1.1.0",
-      release_url: "https://github.com/mtv287/Football-AI/releases/tag/v1.1.0",
+      current_version: "2.1.2",
+      latest_version: "2.2.0",
+      release_name: "FOOTBALL AI v2.2.0",
+      release_url: "https://github.com/mtv287/Football-AI/releases/tag/v2.2.0",
       published_at: "2027-01-10T12:00:00Z",
       checked_at: "2027-01-11T00:00:00Z",
       repository: "mtv287/Football-AI",
       cached: false,
-      message: "Version v1.1.0 is available (installed v1.0.0).",
+      message: "Version v2.2.0 is available (installed v2.1.2).",
     };
     vi.mocked(api.checkForUpdates).mockResolvedValueOnce(updatePayload);
 
@@ -117,11 +143,11 @@ describe("SystemTelemetryPage manual update check", () => {
 
     expect(api.checkForUpdates).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Update available")).toBeInTheDocument();
-    expect(screen.getByText("v1.1.0")).toBeInTheDocument();
+    expect(screen.getByText("v2.2.0")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "View Release on GitHub" });
     expect(link).toHaveAttribute(
       "href",
-      "https://github.com/mtv287/Football-AI/releases/tag/v1.1.0",
+      "https://github.com/mtv287/Football-AI/releases/tag/v2.2.0",
     );
 
     vi.mocked(api.checkForUpdates).mockRejectedValueOnce(new Error("Network offline"));
@@ -131,22 +157,22 @@ describe("SystemTelemetryPage manual update check", () => {
     expect(screen.queryByRole("link", { name: "View Release on GitHub" })).not.toBeInTheDocument();
   });
 
-  it("blocks off-host and traversal release URLs and renders up_to_date / no_releases / disabled", async () => {
+  it("blocks off-host release URLs and highlights 'You're on the latest version' when up_to_date", async () => {
     const user = userEvent.setup();
     render(<SystemTelemetryPage />);
     const btn = await screen.findByRole("button", { name: "Check for Updates" });
 
     vi.mocked(api.checkForUpdates).mockResolvedValueOnce({
       status: "update_available",
-      current_version: "1.0.0",
-      latest_version: "2.0.0",
+      current_version: "2.1.2",
+      latest_version: "3.0.0",
       release_name: null,
-      release_url: "https://evil.example/mtv287/Football-AI/releases/tag/v2.0.0",
+      release_url: "https://evil.example/mtv287/Football-AI/releases/tag/v3.0.0",
       published_at: null,
       checked_at: "2027-01-11T00:00:00Z",
       repository: "mtv287/Football-AI",
       cached: false,
-      message: "Version v2.0.0 is available.",
+      message: "Version v3.0.0 is available.",
     });
     await user.click(btn);
     await waitFor(() => expect(screen.getByText("Update available")).toBeInTheDocument());
@@ -154,28 +180,31 @@ describe("SystemTelemetryPage manual update check", () => {
 
     vi.mocked(api.checkForUpdates).mockResolvedValueOnce({
       status: "up_to_date",
-      current_version: "1.0.0",
-      latest_version: "1.0.0",
-      release_name: "v1.0.0",
-      release_url: "https://github.com/mtv287/Football-AI/releases/tag/v1.0.0",
-      published_at: "2026-12-26T00:00:00Z",
-      checked_at: "2026-12-26T01:00:00Z",
+      current_version: "2.1.2",
+      latest_version: "2.1.2",
+      release_name: "v2.1.2",
+      release_url: "https://github.com/mtv287/Football-AI/releases/tag/v2.1.2",
+      published_at: "2026-12-28T00:00:00Z",
+      checked_at: "2026-12-28T01:00:00Z",
       repository: "mtv287/Football-AI",
       cached: true,
-      message: "You are running the latest version (v1.0.0).",
+      message: "You are running the latest version (v2.1.2).",
     });
     await user.click(btn);
-    expect(await screen.findByText(/Up to date/)).toBeInTheDocument();
+    expect(await screen.findByTestId("system-latest-badge")).toHaveTextContent(
+      "You're on the latest version",
+    );
+    expect(screen.getByText(/Up to date/)).toBeInTheDocument();
     expect(screen.getByText(/cached/)).toBeInTheDocument();
 
     vi.mocked(api.checkForUpdates).mockResolvedValueOnce({
       status: "no_releases",
-      current_version: "1.0.0",
+      current_version: "2.1.2",
       latest_version: null,
       release_name: null,
       release_url: null,
       published_at: null,
-      checked_at: "2026-12-26T01:00:00Z",
+      checked_at: "2026-12-28T01:00:00Z",
       repository: "mtv287/Football-AI",
       cached: false,
       message: "No published releases found yet.",
@@ -185,12 +214,12 @@ describe("SystemTelemetryPage manual update check", () => {
 
     vi.mocked(api.checkForUpdates).mockResolvedValueOnce({
       status: "disabled",
-      current_version: "1.0.0",
+      current_version: "2.1.2",
       latest_version: null,
       release_name: null,
       release_url: null,
       published_at: null,
-      checked_at: "2026-12-26T01:00:00Z",
+      checked_at: "2026-12-28T01:00:00Z",
       repository: "mtv287/Football-AI",
       cached: false,
       message: "Disabled in local config.",

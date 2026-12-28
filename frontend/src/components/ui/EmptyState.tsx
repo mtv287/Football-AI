@@ -11,14 +11,14 @@ interface EmptyStateProps {
 
 export function EmptyState({ icon, title, description, action }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[#232b36] bg-[#0d1015] px-6 py-12 text-center">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#1e2e40] bg-[#0a121b] px-6 py-12 text-center">
       {icon ? (
-        <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-emerald-400">
+        <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[#1e2e40] bg-[#142030] text-emerald-400">
           {icon}
         </div>
       ) : null}
       <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
-      <p className="mt-1 max-w-md text-xs leading-relaxed text-[#9ca8b8]">{description}</p>
+      <p className="mt-1 max-w-md text-xs leading-relaxed text-[#9fb2c7]">{description}</p>
       {action ? <div className="mt-4">{action}</div> : null}
     </div>
   );

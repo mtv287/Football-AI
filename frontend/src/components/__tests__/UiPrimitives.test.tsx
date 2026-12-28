@@ -53,8 +53,8 @@ describe("UI primitives", () => {
     );
 
     expect(screen.getByText("Succeeded")).toHaveClass(
-      "rounded-md",
-      "bg-[#161b22]",
+      "rounded-full",
+      "bg-[#142030]",
       "text-slate-100",
     );
     expect(screen.getByText("Running")).toBeInTheDocument();
@@ -67,7 +67,7 @@ describe("UI primitives", () => {
     );
     const vramBar = screen.getByRole("progressbar", { name: "VRAM" });
     expect(vramBar).toHaveAttribute("aria-valuenow", "100");
-    expect(vramBar).toHaveClass("h-1.5", "rounded-sm", "bg-[#1d242e]");
+    expect(vramBar).toHaveClass("h-1.5", "rounded-full", "bg-[#162333]");
     expect(screen.getByLabelText("Form W W D L")).toBeInTheDocument();
     expect(screen.getByText("—")).toBeInTheDocument();
   });

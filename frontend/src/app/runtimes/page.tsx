@@ -16,6 +16,7 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
+import { SystemSubTabs } from "@/components/layout/SystemSubTabs";
 import { ModelsPanel } from "@/components/runtimes/ModelsPanel";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -201,30 +202,31 @@ export default function RuntimesPage() {
   if (desktopMode === false) {
     return (
       <div className="space-y-6">
-        <section className="border-b border-[#232b36] pb-5">
+        <SystemSubTabs active="runtimes" />
+        <section className="border-b border-[#1e2e40] pb-5">
           <span className="tpr-kicker">{t.runtimes.kicker}</span>
           <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
             {t.runtimes.title}
           </h1>
-          <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.runtimes.subtitle}</p>
+          <p className="mt-1 text-[13px] text-[#9fb2c7]">{t.runtimes.subtitle}</p>
         </section>
 
         <section className="tpr-panel space-y-4 p-6">
           <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#232b36] bg-[#161b22] text-emerald-400">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#1e2e40] bg-[#142030] text-emerald-400">
               <Wrench className="h-4 w-4" aria-hidden="true" />
             </div>
             <div className="space-y-1.5">
               <h2 className="text-sm font-semibold text-slate-100">{t.runtimes.webModeTitle}</h2>
-              <p className="text-xs leading-relaxed text-[#9ca8b8]">{t.runtimes.webModeHint}</p>
+              <p className="text-xs leading-relaxed text-[#9fb2c7]">{t.runtimes.webModeHint}</p>
             </div>
           </div>
           <Link
             href="/system"
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#1e2e40] bg-[#142030] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#2c435c] hover:bg-[#1a2a3e]"
           >
             {t.runtimes.goToSystem}
-            <ArrowRight className="h-3.5 w-3.5 text-[#788496]" aria-hidden="true" />
+            <ArrowRight className="h-3.5 w-3.5 text-[#70869e]" aria-hidden="true" />
           </Link>
         </section>
 
@@ -235,8 +237,9 @@ export default function RuntimesPage() {
 
   return (
     <div className="space-y-6">
+      <SystemSubTabs active="runtimes" />
       {/* Header */}
-      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
+      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1e2e40] pb-5">
         <div>
           <span className="tpr-kicker">{t.runtimes.kicker}</span>
           <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
