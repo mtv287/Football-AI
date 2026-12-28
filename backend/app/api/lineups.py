@@ -24,7 +24,7 @@ from app.cv.lineup_ocr import (
 )
 from app.services.limiter import QueueFullError, QueueTimeoutError
 from app.storage.lineup_repo import SavedLineupRecord
-from app.video.storage import safe_resolve_under
+from app.video.storage import LinkedVideoMissingError, resolve_video_path
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/lineups", tags=["lineups"])
@@ -140,11 +140,17 @@ async def extract_lineup(
             video = await asyncio.to_thread(request.app.state.repo.get_video, vid_uuid)
             if video is None:
                 raise HTTPException(status_code=404, detail="Video not found")
-            path = safe_resolve_under(
-                request.app.state.settings.uploads_dir, video.storage_relpath
-            )
-            if not await asyncio.to_thread(path.is_file):
-                raise HTTPException(status_code=404, detail="Video file missing")
+            try:
+                path = resolve_video_path(video, request.app.state.settings.uploads_dir)
+            except LinkedVideoMissingError as exc:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Linked video file is missing on disk; relink or remove it.",
+                ) from exc
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail="Video file missing") from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail="Video path invalid") from exc
             img_bgr = await asyncio.to_thread(extract_frame_from_video, path, timestamp_s)
         else:
             raise HTTPException(

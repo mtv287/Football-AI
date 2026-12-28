@@ -84,7 +84,8 @@ class Settings(BaseSettings):
 
     # Video upload & probing
     video_max_upload_bytes: int = Field(default=250 * 1024 * 1024, gt=0)
-    video_max_duration_s: float = Field(default=7200.0, gt=0, allow_inf_nan=False)
+    video_max_duration_s: float = Field(default=14400.0, gt=0, allow_inf_nan=False)
+    desktop_link_token: SecretStr | None = None
     video_allowed_extensions: list[str] = Field(
         default_factory=lambda: [".mp4", ".mov", ".mkv", ".avi"]
     )

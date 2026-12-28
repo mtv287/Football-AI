@@ -21,6 +21,7 @@ class JobConfig:
     grid_w: int
     grid_h: int
     roi_polygon: tuple[tuple[float, float], ...] | None = None
+    pitch_calibration: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -31,6 +32,8 @@ class JobConfig:
         roi: tuple[tuple[float, float], ...] | None = None
         if isinstance(raw_roi, (list, tuple)) and len(raw_roi) == 4:
             roi = tuple((float(p[0]), float(p[1])) for p in raw_roi)
+        raw_cal = data.get("pitch_calibration")
+        pitch_cal = raw_cal if isinstance(raw_cal, dict) else None
         return cls(
             model_name=str(data["model_name"]),
             imgsz=int(data["imgsz"]),
@@ -41,6 +44,7 @@ class JobConfig:
             grid_w=int(data["grid_w"]),
             grid_h=int(data["grid_h"]),
             roi_polygon=roi,
+            pitch_calibration=pitch_cal,
         )
 
 

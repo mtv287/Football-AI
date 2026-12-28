@@ -2,6 +2,8 @@
 
 Security & politeness guarantees:
 - HTTPS-only (port 443) with per-collector host allowlist (SSRF defense) and no redirects.
+- STRICT NO-GOOGLE-SCRAPING POLICY: Football data comes exclusively from structured,
+  permitted APIs/feeds with provenance and timestamps — never live search/HTML scraping.
 - ``Accept-Encoding: identity`` + streaming byte cap so gzip/chunked bombs cannot OOM RAM.
 - Wall-clock per-attempt timeout (slowloris defense) and pooled connection release before retry.
 - Per-source async sliding-window rate limiter + bounded backoff on HTTP 429 / 503.

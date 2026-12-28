@@ -9,6 +9,7 @@ import { LineupOcrModal } from "@/components/cv/LineupOcrModal";
 import { LiveControlPanel } from "@/components/live/LiveControlPanel";
 import { LiveMetricsPanel } from "@/components/live/LiveMetricsPanel";
 import { LivePreviewViewport } from "@/components/live/LivePreviewViewport";
+import { LiveScoreboardCard } from "@/components/live/LiveScoreboardCard";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 
 export default function LiveStudioPage() {
@@ -88,6 +89,13 @@ export default function LiveStudioPage() {
           />
         </div>
       </div>
+
+      <LiveScoreboardCard
+        scoreboard={status?.scoreboard}
+        liveProbabilities={status?.live_probabilities}
+        shotsXg={status?.telemetry?.shots_xg}
+        onUpdated={refreshStatus}
+      />
 
       {status?.telemetry ? (
         <LiveMetricsPanel

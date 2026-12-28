@@ -76,6 +76,7 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
   const ball = estimated.ball_analytics;
   const possEst = estimated.possession_estimate;
   const passEst = estimated.pass_estimate;
+  const shotsXg = estimated.shots_xg;
 
   return (
     <div className="space-y-5">
@@ -248,6 +249,29 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">
                       {t.cvUpgrades.insufficientData} — {passEst.reason}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+              {shotsXg ? (
+                <div className="tpr-inset p-4 sm:col-span-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="tpr-kicker">{t.cvUpgrades.liveXgTitle}</span>
+                    <ProvenanceBadge
+                      tag={shotsXg.status === "estimated" ? "estimated" : "abstained"}
+                      compact
+                    />
+                  </div>
+                  {shotsXg.status === "estimated" ? (
+                    <p className="mt-2 font-mono text-sm font-semibold text-slate-100 tabular-nums">
+                      xG {(shotsXg.team_0_xg ?? 0).toFixed(2)} – {(shotsXg.team_1_xg ?? 0).toFixed(2)} ·{" "}
+                      {t.cvUpgrades.shotsLabel}: {shotsXg.shots_total ?? 0} ·{" "}
+                      {t.cvUpgrades.dangerousAttacksLabel}: {shotsXg.dangerous_attacks?.team_0 ?? 0}–
+                      {shotsXg.dangerous_attacks?.team_1 ?? 0}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-amber-300">
+                      {t.cvUpgrades.insufficientData} — {shotsXg.reason}
                     </p>
                   )}
                 </div>

@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.background import BackgroundTask
 
+from app.cv.homography import validate_pitch_calibration
 from app.cv.models import HeatmapScope
 from app.cv.models_catalog import validate_local_model_name
 from app.cv.roi import validate_roi_polygon
@@ -26,6 +27,7 @@ from app.live.manager import (
     TooManySseClientsError,
 )
 from app.live.models import LiveConfig, LiveSourceType
+from app.live.scoreboard_ocr import validate_scoreboard_roi
 from app.live.sources import LiveSourceError, build_sources_catalog
 
 logger = logging.getLogger(__name__)
@@ -51,6 +53,11 @@ class StartLiveRequest(BaseModel):
     window_s: float | None = Field(default=None, ge=15.0, le=300.0, allow_inf_nan=False)
     model_name: str | None = Field(default=None, max_length=68)
     roi_polygon: list[list[float]] | None = None
+    scoreboard_roi: list[float] | None = None
+    scoreboard_ocr_interval_s: float = Field(default=4.0, ge=1.5, le=30.0, allow_inf_nan=False)
+    match_id: str | None = Field(default=None, max_length=128)
+    match_duration_min: float = Field(default=90.0, ge=10.0, le=150.0, allow_inf_nan=False)
+    pitch_calibration: dict[str, Any] | None = None
     overlay: bool = True
     unload_ollama: bool | None = None
 
@@ -61,6 +68,22 @@ class StartLiveRequest(BaseModel):
             return None
         poly = validate_roi_polygon(value)
         return [[x, y] for x, y in poly] if poly is not None else None
+
+    @field_validator("scoreboard_roi")
+    @classmethod
+    def _validate_sb_roi(cls, value: list[float] | None) -> list[float] | None:
+        if value is None:
+            return None
+        rect = validate_scoreboard_roi(value)
+        return list(rect) if rect is not None else None
+
+    @field_validator("pitch_calibration")
+    @classmethod
+    def _validate_pitch_cal(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        cal = validate_pitch_calibration(value)
+        return cal.to_dict() if cal is not None else None
 
     @field_validator("device_index", "window_hwnd", mode="before")
     @classmethod
@@ -75,6 +98,22 @@ class StartLiveRequest(BaseModel):
         if value is not None and value % 32 != 0:
             raise ValueError("imgsz must be a multiple of 32")
         return value
+
+
+class UpdateScoreboardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    home_team: str | None = Field(default=None, max_length=12)
+    away_team: str | None = Field(default=None, max_length=12)
+    home_score: int = Field(default=0, ge=0, le=15)
+    away_score: int = Field(default=0, ge=0, le=15)
+    minute: float = Field(default=0.0, ge=0.0, le=150.0, allow_inf_nan=False)
+    match_duration_min: float | None = Field(
+        default=None, ge=10.0, le=150.0, allow_inf_nan=False
+    )
+    period: str | None = Field(default=None, max_length=8)
+    manual_lock: bool = True
+    reset_ocr: bool = False
 
 
 def _manager(request: Request) -> LiveSessionManager:
@@ -144,6 +183,16 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         if body.roi_polygon is not None
         else None
     )
+    sb_roi_tuple = (
+        (
+            float(body.scoreboard_roi[0]),
+            float(body.scoreboard_roi[1]),
+            float(body.scoreboard_roi[2]),
+            float(body.scoreboard_roi[3]),
+        )
+        if body.scoreboard_roi is not None
+        else None
+    )
     config = LiveConfig(
         source_type=body.source_type,
         video_id=body.video_id,
@@ -171,6 +220,11 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         grid_h=settings.cv_heatmap_grid_h,
         ball_min_ratio=settings.cv_ball_min_ratio_for_ball_analytics,
         roi_polygon=roi_tuple,
+        scoreboard_roi=sb_roi_tuple,
+        scoreboard_ocr_interval_s=body.scoreboard_ocr_interval_s,
+        match_id=body.match_id,
+        match_duration_min=body.match_duration_min,
+        pitch_calibration=body.pitch_calibration,
     )
 
     try:
@@ -192,6 +246,22 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
 async def stop_live_session(request: Request) -> dict[str, Any]:
     """Idempotently stop the active live session and release worker/GPU resources."""
     return await _manager(request).stop()
+
+
+@router.put("/scoreboard")
+async def update_live_scoreboard(body: UpdateScoreboardRequest, request: Request) -> dict[str, Any]:
+    """Manually override or reset the live scoreboard & clock feeding the Poisson updater."""
+    return _manager(request).update_scoreboard_manual(
+        home_team=body.home_team,
+        away_team=body.away_team,
+        home_score=body.home_score,
+        away_score=body.away_score,
+        minute=body.minute,
+        match_duration_min=body.match_duration_min,
+        period=body.period,
+        manual_lock=body.manual_lock,
+        reset_ocr=body.reset_ocr,
+    )
 
 
 @router.get("/frame")

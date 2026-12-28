@@ -196,10 +196,17 @@ describe("LiveStudioPage", () => {
 
   it("starts and stops live replay, displays honest disclosures, and revokes JPEG Blob URLs", async () => {
     const user = userEvent.setup();
+    let currentStatus = IDLE_STATUS;
     vi.mocked(api.getLiveSources).mockResolvedValue(SOURCES_FIXTURE);
-    vi.mocked(api.getLiveStatus).mockResolvedValue(IDLE_STATUS);
-    vi.mocked(api.startLiveSession).mockResolvedValue(RUNNING_STATUS);
-    vi.mocked(api.stopLiveSession).mockResolvedValue(IDLE_STATUS);
+    vi.mocked(api.getLiveStatus).mockImplementation(async () => currentStatus);
+    vi.mocked(api.startLiveSession).mockImplementation(async () => {
+      currentStatus = RUNNING_STATUS;
+      return RUNNING_STATUS;
+    });
+    vi.mocked(api.stopLiveSession).mockImplementation(async () => {
+      currentStatus = IDLE_STATUS;
+      return IDLE_STATUS;
+    });
     vi.mocked(api.fetchLiveFrameBlobUrl).mockResolvedValue("blob:http://localhost:3000/live-4");
     vi.mocked(api.getLiveHeatmapJson).mockResolvedValue({
       scope: "all_players",

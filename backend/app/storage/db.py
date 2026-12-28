@@ -12,13 +12,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS videos (
     id TEXT PRIMARY KEY,
     original_name TEXT NOT NULL,
     storage_relpath TEXT NOT NULL,
+    storage_mode TEXT NOT NULL DEFAULT 'uploaded' CHECK (storage_mode IN ('uploaded', 'linked')),
+    linked_path TEXT,
     sha256 TEXT NOT NULL,
     size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
     container TEXT NOT NULL,
@@ -648,6 +650,38 @@ V4_SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_lineups_video ON pre_match_lineups(video_id)",
 )
 
+V5_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS match_context_snapshots (
+        match_id TEXT PRIMARY KEY REFERENCES matches(id) ON DELETE CASCADE,
+        source_name TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        retrieved_at TEXT NOT NULL,
+        lineups_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(lineups_json)),
+        injuries_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(injuries_json)),
+        extra_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(extra_json))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_match_context_retrieved "
+    "ON match_context_snapshots(retrieved_at DESC)",
+)
+
+
+def _table_column_names(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {str(row[1]) for row in rows}
+
+
+def _apply_v5_video_columns(conn: sqlite3.Connection) -> None:
+    cols = _table_column_names(conn, "videos")
+    if "storage_mode" not in cols:
+        conn.execute(
+            "ALTER TABLE videos ADD COLUMN storage_mode TEXT NOT NULL DEFAULT 'uploaded' "
+            "CHECK (storage_mode IN ('uploaded', 'linked'))"
+        )
+    if "linked_path" not in cols:
+        conn.execute("ALTER TABLE videos ADD COLUMN linked_path TEXT")
+
 
 def _configure_connection(conn: sqlite3.Connection) -> None:
     conn.row_factory = sqlite3.Row
@@ -803,6 +837,11 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
                 for stmt in V4_SCHEMA_STATEMENTS:
                     conn.execute(stmt)
                 conn.execute("PRAGMA user_version = 4")
+            if current < 5:
+                _apply_v5_video_columns(conn)
+                for stmt in V5_SCHEMA_STATEMENTS:
+                    conn.execute(stmt)
+                conn.execute("PRAGMA user_version = 5")
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:

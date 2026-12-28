@@ -78,10 +78,18 @@ struct ManagedChild {
 enum BackendState {
     Idle,
     Starting,
-    Attached { version: String },
-    Managed { proc: ManagedChild, version: String },
+    Attached {
+        version: String,
+    },
+    Managed {
+        proc: ManagedChild,
+        version: String,
+        desktop_link_token: Option<String>,
+    },
     Stopping,
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
     Stopped,
 }
 
@@ -102,6 +110,19 @@ impl BackendManager {
 
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.host, self.port)
+    }
+
+    pub fn desktop_link_token(&self) -> Option<String> {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &*guard {
+            BackendState::Managed {
+                desktop_link_token, ..
+            } => desktop_link_token.clone(),
+            _ => None,
+        }
     }
 
     pub fn status_snapshot(&self) -> BackendStatusSnapshot {
@@ -192,7 +213,13 @@ impl BackendManager {
         }
 
         let paths = self.locate_backend()?;
-        let managed = match spawn_managed_backend(&paths, &self.host, self.port) {
+        let desktop_link_token = generate_desktop_link_token();
+        let managed = match spawn_managed_backend(
+            &paths,
+            &self.host,
+            self.port,
+            desktop_link_token.as_deref(),
+        ) {
             Ok(m) => m,
             Err(err) => {
                 self.set_failed_if_starting(err.clone());
@@ -200,7 +227,7 @@ impl BackendManager {
             }
         };
 
-        self.wait_for_managed_startup(managed)
+        self.wait_for_managed_startup(managed, desktop_link_token)
     }
 
     fn locate_backend(&self) -> Result<BackendPaths, String> {
@@ -215,6 +242,7 @@ impl BackendManager {
     fn wait_for_managed_startup(
         &self,
         mut managed: ManagedChild,
+        desktop_link_token: Option<String>,
     ) -> Result<BackendStatusSnapshot, String> {
         let deadline = Instant::now() + STARTUP_WAIT_TIMEOUT;
         while Instant::now() < deadline {
@@ -237,7 +265,7 @@ impl BackendManager {
             if let HealthProbeResult::HealthyFootballAi { version } =
                 probe_health(&self.host, self.port, HEALTH_PROBE_TIMEOUT)
             {
-                return self.commit_managed(managed, version);
+                return self.commit_managed(managed, version, desktop_link_token);
             }
 
             thread::sleep(STARTUP_POLL_INTERVAL);
@@ -282,6 +310,7 @@ impl BackendManager {
         &self,
         mut managed: ManagedChild,
         version: String,
+        desktop_link_token: Option<String>,
     ) -> Result<BackendStatusSnapshot, String> {
         {
             let mut guard = self
@@ -296,6 +325,7 @@ impl BackendManager {
             *guard = BackendState::Managed {
                 proc: managed,
                 version,
+                desktop_link_token,
             };
         }
         Ok(self.status_snapshot())
@@ -397,10 +427,43 @@ fn terminate_managed_child(managed: &mut ManagedChild) {
     }
 }
 
+fn generate_desktop_link_token() -> Option<String> {
+    let mut bytes = [0u8; 32];
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Security::Cryptography::{
+            BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        };
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let mut f = std::fs::File::open("/dev/urandom").ok()?;
+        f.read_exact(&mut bytes).ok()?;
+    }
+    let mut hex = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Some(hex)
+}
+
 fn spawn_managed_backend(
     paths: &BackendPaths,
     host: &str,
     port: u16,
+    desktop_link_token: Option<&str>,
 ) -> Result<ManagedChild, String> {
     #[cfg(windows)]
     let job = WinJobObject::new_kill_on_close()
@@ -425,6 +488,12 @@ fn spawn_managed_backend(
     .stdin(Stdio::piped())
     .stdout(Stdio::null())
     .stderr(Stdio::piped());
+
+    if let Some(tok) = desktop_link_token {
+        cmd.env("FAI_DESKTOP_LINK_TOKEN", tok);
+    } else {
+        cmd.env_remove("FAI_DESKTOP_LINK_TOKEN");
+    }
 
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);

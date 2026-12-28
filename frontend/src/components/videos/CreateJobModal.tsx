@@ -4,7 +4,22 @@ import { useEffect, useRef, useState } from "react";
 import { Play, X } from "lucide-react";
 import { createAnalysisJob, fetchVideoThumbnailBlobUrl, listCvModels } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import type { CvModelEntry, JobResponse, RoiPolygon, VideoResponse } from "@/lib/types";
+import type {
+  CvModelEntry,
+  JobResponse,
+  PitchCalibrationConfig,
+  RoiPolygon,
+  VideoResponse,
+} from "@/lib/types";
+
+const HOMOGRAPHY_PRESETS: Array<PitchCalibrationConfig["preset"]> = [
+  "full_pitch_105x68",
+  "half_pitch_left",
+  "half_pitch_right",
+  "penalty_box_left",
+  "penalty_box_right",
+  "futsal_40x20",
+];
 import { PitchRoiEditor } from "@/components/cv/PitchRoiEditor";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 
@@ -26,6 +41,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
   const [modelName, setModelName] = useState<string>("");
   const [models, setModels] = useState<CvModelEntry[]>([]);
   const [roiPolygon, setRoiPolygon] = useState<RoiPolygon | null>(null);
+  const [homographyPreset, setHomographyPreset] = useState<string>("off");
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   const [unloadOllama, setUnloadOllama] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -84,6 +100,13 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
     setSubmitting(true);
     setError(null);
     try {
+      const pitchCal: PitchCalibrationConfig | null =
+        homographyPreset !== "off" && roiPolygon
+          ? {
+              preset: homographyPreset as PitchCalibrationConfig["preset"],
+              image_points: roiPolygon,
+            }
+          : null;
       const job = await createAnalysisJob(video.id, {
         ...(modelName ? { model_name: modelName } : {}),
         sample_fps: sampleFps,
@@ -91,6 +114,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
         player_conf: playerConf,
         ball_conf: ballConf,
         roi_polygon: roiPolygon,
+        ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
         unload_ollama: unloadOllama,
       });
       onCreated(job);
@@ -225,6 +249,23 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
             previewImageUrl={thumbUrl}
             disabled={submitting}
           />
+
+          <label className="block space-y-1 text-xs">
+            <span className="tpr-kicker block">{t.cvUpgrades.homographyLabel}</span>
+            <select
+              disabled={submitting || !roiPolygon}
+              value={roiPolygon ? homographyPreset : "off"}
+              onChange={(e) => setHomographyPreset(e.target.value)}
+              className="tpr-input w-full rounded-md px-3 py-2 font-mono text-xs disabled:opacity-50"
+            >
+              <option value="off">{t.cvUpgrades.homographyOff}</option>
+              {HOMOGRAPHY_PRESETS.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
 
           <label className="tpr-inset flex items-start gap-3 p-3.5">
             <input

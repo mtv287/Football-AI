@@ -25,7 +25,7 @@ from app.logging_config import setup_logging
 from app.storage.db import init_db
 from app.storage.repository import SQLiteAnalysisRepository
 from app.video.sampler import estimate_sampled_frames
-from app.video.storage import safe_resolve_under
+from app.video.storage import resolve_video_path, safe_resolve_under
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ def run_worker_job(
 
     try:
         config = JobConfig.from_dict(job.config)
-        video_path = safe_resolve_under(uploads_dir, video.storage_relpath)
+        video_path = resolve_video_path(video, uploads_dir)
         safe_model_name = validate_local_model_name(models_dir, config.model_name)
         weights_path = safe_resolve_under(models_dir, safe_model_name)
         est_total = min(

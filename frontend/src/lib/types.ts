@@ -154,6 +154,9 @@ export interface VideoResponse {
   duration_s: number;
   frame_count: number;
   created_at: string;
+  storage_mode?: "uploaded" | "linked";
+  file_status?: "available" | "missing";
+  display_location?: string | null;
   source: "measured";
 }
 
@@ -228,6 +231,165 @@ export type PassEstimate =
       note: string;
     };
 
+export interface PitchCalibrationConfig {
+  preset:
+    | "full_pitch_105x68"
+    | "half_pitch_left"
+    | "half_pitch_right"
+    | "penalty_box_left"
+    | "penalty_box_right"
+    | "futsal_40x20";
+  image_points: RoiPolygon;
+  pitch_length_m?: number;
+  pitch_width_m?: number;
+  goal_width_m?: number;
+}
+
+export interface ShotsXgSnapshot {
+  status: "estimated" | "insufficient_data";
+  reason: string | null;
+  coordinate_space: string;
+  preset?: string;
+  team_0_xg: number | null;
+  team_1_xg: number | null;
+  shots_total: number | null;
+  dangerous_attacks: { team_0: number; team_1: number } | null;
+  recent_shots: Array<{
+    timestamp_s: number;
+    team_id: string;
+    x_m: number;
+    y_m: number;
+    distance_m: number;
+    speed_mps: number;
+    xg: number;
+    source: "estimated";
+  }>;
+  source: "estimated";
+}
+
+export interface LiveScoreboardState {
+  home_team: string | null;
+  away_team: string | null;
+  home_score: number;
+  away_score: number;
+  minute: number;
+  match_duration_min: number;
+  period: string | null;
+  raw_text: string | null;
+  confidence: number | null;
+  state_source: "ocr" | "manual";
+  manual_lock: boolean;
+  ocr_available: boolean;
+  last_read_at: string | null;
+  accepted_reads: number;
+  rejected_reads: number;
+}
+
+export interface LivePoissonProbabilities {
+  home_score: number;
+  away_score: number;
+  minute: number;
+  minutes_remaining: number;
+  match_duration_min: number;
+  prior_mode: "match_calibrated" | "neutral_prior";
+  state_source: "ocr" | "manual";
+  xg_adjusted: boolean;
+  remaining_lambda_home: number;
+  remaining_lambda_away: number;
+  home_win_pct: number;
+  draw_pct: number;
+  away_win_pct: number;
+  next_goal_home_pct: number;
+  next_goal_away_pct: number;
+  no_more_goals_pct: number;
+  over_2_5_pct: number;
+  btts_pct: number;
+  top_scorelines: Array<{
+    home_goals: number;
+    away_goals: number;
+    probability_pct: number;
+  }>;
+  source: "computed" | "estimated";
+  method: string;
+}
+
+export interface UpdateScoreboardRequest {
+  home_team?: string | null;
+  away_team?: string | null;
+  home_score: number;
+  away_score: number;
+  minute: number;
+  match_duration_min?: number | null;
+  period?: string | null;
+  manual_lock?: boolean;
+  reset_ocr?: boolean;
+}
+
+export interface MatchPreMatchContext {
+  match_id: string;
+  league_id: string;
+  league_name: string;
+  kickoff_utc: string | null;
+  status: string;
+  data_policy: string;
+  source_name: string;
+  source_url: string;
+  retrieved_at: string;
+  home: {
+    team_id: string;
+    team_name: string;
+    form: TeamAnalyticsResult | null;
+    historical_xg: {
+      status: "computed" | "unavailable";
+      matches_with_xg: number;
+      avg_xg_for: number | null;
+      avg_xg_against: number | null;
+      source: "computed";
+      upstream_sources: string[];
+      retrieved_at: string | null;
+      reason: string | null;
+    };
+  };
+  away: {
+    team_id: string;
+    team_name: string;
+    form: TeamAnalyticsResult | null;
+    historical_xg: {
+      status: "computed" | "unavailable";
+      matches_with_xg: number;
+      avg_xg_for: number | null;
+      avg_xg_against: number | null;
+      source: "computed";
+      upstream_sources: string[];
+      retrieved_at: string | null;
+      reason: string | null;
+    };
+  };
+  h2h: HeadToHeadResult | null;
+  probabilities: MatchProbabilitiesResult;
+  lineups_and_injuries: {
+    api_snapshot: {
+      source_name: string;
+      source_url: string;
+      retrieved_at: string;
+      lineups: Record<string, unknown>;
+      injuries: Array<{ name?: string | null; team?: string | null; reason?: string | null }>;
+      extra: Record<string, unknown>;
+    } | null;
+    ocr_lineups: Array<{
+      id: string;
+      team_name: string;
+      formation: string | null;
+      head_coach: string | null;
+      player_count: number;
+      source: string;
+      updated_at: string;
+    }>;
+    status: "available" | "unavailable";
+  };
+  source: "computed";
+}
+
 export interface CreateJobRequest {
   model_name?: string;
   sample_fps?: number;
@@ -235,6 +397,7 @@ export interface CreateJobRequest {
   player_conf?: number;
   ball_conf?: number;
   roi_polygon?: RoiPolygon | null;
+  pitch_calibration?: PitchCalibrationConfig | null;
   unload_ollama?: boolean;
 }
 
@@ -726,6 +889,7 @@ export interface CVTacticalSummary {
         };
     possession_estimate?: PossessionEstimate;
     pass_estimate?: PassEstimate;
+  shots_xg?: ShotsXgSnapshot;
   };
   data_quality: {
     overall_reliability: "reliable" | "limited" | "insufficient";
@@ -867,6 +1031,8 @@ export interface LiveUploadedVideoOption {
   width: number;
   height: number;
   fps: number;
+  storage_mode?: "uploaded" | "linked";
+  file_status?: "available" | "missing";
 }
 
 export interface LiveWindowOption {
@@ -920,6 +1086,11 @@ export interface StartLiveRequest {
   window_s?: number;
   model_name?: string | null;
   roi_polygon?: RoiPolygon | null;
+  scoreboard_roi?: [number, number, number, number] | null;
+  scoreboard_ocr_interval_s?: number;
+  match_id?: string | null;
+  match_duration_min?: number;
+  pitch_calibration?: PitchCalibrationConfig | null;
   overlay?: boolean;
   unload_ollama?: boolean;
 }
@@ -989,6 +1160,7 @@ export interface LiveEstimatedTelemetry {
   ball_analytics: CVTacticalSummary["estimated"]["ball_analytics"];
   possession_estimate?: PossessionEstimate;
   pass_estimate?: PassEstimate;
+  shots_xg?: ShotsXgSnapshot;
 }
 
 export type ReliabilityLevel = "reliable" | "limited" | "insufficient";
@@ -1008,6 +1180,7 @@ export interface LiveTelemetry {
   measured: LiveMeasuredTelemetry;
   estimated: LiveEstimatedTelemetry;
   data_quality: LiveDataQuality;
+  shots_xg?: ShotsXgSnapshot;
 }
 
 export interface LiveHeatmapResponse {
@@ -1054,6 +1227,8 @@ export interface LiveStatusResponse {
   has_frame: boolean;
   last_captured_at: string | null;
   telemetry: LiveTelemetry | null;
+  scoreboard?: LiveScoreboardState | null;
+  live_probabilities?: LivePoissonProbabilities | null;
   history: LiveHistoryPoint[];
   error: { code: string; message: string } | null;
 }

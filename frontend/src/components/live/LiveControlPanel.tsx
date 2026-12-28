@@ -1,15 +1,33 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Camera, Film, Globe, Lock, Monitor, Play, RefreshCw, Square } from "lucide-react";
+import { AlertTriangle, Camera, Film, Globe, Lock, Monitor, Play, RefreshCw, Square } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import type {
   LiveSourcesResponse,
   LiveSourceType,
   LiveStatusResponse,
+  PitchCalibrationConfig,
   RoiPolygon,
   StartLiveRequest,
 } from "@/lib/types";
+
+const SCOREBOARD_ROI_PRESETS: Record<string, [number, number, number, number] | null> = {
+  off: null,
+  top_left: [0.02, 0.02, 0.35, 0.14],
+  top_center: [0.30, 0.02, 0.70, 0.14],
+  bottom_center: [0.25, 0.84, 0.75, 0.98],
+};
+
+const HOMOGRAPHY_PRESETS: Array<PitchCalibrationConfig["preset"]> = [
+  "full_pitch_105x68",
+  "half_pitch_left",
+  "half_pitch_right",
+  "penalty_box_left",
+  "penalty_box_right",
+  "futsal_40x20",
+];
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
 const FPS_OPTIONS = [1, 2, 3, 5, 10, 15, 20, 30] as const;
@@ -53,6 +71,9 @@ export function LiveControlPanel({
   const [imgsz, setImgsz] = useState<number>(640);
   const [windowS, setWindowS] = useState<number>(60);
   const [modelName, setModelName] = useState<string>("");
+  const [scoreboardPreset, setScoreboardPreset] = useState<string>("off");
+  const [matchDurationMin, setMatchDurationMin] = useState<number>(90);
+  const [homographyPreset, setHomographyPreset] = useState<string>("off");
   const [overlay, setOverlay] = useState<boolean>(true);
   const [unloadOllama, setUnloadOllama] = useState<boolean>(true);
   const defaultsHydratedRef = useRef(false);
@@ -69,9 +90,16 @@ export function LiveControlPanel({
       setModelName(sources.defaults.model_name);
     }
     if (!sources.demo.available && sources.uploaded_videos.length > 0) {
-      setSelectedVideoId(sources.uploaded_videos[0]?.id ?? "");
+      const firstAvailable = sources.uploaded_videos.find((v) => v.file_status !== "missing");
+      setSelectedVideoId(firstAvailable?.id ?? sources.uploaded_videos[0]?.id ?? "");
     }
   }, [sources]);
+
+  const selectedReplayVideo =
+    selectedVideoId !== ""
+      ? (sources?.uploaded_videos.find((v) => v.id === selectedVideoId) ?? null)
+      : null;
+  const selectedReplayMissing = selectedReplayVideo?.file_status === "missing";
 
   const isActive = status?.active ?? false;
   const controlsDisabled = isActive || busyAction !== null;
@@ -87,12 +115,21 @@ export function LiveControlPanel({
     sources !== null &&
     ((sourceType === "webcam" && webcamEnabled) ||
       (sourceType === "screen" && screenEnabled) ||
-      (sourceType === "file_replay" && (selectedVideoId !== "" || demoAvailable)) ||
+      (sourceType === "file_replay" &&
+        (selectedVideoId !== "" ? !selectedReplayMissing : demoAvailable)) ||
       (sourceType === "stream_url" && streamEnabled && streamUrl.trim().length > 0));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canStart) return;
+    const sbRoi = SCOREBOARD_ROI_PRESETS[scoreboardPreset] ?? null;
+    const pitchCal: PitchCalibrationConfig | null =
+      homographyPreset !== "off" && roiPolygon
+        ? {
+            preset: homographyPreset as PitchCalibrationConfig["preset"],
+            image_points: roiPolygon,
+          }
+        : null;
     const payload: StartLiveRequest = {
       source_type: sourceType,
       sample_fps: sampleFps,
@@ -100,6 +137,9 @@ export function LiveControlPanel({
       window_s: windowS,
       ...(modelName ? { model_name: modelName } : {}),
       ...(roiPolygon ? { roi_polygon: roiPolygon } : {}),
+      ...(sbRoi ? { scoreboard_roi: sbRoi } : {}),
+      match_duration_min: matchDurationMin,
+      ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
       overlay,
       unload_ollama: unloadOllama,
     };
@@ -200,13 +240,35 @@ export function LiveControlPanel({
                 <option value="" disabled={!demoAvailable}>
                   {demoAvailable ? t.live.demoOption : t.live.demoUnavailable}
                 </option>
-                {(sources?.uploaded_videos ?? []).map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.original_name} ({v.width}×{v.height}, {v.duration_s.toFixed(1)}s)
-                  </option>
-                ))}
+                {(sources?.uploaded_videos ?? []).map((v) => {
+                  const tag =
+                    v.storage_mode === "linked" ? ` [${t.videos.linkedBadge}]` : "";
+                  const missTag =
+                    v.file_status === "missing" ? ` [${t.videos.missingFileBadge}]` : "";
+                  return (
+                    <option key={v.id} value={v.id}>
+                      {v.original_name}
+                      {tag}
+                      {missTag} ({v.width}×{v.height}, {v.duration_s.toFixed(1)}s)
+                    </option>
+                  );
+                })}
               </select>
             </label>
+            {selectedReplayMissing ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {t.videos.linkedMissingLiveHint}
+                </span>
+                <Link
+                  href="/videos"
+                  className="font-semibold underline underline-offset-2 hover:text-white"
+                >
+                  {t.videos.openVideosLab}
+                </Link>
+              </div>
+            ) : null}
             <label className="flex items-center gap-2.5 text-xs text-slate-200">
               <input
                 type="checkbox"
@@ -418,6 +480,51 @@ export function LiveControlPanel({
           </span>
         </label>
       ) : null}
+
+      <div className="grid grid-cols-1 gap-2.5 border-t border-[#1e2e40] pt-3.5 text-xs sm:grid-cols-2">
+        <label className="space-y-1.5">
+          <span className="tpr-kicker block">{t.cvUpgrades.scoreboardRoiLabel}</span>
+          <select
+            disabled={controlsDisabled}
+            value={scoreboardPreset}
+            onChange={(e) => setScoreboardPreset(e.target.value)}
+            className="tpr-input w-full rounded-xl px-2.5 py-2 text-xs focus:outline-none disabled:opacity-50"
+          >
+            <option value="off">{t.cvUpgrades.scoreboardRoiOff}</option>
+            <option value="top_left">{t.cvUpgrades.scoreboardRoiTopLeft}</option>
+            <option value="top_center">{t.cvUpgrades.scoreboardRoiTopCenter}</option>
+            <option value="bottom_center">{t.cvUpgrades.scoreboardRoiBottomCenter}</option>
+          </select>
+        </label>
+        <label className="space-y-1.5">
+          <span className="tpr-kicker block">{t.cvUpgrades.matchDurationLabel}</span>
+          <select
+            disabled={controlsDisabled}
+            value={matchDurationMin}
+            onChange={(e) => setMatchDurationMin(Number(e.target.value))}
+            className="tpr-input w-full rounded-xl px-2.5 py-2 text-xs focus:outline-none disabled:opacity-50"
+          >
+            <option value={90}>{t.cvUpgrades.matchDuration90}</option>
+            <option value={40}>{t.cvUpgrades.matchDuration40}</option>
+          </select>
+        </label>
+        <label className="space-y-1.5 sm:col-span-2">
+          <span className="tpr-kicker block">{t.cvUpgrades.homographyLabel}</span>
+          <select
+            disabled={controlsDisabled || !roiPolygon}
+            value={roiPolygon ? homographyPreset : "off"}
+            onChange={(e) => setHomographyPreset(e.target.value)}
+            className="tpr-input w-full rounded-xl px-2.5 py-2 font-mono text-xs focus:outline-none disabled:opacity-50"
+          >
+            <option value="off">{t.cvUpgrades.homographyOff}</option>
+            {HOMOGRAPHY_PRESETS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
 
       <div className="space-y-2 border-t border-[#1e2e40] pt-3.5 text-xs text-slate-200">
         <label className="flex items-center gap-2.5">

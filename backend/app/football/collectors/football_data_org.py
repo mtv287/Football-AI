@@ -30,6 +30,7 @@ from app.football.normalize import (
 )
 from app.storage.football_models import (
     LeagueRecord,
+    MatchContextSnapshot,
     MatchRecord,
     PlayerRecord,
     PlayerStatRecord,
@@ -180,6 +181,7 @@ class FootballDataOrgCollector:
         standings: list[StandingRecord] = []
         matches: list[MatchRecord] = []
         player_stats: list[PlayerStatRecord] = []
+        context_snapshots: list[MatchContextSnapshot] = []
 
         self._ingest_teams(
             teams_resp.data, teams_by_id, players_by_id, teams_resp.url, teams_resp.retrieved_at
@@ -191,6 +193,7 @@ class FootballDataOrgCollector:
         self._ingest_matches(
             matches_resp.data, league_id, season_label, teams_by_id, matches,
             matches_resp.url, matches_resp.retrieved_at,
+            context_snapshots=context_snapshots,
         )
 
         if clean["include_scorers"]:
@@ -225,6 +228,7 @@ class FootballDataOrgCollector:
             matches=tuple(matches),
             standings=tuple(standings),
             player_stats=tuple(player_stats),
+            match_context_snapshots=tuple(context_snapshots),
         )
 
     async def _collect_scorers(
@@ -391,6 +395,44 @@ class FootballDataOrgCollector:
                     )
                 )
 
+    @staticmethod
+    def _extract_team_lineup_context(team_obj: dict[str, Any]) -> dict[str, Any] | None:
+        formation = opt_str(team_obj.get("formation"), max_len=24)
+        coach_raw = team_obj.get("coach")
+        coach = (
+            opt_str(coach_raw.get("name"), max_len=80)
+            if isinstance(coach_raw, dict)
+            else None
+        )
+        lineup_raw = team_obj.get("lineup")
+        bench_raw = team_obj.get("bench")
+        lineup = [
+            {
+                "name": opt_str(p.get("name"), max_len=80),
+                "position": opt_str(p.get("position"), max_len=40),
+                "shirt_number": parse_int(p.get("shirtNumber"), min_value=0, max_value=99),
+            }
+            for p in (lineup_raw[:30] if isinstance(lineup_raw, list) else [])
+            if isinstance(p, dict) and opt_str(p.get("name"), max_len=80)
+        ]
+        bench = [
+            {
+                "name": opt_str(p.get("name"), max_len=80),
+                "position": opt_str(p.get("position"), max_len=40),
+                "shirt_number": parse_int(p.get("shirtNumber"), min_value=0, max_value=99),
+            }
+            for p in (bench_raw[:30] if isinstance(bench_raw, list) else [])
+            if isinstance(p, dict) and opt_str(p.get("name"), max_len=80)
+        ]
+        if not formation and not coach and not lineup and not bench:
+            return None
+        return {
+            "formation": formation,
+            "coach": coach,
+            "starting_xi": lineup,
+            "bench": bench,
+        }
+
     def _ingest_matches(
         self,
         payload: Any,
@@ -400,6 +442,7 @@ class FootballDataOrgCollector:
         matches: list[MatchRecord],
         source_url: str,
         retrieved_at: str,
+        context_snapshots: list[MatchContextSnapshot] | None = None,
     ) -> None:
         if not isinstance(payload, dict) or not isinstance(payload.get("matches"), list):
             return
@@ -449,6 +492,36 @@ class FootballDataOrgCollector:
                     metadata={},
                 )
             )
+            if context_snapshots is not None:
+                home_ctx = self._extract_team_lineup_context(h_obj)
+                away_ctx = self._extract_team_lineup_context(a_obj)
+                injuries_raw = raw.get("injuries")
+                injuries: list[dict[str, Any]] = []
+                if isinstance(injuries_raw, list):
+                    for inj in injuries_raw[:50]:
+                        if isinstance(inj, dict) and opt_str(inj.get("name"), max_len=80):
+                            injuries.append(
+                                {
+                                    "name": opt_str(inj.get("name"), max_len=80),
+                                    "team": opt_str(inj.get("team"), max_len=80),
+                                    "reason": opt_str(inj.get("reason"), max_len=120),
+                                }
+                            )
+                if home_ctx or away_ctx or injuries:
+                    context_snapshots.append(
+                        MatchContextSnapshot(
+                            match_id=f"{self.name}:{ext_id}",
+                            source_name=self.name,
+                            source_url=source_url,
+                            retrieved_at=retrieved_at,
+                            lineups={
+                                "home": home_ctx,
+                                "away": away_ctx,
+                            },
+                            injuries=injuries,
+                            extra={},
+                        )
+                    )
 
     def _ingest_scorers(
         self,

@@ -15,7 +15,9 @@ from typing import Any
 
 import numpy as np
 
+from app.cv.homography import PitchHomography, validate_pitch_calibration
 from app.cv.possession import PossessionFrame, estimate_possession_and_passes
+from app.cv.shots_xg import LiveShotXgEstimator
 from app.storage.football_models import MatchWithTeams
 from app.storage.intelligence_models import VideoMatchLinkRecord
 from app.storage.repository import AnalysisRepository, DetectionRecord, JobRecord, TrackRecord
@@ -323,6 +325,7 @@ def _build_quality(
     has_confirmed_mapping: bool,
     possession_estimated: bool = False,
     passes_estimated: bool = False,
+    xg_estimated: bool = False,
 ) -> dict[str, Any]:
     warnings = [
         "Coordinates are image_normalized (uncalibrated broadcast frame), not pitch meters.",
@@ -377,6 +380,7 @@ def _build_quality(
             for item in _UNAVAILABLE_CV_METRICS
             if not (possession_estimated and item["metric"] == "possession_pct")
             and not (passes_estimated and item["metric"] == "pass_count")
+            and not (xg_estimated and item["metric"] == "expected_goals_xg")
         ],
     }
 
@@ -537,6 +541,35 @@ def compute_cv_tactical_summary(
         sample_fps=float(resolved_job.config.get("sample_fps") or 5.0),
         ball_min_ratio=ball_min_ratio,
     )
+    homography: PitchHomography | None = None
+    raw_cal = resolved_job.config.get("pitch_calibration")
+    if raw_cal is not None:
+        try:
+            cal = validate_pitch_calibration(raw_cal)
+            if cal is not None:
+                homography = PitchHomography(cal)
+        except ValueError:
+            homography = None
+    shots_estimator = LiveShotXgEstimator(homography, min_ball_ratio=ball_min_ratio)
+    if homography is not None:
+        for pf in poss_frames:
+            ctrl_team: str | None = None
+            if pf.ball_xy is not None:
+                bx, by = pf.ball_xy
+                best_d = 1e9
+                for px, py, tid, _ in pf.players:
+                    d = math.hypot((bx - px) * pf.aspect_ratio, by - py)
+                    if d < best_d and d <= _BALL_PROXIMITY_MAX_DIST * math.hypot(
+                        pf.aspect_ratio, 1.0
+                    ):
+                        best_d = d
+                        ctrl_team = tid if tid in ("team_0", "team_1") else None
+            shots_estimator.update(
+                timestamp_s=pf.timestamp_s,
+                ball_norm=pf.ball_xy,
+                controlling_team=ctrl_team,
+            )
+    shots_xg = shots_estimator.snapshot(ball_detection_ratio=ball_ratio)
     estimated: dict[str, Any] = {
         "source": "estimated",
         "coordinate_space": "image_normalized",
@@ -573,6 +606,7 @@ def compute_cv_tactical_summary(
         ),
         "possession_estimate": possession_est,
         "pass_estimate": pass_est,
+        "shots_xg": shots_xg,
     }
     quality = _build_quality(
         frames_processed=frames_processed,
@@ -585,6 +619,7 @@ def compute_cv_tactical_summary(
         has_confirmed_mapping=has_mapping,
         possession_estimated=possession_est.get("status") == "estimated",
         passes_estimated=pass_est.get("status") == "estimated",
+        xg_estimated=shots_xg.get("status") == "estimated",
     )
     return CVTacticalSummary(
         job_id=resolved_job.id,

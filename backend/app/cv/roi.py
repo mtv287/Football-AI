@@ -89,7 +89,7 @@ def validate_roi_polygon(raw: Any) -> RoiPolygon | None:
     return poly
 
 
-def _on_segment(p: RoiPoint, a: RoiPoint, b: RoiPoint, eps: float = 1e-9) -> bool:
+def _on_segment_point(p: RoiPoint, a: RoiPoint, b: RoiPoint, eps: float = 1e-9) -> bool:
     cross = (p[1] - a[1]) * (b[0] - a[0]) - (p[0] - a[0]) * (b[1] - a[1])
     if abs(cross) > eps:
         return False
@@ -106,7 +106,7 @@ def point_in_polygon(x: float, y: float, poly: RoiPolygon) -> bool:
     for i in range(4):
         a = poly[i]
         b = poly[(i + 1) % 4]
-        if _on_segment(pt, a, b):
+        if _on_segment_point(pt, a, b):
             return True
         if (a[1] > y) != (b[1] > y):
             x_intersect = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])

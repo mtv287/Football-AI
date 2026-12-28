@@ -1,12 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
-import { ArrowRight, Film, Play, RefreshCw, ScanText } from "lucide-react";
-import { listJobs, listVideos } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Film,
+  FolderOpen,
+  Link2,
+  Play,
+  RefreshCw,
+  ScanText,
+  Trash2,
+} from "lucide-react";
+import { deleteVideo, listJobs, listVideos } from "@/lib/api";
 import { formatBytes, formatDateTime, formatDuration, formatPercent } from "@/lib/format";
 import { jobHref } from "@/lib/routes";
 import { useI18n } from "@/lib/i18n";
+import { isTauriDesktop, pickAndLinkVideo, pickAndRelinkVideo } from "@/lib/tauri";
 import type { VideoResponse } from "@/lib/types";
 import { usePolling } from "@/lib/use-polling";
 import { LineupOcrModal } from "@/components/cv/LineupOcrModal";
@@ -21,6 +32,13 @@ export default function VideosLabPage() {
   const { t } = useI18n();
   const [selectedVideo, setSelectedVideo] = useState<VideoResponse | null>(null);
   const [ocrOpen, setOcrOpen] = useState(false);
+  const [desktopMode, setDesktopMode] = useState(false);
+  const [mediaBusy, setMediaBusy] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDesktopMode(isTauriDesktop());
+  }, []);
 
   const loadLab = useCallback(async (signal: AbortSignal) => {
     const [videos, jobs] = await Promise.all([
@@ -34,6 +52,52 @@ export default function VideosLabPage() {
 
   const handleUploaded = () => {
     void refresh(false);
+  };
+
+  const handleLinkLocal = async () => {
+    setMediaError(null);
+    setMediaBusy("link");
+    try {
+      const linked = await pickAndLinkVideo();
+      if (linked) void refresh(false);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMediaBusy(null);
+    }
+  };
+
+  const handleRelink = async (video: VideoResponse) => {
+    setMediaError(null);
+    setMediaBusy(video.id);
+    try {
+      const updated = await pickAndRelinkVideo(video.id);
+      if (updated) void refresh(false);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMediaBusy(null);
+    }
+  };
+
+  const handleRemove = async (video: VideoResponse) => {
+    const confirmMsg =
+      video.storage_mode === "linked"
+        ? t.videos.removeLinkedConfirm
+        : t.videos.removeUploadedConfirm;
+    if (typeof window !== "undefined" && !window.confirm(confirmMsg)) {
+      return;
+    }
+    setMediaError(null);
+    setMediaBusy(video.id);
+    try {
+      await deleteVideo(video.id);
+      void refresh(false);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMediaBusy(null);
+    }
   };
 
   const handleJobCreated = () => {
@@ -57,6 +121,18 @@ export default function VideosLabPage() {
           <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.videos.subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {desktopMode ? (
+            <button
+              type="button"
+              disabled={mediaBusy !== null}
+              onClick={() => void handleLinkLocal()}
+              title={t.videos.linkLocalHint}
+              className="ns-gold-cta inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              {t.videos.linkLocalBtn}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setOcrOpen(true)}
@@ -79,6 +155,14 @@ export default function VideosLabPage() {
       </section>
 
       <VideoUploadDropzone onUploaded={handleUploaded} />
+
+      {mediaError ? (
+        <ErrorBanner
+          title="Media library error"
+          message={mediaError}
+          onRetry={() => setMediaError(null)}
+        />
+      ) : null}
 
       {error ? (
         <ErrorBanner
@@ -121,38 +205,89 @@ export default function VideosLabPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#232b36]/70">
-                {data.videos.map((video) => (
-                  <tr key={video.id} className="transition-colors duration-150 hover:bg-[#161b22]">
-                    <td className="py-3 pl-5 pr-4">
-                      <p className="font-medium text-slate-100">{video.original_name}</p>
-                      <p className="font-mono text-[10.5px] text-[#788496]">
-                        sha256: {video.sha256.slice(0, 12)}…
-                      </p>
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-[#cbd5e1] tabular-nums">
-                      {video.width}×{video.height} · {video.fps.toFixed(1)} fps · {video.codec}
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-[#cbd5e1] tabular-nums">
-                      {formatDuration(video.duration_s)} ({video.frame_count}f)
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-[#cbd5e1] tabular-nums">
-                      {formatBytes(video.size_bytes)}
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-[11px] text-[#9ca8b8]">
-                      {formatDateTime(video.created_at)}
-                    </td>
-                    <td className="py-3 pr-5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedVideo(video)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400"
-                      >
-                        <Play className="h-3 w-3" />
-                        {t.videos.analyzeBtn}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {data.videos.map((video) => {
+                  const isLinked = video.storage_mode === "linked";
+                  const isMissing = video.file_status === "missing";
+                  const rowBusy = mediaBusy === video.id;
+                  return (
+                    <tr key={video.id} className="transition-colors duration-150 hover:bg-[#161b22]">
+                      <td className="py-3 pl-5 pr-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-medium text-slate-100">{video.original_name}</p>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
+                              isLinked
+                                ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
+                                : "border-[#232b36] bg-[#0d1015] text-[#788496]"
+                            }`}
+                          >
+                            {isLinked ? t.videos.linkedBadge : t.videos.uploadedBadge}
+                          </span>
+                          {isMissing ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                              <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
+                              {t.videos.missingFileBadge}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="font-mono text-[10.5px] text-[#788496]">
+                          {isLinked && video.display_location
+                            ? `${video.display_location} · `
+                            : ""}
+                          {video.sha256.startsWith("linked-quick:")
+                            ? `quick-fp: ${video.sha256.replace("linked-quick:", "").slice(0, 12)}…`
+                            : `sha256: ${video.sha256.slice(0, 12)}…`}
+                        </p>
+                      </td>
+                      <td className="py-3 pr-4 font-mono text-[#cbd5e1] tabular-nums">
+                        {video.width}×{video.height} · {video.fps.toFixed(1)} fps · {video.codec}
+                      </td>
+                      <td className="py-3 pr-4 font-mono text-[#cbd5e1] tabular-nums">
+                        {formatDuration(video.duration_s)} ({video.frame_count}f)
+                      </td>
+                      <td className="py-3 pr-4 font-mono text-[#cbd5e1] tabular-nums">
+                        {formatBytes(video.size_bytes)}
+                      </td>
+                      <td className="py-3 pr-4 font-mono text-[11px] text-[#9ca8b8]">
+                        {formatDateTime(video.created_at)}
+                      </td>
+                      <td className="py-3 pr-5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {isLinked && isMissing && desktopMode ? (
+                            <button
+                              type="button"
+                              disabled={rowBusy}
+                              onClick={() => void handleRelink(video)}
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+                            >
+                              <Link2 className="h-3 w-3" aria-hidden="true" />
+                              {t.videos.relinkBtn}
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={isMissing || rowBusy}
+                            onClick={() => setSelectedVideo(video)}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Play className="h-3 w-3" />
+                            {t.videos.analyzeBtn}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={rowBusy}
+                            onClick={() => void handleRemove(video)}
+                            title={t.videos.removeBtn}
+                            aria-label={`${t.videos.removeBtn} ${video.original_name}`}
+                            className="inline-flex items-center justify-center rounded-md border border-[#232b36] bg-[#101318] p-1.5 text-[#9ca8b8] transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

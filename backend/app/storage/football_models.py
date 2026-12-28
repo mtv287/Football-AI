@@ -214,6 +214,19 @@ class MatchEventRecord:
 
 
 @dataclass(frozen=True)
+class MatchContextSnapshot:
+    """Structured pre-match context snapshot (lineups/injuries) from a permitted API."""
+
+    match_id: str
+    source_name: str
+    source_url: str
+    retrieved_at: str
+    lineups: dict[str, Any] = field(default_factory=dict)
+    injuries: list[dict[str, Any]] = field(default_factory=list)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class SyncBundle:
     """Atomic batch of normalized records produced by a single collector sync."""
 
@@ -229,6 +242,7 @@ class SyncBundle:
     player_stats: tuple[PlayerStatRecord, ...] = ()
     match_team_stats: tuple[MatchTeamStatRecord, ...] = ()
     match_events: tuple[MatchEventRecord, ...] = ()
+    match_context_snapshots: tuple[MatchContextSnapshot, ...] = ()
 
 
 class FootballDataRepository(Protocol):
@@ -406,3 +420,5 @@ class FootballDataRepository(Protocol):
         limit: int = 200,
         offset: int = 0,
     ) -> tuple[list[MatchEventRecord], int]: ...
+    def upsert_match_context_snapshot(self, snapshot: MatchContextSnapshot) -> None: ...
+    def get_match_context_snapshot(self, match_id: str) -> MatchContextSnapshot | None: ...

@@ -22,6 +22,7 @@ from app.intelligence.football_stats import (
     compute_player_summary,
     compute_team_analytics,
 )
+from app.intelligence.pre_match_context import build_match_pre_match_context
 from app.intelligence.probabilities import (
     compute_match_probabilities,
     compute_matchup_probabilities,
@@ -333,6 +334,22 @@ async def predict_matchup(
     if result is None:
         raise HTTPException(status_code=404, detail="one or both teams not found")
     return asdict(result)
+
+
+@router.get("/matches/{match_id}/context")
+async def get_match_pre_match_context(
+    match_id: EntityIdPath, request: Request
+) -> dict[str, Any]:
+    """Return structured pre-match context (form, H2H, Elo, historical xG, lineups/injuries)."""
+    try:
+        return await asyncio.to_thread(
+            build_match_pre_match_context,
+            request.app.state.football_repo,
+            match_id,
+            lineup_repo=getattr(request.app.state, "lineup_repo", None),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="match not found") from exc
 
 
 @router.get("/matches/{match_id}/probabilities")

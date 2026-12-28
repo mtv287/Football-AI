@@ -31,6 +31,8 @@ class VideoRecord:
     duration_s: float
     frame_count: int
     created_at: str
+    storage_mode: str = "uploaded"
+    linked_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,25 @@ class AnalysisRepository(Protocol):
     def create_video(self, video: VideoRecord) -> None: ...
     def get_video(self, video_id: str) -> VideoRecord | None: ...
     def list_videos(self, *, limit: int = 50, offset: int = 0) -> list[VideoRecord]: ...
+    def update_video_link(
+        self,
+        video_id: str,
+        *,
+        original_name: str,
+        linked_path: str,
+        sha256: str,
+        size_bytes: int,
+        container: str,
+        codec: str,
+        width: int,
+        height: int,
+        fps: float,
+        duration_s: float,
+        frame_count: int,
+    ) -> VideoRecord | None: ...
+    def has_active_jobs(self, video_id: str) -> bool: ...
+    def list_job_heatmap_relpaths(self, video_id: str) -> list[str]: ...
+    def delete_video(self, video_id: str) -> VideoRecord | None: ...
     def create_job(self, job: JobRecord) -> None: ...
     def get_job(self, job_id: str) -> JobRecord | None: ...
     def list_jobs(self, *, video_id: str | None = None, limit: int = 50) -> list[JobRecord]: ...
@@ -159,6 +180,7 @@ class AnalysisRepository(Protocol):
 def _row_to_video(row: sqlite3.Row) -> VideoRecord:
     return VideoRecord(
         id=row["id"], original_name=row["original_name"], storage_relpath=row["storage_relpath"],
+        storage_mode=row["storage_mode"], linked_path=row["linked_path"],
         sha256=row["sha256"], size_bytes=row["size_bytes"], container=row["container"],
         codec=row["codec"], width=row["width"], height=row["height"], fps=row["fps"],
         duration_s=row["duration_s"], frame_count=row["frame_count"], created_at=row["created_at"],
@@ -270,14 +292,16 @@ class SQLiteAnalysisRepository:
             conn.execute(
                 """
                 INSERT INTO videos (
-                    id, original_name, storage_relpath, sha256, size_bytes, container,
-                    codec, width, height, fps, duration_s, frame_count, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    id, original_name, storage_relpath, storage_mode, linked_path,
+                    sha256, size_bytes, container, codec, width, height, fps,
+                    duration_s, frame_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    video.id, video.original_name, video.storage_relpath, video.sha256,
-                    video.size_bytes, video.container, video.codec, video.width, video.height,
-                    video.fps, video.duration_s, video.frame_count, video.created_at,
+                    video.id, video.original_name, video.storage_relpath, video.storage_mode,
+                    video.linked_path, video.sha256, video.size_bytes, video.container,
+                    video.codec, video.width, video.height, video.fps, video.duration_s,
+                    video.frame_count, video.created_at,
                 ),
             )
 
@@ -285,8 +309,9 @@ class SQLiteAnalysisRepository:
         with open_connection(self.db_path, readonly=True) as conn:
             row = conn.execute(
                 """
-                SELECT id, original_name, storage_relpath, sha256, size_bytes, container,
-                       codec, width, height, fps, duration_s, frame_count, created_at
+                SELECT id, original_name, storage_relpath, storage_mode, linked_path,
+                       sha256, size_bytes, container, codec, width, height, fps,
+                       duration_s, frame_count, created_at
                 FROM videos WHERE id = ?
                 """,
                 (video_id,),
@@ -297,13 +322,96 @@ class SQLiteAnalysisRepository:
         with open_connection(self.db_path, readonly=True) as conn:
             rows = conn.execute(
                 """
-                SELECT id, original_name, storage_relpath, sha256, size_bytes, container,
-                       codec, width, height, fps, duration_s, frame_count, created_at
+                SELECT id, original_name, storage_relpath, storage_mode, linked_path,
+                       sha256, size_bytes, container, codec, width, height, fps,
+                       duration_s, frame_count, created_at
                 FROM videos ORDER BY created_at DESC LIMIT ? OFFSET ?
                 """,
                 (limit, offset),
             ).fetchall()
         return [_row_to_video(r) for r in rows]
+
+    def update_video_link(
+        self,
+        video_id: str,
+        *,
+        original_name: str,
+        linked_path: str,
+        sha256: str,
+        size_bytes: int,
+        container: str,
+        codec: str,
+        width: int,
+        height: int,
+        fps: float,
+        duration_s: float,
+        frame_count: int,
+    ) -> VideoRecord | None:
+        with open_connection(self.db_path) as conn:
+            cur = conn.execute(
+                """
+                UPDATE videos
+                SET original_name = ?, linked_path = ?, sha256 = ?, size_bytes = ?,
+                    container = ?, codec = ?, width = ?, height = ?, fps = ?,
+                    duration_s = ?, frame_count = ?
+                WHERE id = ? AND storage_mode = 'linked'
+                """,
+                (
+                    original_name, linked_path, sha256, size_bytes, container, codec,
+                    width, height, fps, duration_s, frame_count, video_id,
+                ),
+            )
+            if cur.rowcount != 1:
+                return None
+            row = conn.execute(
+                """
+                SELECT id, original_name, storage_relpath, storage_mode, linked_path,
+                       sha256, size_bytes, container, codec, width, height, fps,
+                       duration_s, frame_count, created_at
+                FROM videos WHERE id = ?
+                """,
+                (video_id,),
+            ).fetchone()
+        return _row_to_video(row) if row is not None else None
+
+    def has_active_jobs(self, video_id: str) -> bool:
+        with open_connection(self.db_path, readonly=True) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM analysis_jobs "
+                "WHERE video_id = ? AND status IN ('queued', 'running') LIMIT 1",
+                (video_id,),
+            ).fetchone()
+        return row is not None
+
+    def list_job_heatmap_relpaths(self, video_id: str) -> list[str]:
+        with open_connection(self.db_path, readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT h.png_relpath
+                FROM heatmaps h
+                JOIN analysis_jobs j ON j.id = h.job_id
+                WHERE j.video_id = ?
+                """,
+                (video_id,),
+            ).fetchall()
+        return [str(r[0]) for r in rows if r[0]]
+
+    def delete_video(self, video_id: str) -> VideoRecord | None:
+        with open_connection(self.db_path) as conn:
+            row = conn.execute(
+                """
+                SELECT id, original_name, storage_relpath, storage_mode, linked_path,
+                       sha256, size_bytes, container, codec, width, height, fps,
+                       duration_s, frame_count, created_at
+                FROM videos WHERE id = ?
+                """,
+                (video_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            record = _row_to_video(row)
+            conn.execute("DELETE FROM videos WHERE id = ?", (video_id,))
+        return record
 
     def create_job(self, job: JobRecord) -> None:
         with open_connection(self.db_path) as conn:

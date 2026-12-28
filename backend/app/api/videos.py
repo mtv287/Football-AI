@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -13,6 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.cv.homography import validate_pitch_calibration
 from app.cv.models import HeatmapScope, JobConfig
 from app.cv.models_catalog import (
     SECURITY_NOTICE,
@@ -33,11 +36,19 @@ from app.storage.repository import (
 )
 from app.video.probe import InvalidVideoError
 from app.video.storage import (
+    InvalidLinkedPathError,
+    LinkedVideoMissingError,
     PayloadTooLargeError,
     UnsupportedMediaError,
+    check_video_file_status,
+    compute_quick_file_fingerprint,
     delete_quietly,
+    format_display_location,
+    resolve_video_path,
     safe_resolve_under,
+    sanitize_original_name,
     save_upload_streaming,
+    validate_linked_video_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,7 +68,14 @@ class VideoResponse(BaseModel):
     duration_s: float
     frame_count: int
     created_at: str
+    storage_mode: Literal["uploaded", "linked"] = "uploaded"
+    file_status: Literal["available", "missing"] = "available"
+    display_location: str | None = None
     source: Literal["measured"] = "measured"
+
+
+class LinkVideoRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
 
 
 class JobResponse(BaseModel):
@@ -89,6 +107,7 @@ class CreateJobRequest(BaseModel):
     player_conf: float | None = Field(default=None, gt=0.0, lt=1.0, allow_inf_nan=False)
     ball_conf: float | None = Field(default=None, gt=0.0, lt=1.0, allow_inf_nan=False)
     roi_polygon: list[list[float]] | None = None
+    pitch_calibration: dict[str, Any] | None = None
     unload_ollama: bool | None = None
 
     @field_validator("imgsz")
@@ -105,6 +124,14 @@ class CreateJobRequest(BaseModel):
             return None
         poly = validate_roi_polygon(value)
         return [[x, y] for x, y in poly] if poly is not None else None
+
+    @field_validator("pitch_calibration")
+    @classmethod
+    def _validate_cal(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        cal = validate_pitch_calibration(value)
+        return cal.to_dict() if cal is not None else None
 
 
 class TrackResponse(BaseModel):
@@ -161,12 +188,32 @@ class HeatmapJsonResponse(BaseModel):
     source: str
 
 
-def _video_resp(v: VideoRecord) -> VideoResponse:
+def _video_resp(v: VideoRecord, uploads_dir: Any = None) -> VideoResponse:
+    mode: Literal["uploaded", "linked"] = "linked" if v.storage_mode == "linked" else "uploaded"
+    status: Literal["available", "missing"] = (
+        check_video_file_status(v, uploads_dir) if uploads_dir is not None else "available"
+    )
     return VideoResponse(
         id=v.id, original_name=v.original_name, sha256=v.sha256, size_bytes=v.size_bytes,
         container=v.container, codec=v.codec, width=v.width, height=v.height, fps=v.fps,
         duration_s=v.duration_s, frame_count=v.frame_count, created_at=v.created_at,
+        storage_mode=mode, file_status=status, display_location=format_display_location(v),
     )
+
+
+def _require_desktop_link_token(request: Request) -> None:
+    secret = request.app.state.settings.desktop_link_token
+    expected = secret.get_secret_value().strip() if secret is not None else ""
+    provided = (request.headers.get("x-fai-desktop-token") or "").strip()
+    if (
+        not expected
+        or not provided
+        or not hmac.compare_digest(expected.encode("utf-8"), provided.encode("utf-8"))
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Local path linking is only available via the Desktop app native file picker",
+        )
 
 
 def _job_resp(j: JobRecord) -> JobResponse:
@@ -250,7 +297,146 @@ async def upload_video(request: Request, file: Annotated[UploadFile, File()]) ->
         "video uploaded id=%s %dx%d %.1ffps %.1fs %dB",
         record.id, record.width, record.height, record.fps, record.duration_s, record.size_bytes,
     )
-    return _video_resp(record)
+    return _video_resp(record, settings.uploads_dir)
+
+
+@router.post("/videos/link", response_model=VideoResponse, status_code=201)
+async def link_local_video(req: LinkVideoRequest, request: Request) -> VideoResponse:
+    """Link a local match video by reference (zero-copy, desktop native picker token required)."""
+    _require_desktop_link_token(request)
+    settings = request.app.state.settings
+    try:
+        validated = await asyncio.to_thread(
+            validate_linked_video_path,
+            req.path,
+            allowed_extensions=settings.video_allowed_extensions,
+        )
+        size_bytes, fingerprint = await asyncio.to_thread(
+            compute_quick_file_fingerprint, validated
+        )
+        meta = await asyncio.to_thread(request.app.state.video_prober.probe, validated)
+    except LinkedVideoMissingError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except UnsupportedMediaError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except (InvalidLinkedPathError, InvalidVideoError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    record = VideoRecord(
+        id=str(uuid.uuid4()),
+        original_name=sanitize_original_name(validated.name),
+        storage_relpath="",
+        storage_mode="linked",
+        linked_path=str(validated),
+        sha256=fingerprint,
+        size_bytes=size_bytes,
+        container=meta.container,
+        codec=meta.codec,
+        width=meta.width,
+        height=meta.height,
+        fps=meta.fps,
+        duration_s=meta.duration_s,
+        frame_count=meta.frame_count,
+        created_at=datetime.now(UTC).isoformat(),
+    )
+    await asyncio.to_thread(request.app.state.repo.create_video, record)
+    logger.info(
+        "video linked id=%s %dx%d %.1ffps %.1fs %dB",
+        record.id, record.width, record.height, record.fps, record.duration_s, record.size_bytes,
+    )
+    return _video_resp(record, settings.uploads_dir)
+
+
+@router.patch("/videos/{video_id}/relink", response_model=VideoResponse)
+async def relink_local_video(
+    video_id: UUID, req: LinkVideoRequest, request: Request
+) -> VideoResponse:
+    """Relink an existing linked video record to a new local path (desktop token required)."""
+    _require_desktop_link_token(request)
+    vid = str(video_id)
+    repo = request.app.state.repo
+    settings = request.app.state.settings
+    existing = await asyncio.to_thread(repo.get_video, vid)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    if existing.storage_mode != "linked":
+        raise HTTPException(status_code=409, detail="only linked videos can be relinked")
+    if await asyncio.to_thread(repo.has_active_jobs, vid):
+        raise HTTPException(
+            status_code=409, detail="cannot relink video while an analysis job is active"
+        )
+    try:
+        validated = await asyncio.to_thread(
+            validate_linked_video_path,
+            req.path,
+            allowed_extensions=settings.video_allowed_extensions,
+        )
+        size_bytes, fingerprint = await asyncio.to_thread(
+            compute_quick_file_fingerprint, validated
+        )
+        meta = await asyncio.to_thread(request.app.state.video_prober.probe, validated)
+    except LinkedVideoMissingError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except UnsupportedMediaError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except (InvalidLinkedPathError, InvalidVideoError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    updated = await asyncio.to_thread(
+        repo.update_video_link,
+        vid,
+        original_name=sanitize_original_name(validated.name),
+        linked_path=str(validated),
+        sha256=fingerprint,
+        size_bytes=size_bytes,
+        container=meta.container,
+        codec=meta.codec,
+        width=meta.width,
+        height=meta.height,
+        fps=meta.fps,
+        duration_s=meta.duration_s,
+        frame_count=meta.frame_count,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    logger.info(
+        "video relinked id=%s %dx%d %dB",
+        updated.id, updated.width, updated.height, updated.size_bytes,
+    )
+    return _video_resp(updated, settings.uploads_dir)
+
+
+@router.delete("/videos/{video_id}")
+async def delete_video(video_id: UUID, request: Request) -> dict[str, Any]:
+    """Delete a video entry. For linked videos, NEVER deletes the user's file on disk."""
+    vid = str(video_id)
+    repo = request.app.state.repo
+    settings = request.app.state.settings
+    existing = await asyncio.to_thread(repo.get_video, vid)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    if await asyncio.to_thread(repo.has_active_jobs, vid):
+        raise HTTPException(
+            status_code=409, detail="cannot remove video while an analysis job is active"
+        )
+    heatmap_relpaths = await asyncio.to_thread(repo.list_job_heatmap_relpaths, vid)
+    deleted = await asyncio.to_thread(repo.delete_video, vid)
+    if deleted is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    for rel in heatmap_relpaths:
+        try:
+            await asyncio.to_thread(
+                delete_quietly, safe_resolve_under(settings.heatmaps_dir, rel)
+            )
+        except ValueError:
+            pass
+    if deleted.storage_mode == "uploaded" and deleted.storage_relpath:
+        try:
+            managed_path = safe_resolve_under(settings.uploads_dir, deleted.storage_relpath)
+            await asyncio.to_thread(delete_quietly, managed_path)
+        except ValueError:
+            pass
+    return {"deleted": True, "id": vid, "storage_mode": deleted.storage_mode}
 
 
 @router.get("/videos", response_model=list[VideoResponse])
@@ -259,8 +445,9 @@ async def list_videos(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> list[VideoResponse]:
+    uploads_dir = request.app.state.settings.uploads_dir
     rows = await asyncio.to_thread(request.app.state.repo.list_videos, limit=limit, offset=offset)
-    return [_video_resp(v) for v in rows]
+    return await asyncio.to_thread(lambda: [_video_resp(v, uploads_dir) for v in rows])
 
 
 _THUMBNAIL_SEMAPHORE = asyncio.Semaphore(2)
@@ -371,11 +558,18 @@ async def get_video_thumbnail(video_id: UUID, request: Request) -> Response:
     if video is None:
         raise HTTPException(status_code=404, detail="video not found")
     try:
-        path = safe_resolve_under(request.app.state.settings.uploads_dir, video.storage_relpath)
+        path = await asyncio.to_thread(
+            resolve_video_path, video, request.app.state.settings.uploads_dir
+        )
+    except LinkedVideoMissingError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Linked video file is missing on disk; relink or remove it.",
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="video file missing") from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="video artifact unavailable") from exc
-    if not await asyncio.to_thread(path.is_file):
-        raise HTTPException(status_code=404, detail="video file missing")
     async with _THUMBNAIL_SEMAPHORE:
         jpeg = await asyncio.to_thread(_extract_thumbnail_jpeg, path)
     if not jpeg:
@@ -391,7 +585,8 @@ async def get_video(video_id: UUID, request: Request) -> VideoDetailResponse:
         raise HTTPException(status_code=404, detail="video not found")
     jobs = await asyncio.to_thread(request.app.state.repo.list_jobs, video_id=vid, limit=1)
     latest = _job_resp(jobs[0]) if jobs else None
-    return VideoDetailResponse(**_video_resp(video).model_dump(), latest_job=latest)
+    resp = _video_resp(video, request.app.state.settings.uploads_dir)
+    return VideoDetailResponse(**resp.model_dump(), latest_job=latest)
 
 
 @router.post("/videos/{video_id}/jobs", response_model=JobResponse, status_code=202)
@@ -402,8 +597,18 @@ async def create_analysis_job(
     video = await asyncio.to_thread(request.app.state.repo.get_video, vid)
     if video is None:
         raise HTTPException(status_code=404, detail="video not found")
-
     s = request.app.state.settings
+    try:
+        await asyncio.to_thread(resolve_video_path, video, s.uploads_dir)
+    except LinkedVideoMissingError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Linked video file is missing on disk; relink or remove it.",
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="video file missing on disk") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="video artifact unavailable") from exc
     selected_model = s.cv_default_model
     if req.model_name is not None:
         try:
@@ -427,6 +632,7 @@ async def create_analysis_job(
         grid_w=s.cv_heatmap_grid_w,
         grid_h=s.cv_heatmap_grid_h,
         roi_polygon=roi_tuple,
+        pitch_calibration=req.pitch_calibration,
     )
     unload = (
         req.unload_ollama if req.unload_ollama is not None else s.cv_unload_ollama_default

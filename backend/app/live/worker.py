@@ -28,22 +28,27 @@ import cv2
 import numpy as np
 
 from app.cv.ball_tracker import BallTemporalFilter
+from app.cv.homography import PitchHomography, validate_pitch_calibration
 from app.cv.models import JobConfig, RawDetection, TeamId
 from app.cv.models_catalog import validate_local_model_name
 from app.cv.officials import OnlineOfficialTracker
 from app.cv.pipeline import YoloByteTrackAnalyzer
 from app.cv.roi import RoiPolygon, is_detection_in_roi, validate_roi_polygon
+from app.cv.shots_xg import LiveShotXgEstimator
 from app.live.analytics import RollingLiveAnalytics, RollingTeamClassifier
 from app.live.ipc import (
     MAX_JPEG_BYTES,
+    MAX_SCOREBOARD_CROP_BYTES,
     PACKET_ERROR,
     PACKET_JPEG,
+    PACKET_SCOREBOARD_CROP,
     PACKET_TELEMETRY,
     isolate_stdout_for_ipc,
     write_bytes_packet,
     write_json_packet,
 )
 from app.live.models import ResolvedSource
+from app.live.scoreboard_ocr import ScoreboardRoi, validate_scoreboard_roi
 from app.live.sources import (
     MAX_FRAME_DIM,
     LiveSourceError,
@@ -195,6 +200,35 @@ def _read_startup_config_and_watch(
                 os.close(stdin_fd)
             except OSError:
                 pass
+
+
+def _encode_scoreboard_crop(
+    image: np.ndarray, roi: ScoreboardRoi
+) -> bytes | None:
+    """Crop the unannotated full-res scoreboard region and encode bounded JPEG (<=64 KiB)."""
+    fh, fw = image.shape[:2]
+    x1 = max(0, min(fw - 1, int(roi[0] * fw)))
+    y1 = max(0, min(fh - 1, int(roi[1] * fh)))
+    x2 = max(x1 + 1, min(fw, int(roi[2] * fw)))
+    y2 = max(y1 + 1, min(fh, int(roi[3] * fh)))
+    crop = image[y1:y2, x1:x2]
+    ch, cw = crop.shape[:2]
+    if cw < 16 or ch < 12:
+        return None
+    if cw > 640 or ch > 720:
+        scale = min(640.0 / float(cw), 720.0 / float(ch))
+        crop = cv2.resize(
+            crop,
+            (max(16, round(cw * scale)), max(12, round(ch * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+    for quality in (88, 75, 60):
+        ok, buf = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        if ok:
+            raw = buf.tobytes()
+            if len(raw) <= MAX_SCOREBOARD_CROP_BYTES:
+                return raw
+    return None
 
 
 def _capture_loop(
@@ -481,6 +515,19 @@ def run_worker_session(
     next_tick = time.monotonic()
     last_epoch = 0
     out_seq = 0
+    raw_sb_roi = cfg.get("scoreboard_roi")
+    scoreboard_roi: ScoreboardRoi | None = (
+        validate_scoreboard_roi(raw_sb_roi) if raw_sb_roi is not None else None
+    )
+    sb_interval_s = max(1.5, min(30.0, float(cfg.get("scoreboard_ocr_interval_s", 4.0))))
+    last_sb_emit = 0.0
+    raw_cal = cfg.get("pitch_calibration")
+    pitch_cal = validate_pitch_calibration(raw_cal) if raw_cal is not None else None
+    homography = PitchHomography(pitch_cal) if pitch_cal is not None else None
+    shots_estimator = LiveShotXgEstimator(
+        homography,
+        min_ball_ratio=float(cfg.get("ball_min_ratio", 0.15)),
+    )
 
     try:
         while not stop_event.is_set():
@@ -511,6 +558,7 @@ def run_worker_session(
                 ball_filter.reset()
                 team_clf.reset_tracks(keep_centers=True)
                 official_tracker.reset()
+                shots_estimator.reset()
                 last_epoch = item.loop_epoch
 
             t0 = time.perf_counter()
@@ -617,6 +665,37 @@ def run_worker_session(
             )
             telemetry["official_method"] = official_method
             telemetry["official_heuristic_tracks"] = len(flagged_official_ids)
+            ball_norm: tuple[float, float] | None = None
+            ball_dets = [d for d in dets if d.object_class == "ball"]
+            if ball_dets:
+                best_ball = max(ball_dets, key=lambda b: b.conf)
+                bx1, by1, bx2, by2 = best_ball.bbox
+                ball_norm = (
+                    max(0.0, min(1.0, ((bx1 + bx2) * 0.5) / max(1, fw))),
+                    max(0.0, min(1.0, ((by1 + by2) * 0.5) / max(1, fh))),
+                )
+            ctrl_team: str | None = None
+            if ball_norm is not None:
+                best_d = 1e9
+                for pd in dets:
+                    if pd.object_class not in ("player", "goalkeeper") or pd.track_id is None:
+                        continue
+                    px = ((pd.bbox[0] + pd.bbox[2]) * 0.5) / max(1, fw)
+                    py = pd.bbox[3] / max(1, fh)
+                    dist = ((ball_norm[0] - px) ** 2 + (ball_norm[1] - py) ** 2) ** 0.5
+                    if dist < best_d and dist <= 0.10:
+                        best_d = dist
+                        t_id, _ = team_by_track.get(pd.track_id, ("unknown", 0.0))
+                        ctrl_team = t_id if t_id in ("team_0", "team_1") else None
+            shots_estimator.update(
+                timestamp_s=time.monotonic(),
+                ball_norm=ball_norm,
+                controlling_team=ctrl_team,
+            )
+            win_ball_ratio = float(
+                (telemetry.get("measured") or {}).get("ball_detection_ratio", 0.0) or 0.0
+            )
+            telemetry["shots_xg"] = shots_estimator.snapshot(ball_detection_ratio=win_ball_ratio)
             jpeg_bytes = render_preview_jpeg(
                 item.image,
                 detections=dets,
@@ -627,6 +706,11 @@ def run_worker_session(
                 roi_polygon=roi_poly,
             )
             write_bytes_packet(ipc_stream, PACKET_JPEG, out_seq, jpeg_bytes)
+            if scoreboard_roi is not None and (time.monotonic() - last_sb_emit) >= sb_interval_s:
+                crop_bytes = _encode_scoreboard_crop(item.image, scoreboard_roi)
+                if crop_bytes:
+                    write_bytes_packet(ipc_stream, PACKET_SCOREBOARD_CROP, out_seq, crop_bytes)
+                    last_sb_emit = time.monotonic()
             write_json_packet(
                 ipc_stream,
                 PACKET_TELEMETRY,

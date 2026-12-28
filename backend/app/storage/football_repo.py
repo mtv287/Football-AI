@@ -18,6 +18,7 @@ from app.football.normalize import ascii_fold
 from app.storage.db import open_connection
 from app.storage.football_models import (
     LeagueRecord,
+    MatchContextSnapshot,
     MatchEventRecord,
     MatchTeamStatRecord,
     MatchWithTeams,
@@ -830,3 +831,53 @@ class SQLiteFootballDataRepository:
             total = int(conn.execute(count_sql, params).fetchone()[0])
             rows = conn.execute(data_sql, [*params, limit, offset]).fetchall()
         return [row_to_match_event(r) for r in rows], total
+
+    def upsert_match_context_snapshot(self, snapshot: MatchContextSnapshot) -> None:
+        with open_connection(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO match_context_snapshots (
+                    match_id, source_name, source_url, retrieved_at,
+                    lineups_json, injuries_json, extra_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(match_id) DO UPDATE SET
+                    source_name = excluded.source_name,
+                    source_url = excluded.source_url,
+                    retrieved_at = excluded.retrieved_at,
+                    lineups_json = excluded.lineups_json,
+                    injuries_json = excluded.injuries_json,
+                    extra_json = excluded.extra_json
+                """,
+                (
+                    snapshot.match_id,
+                    snapshot.source_name,
+                    snapshot.source_url,
+                    snapshot.retrieved_at,
+                    json.dumps(snapshot.lineups),
+                    json.dumps(snapshot.injuries),
+                    json.dumps(snapshot.extra),
+                ),
+            )
+
+    def get_match_context_snapshot(self, match_id: str) -> MatchContextSnapshot | None:
+        with open_connection(self.db_path, readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT match_id, source_name, source_url, retrieved_at,
+                       lineups_json, injuries_json, extra_json
+                FROM match_context_snapshots
+                WHERE match_id = ?
+                """,
+                (match_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return MatchContextSnapshot(
+            match_id=row["match_id"],
+            source_name=row["source_name"],
+            source_url=row["source_url"],
+            retrieved_at=row["retrieved_at"],
+            lineups=json.loads(row["lineups_json"]),
+            injuries=json.loads(row["injuries_json"]),
+            extra=json.loads(row["extra_json"]),
+        )

@@ -2,6 +2,24 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [2.5.2] - 2026-12-28 (Linked Media Library, Optional OCR Runtime, Scoreboard OCR + Live Poisson, Pre-Match Context, Homography + Live xG)
+### Added
+- **Linked Local Media Library (zero-copy, no 250 MB cap, `SCHEMA_VERSION = 5`):**
+  - Desktop native Win32 `GetOpenFileNameW` file picker (`frontend/src-tauri/src/media_picker.rs`, zero new Tauri plugin capabilities) authenticated to FastAPI via a per-launch `BCryptGenRandom` `X-FAI-Desktop-Token` held only in Rust memory.
+  - Strict local-path validation (blocks UNC, device prefixes, ADS, symlinks/reparse points, invalid magic bytes), instant head+tail+size `linked-quick:<sha256>` fingerprint, and `video_max_duration_s` raised to `14400.0` (4 h).
+  - Non-destructive `DELETE /api/v1/videos/{id}` (never deletes user's linked file on disk), `PATCH /api/v1/videos/{id}/relink`, `Missing file` / `Relink` / `Remove` UI on `/videos`, and graceful linked/missing file handling in `/live`'s replay source picker.
+- **Optional `[ocr]` Runtime Entry in `/runtimes`:**
+  - Added `RuntimeId::Ocr` (`rapidocr>=3.0` + CPU `onnxruntime`) under **Optional** in `runtimes.rs`, `tauri.ts`, and EN/VI/JA `i18n.ts` with `--upgrade-strategy only-if-needed` install that preserves CUDA `torch`.
+- **Scoreboard & Match Clock OCR → Live Dixon-Coles Poisson Updater (CPU-only):**
+  - Bounded raw scoreboard crop IPC (`PACKET_SCOREBOARD_CROP = b"S"`, `<= 64 KiB`), thread-locked CPU RapidOCR parser + debounced anti-corruption `ScoreboardTracker` (`backend/app/live/scoreboard_ocr.py`).
+  - Pure-Python `compute_live_poisson` (`backend/app/intelligence/live_poisson.py`) outputting exact `100.0%` W/D/L, Next Goal %, and Top 3 final scorelines (90-min football & 40-min futsal) with manual override (`PUT /api/v1/live/scoreboard`) and `LiveScoreboardCard.tsx`.
+- **Richer Pre-Match Context (Strict No-Google-Scraping Policy):**
+  - Added `match_context_snapshots` (`SCHEMA_VERSION = 5`), optional nullable lineup/injury extraction in `football_data_org.py`, `backend/app/intelligence/pre_match_context.py` (`GET /api/v1/intelligence/matches/{id}/context`), and `PreMatchContextCard.tsx` on `/matches/detail`.
+- **4-Point Pitch Homography + Quality-Gated Live xG & 4-Class Weights Readiness:**
+  - Added `backend/app/cv/homography.py` (6 presets incl. `futsal_40x20`, determinant/condition checks), `backend/app/cv/shots_xg.py` (strictly gated `estimated` Live xG/shots/dangerous attacks or `insufficient_data`), and `scripts/eval_cv_weights.py` (documented in `models/README.md`).
+### Changed
+- Bumped version to **`2.5.2`** across all 5 manifests + lockfiles + `scripts/build_release.ps1` (`dist\release-v2.5.2\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [2.1.0] - 2026-12-28 (Self-Updater, Stable Release Asset, Ball/Official Hardening & Lineup OCR)
 ### Added
 - **Stable Portable ZIP Filename & Release Asset Metadata (`scripts/build_release.ps1`, `update_checker.py`):**

@@ -16,9 +16,16 @@ from typing import Any
 
 from app.config import Settings
 from app.cv.jobs import UnloadableLLM
+from app.intelligence.live_poisson import LivePoissonInput, compute_live_poisson
+from app.intelligence.probabilities import (
+    POISSON_PRIOR_AWAY,
+    POISSON_PRIOR_HOME,
+    compute_match_probabilities,
+)
 from app.live.ipc import (
     PACKET_ERROR,
     PACKET_JPEG,
+    PACKET_SCOREBOARD_CROP,
     PACKET_TELEMETRY,
     IPCProtocolError,
     read_packet,
@@ -33,10 +40,13 @@ from app.live.models import (
     LiveSessionState,
     LiveWorkerHandle,
     ResolvedSource,
+    ScoreboardCropCallback,
     TelemetryCallback,
 )
+from app.live.scoreboard_ocr import ScoreboardTracker, read_scoreboard_image_bytes
 from app.live.sources import resolve_live_source, scrub_log_secrets
 from app.services.limiter import ConcurrencyLimiter, QueueFullError, QueueTimeoutError
+from app.storage.football_models import FootballDataRepository
 from app.storage.repository import AnalysisRepository
 
 logger = logging.getLogger(__name__)
@@ -163,6 +173,7 @@ class SubprocessLiveRunner:
         on_telemetry: TelemetryCallback,
         on_frame: FrameCallback,
         on_error: ErrorCallback,
+        on_scoreboard_crop: ScoreboardCropCallback | None = None,
     ) -> LiveWorkerHandle:
         cmd = [
             sys.executable,
@@ -212,6 +223,13 @@ class SubprocessLiveRunner:
                     if config.roi_polygon is not None
                     else None
                 ),
+                "scoreboard_roi": (
+                    list(config.scoreboard_roi)
+                    if config.scoreboard_roi is not None
+                    else None
+                ),
+                "scoreboard_ocr_interval_s": config.scoreboard_ocr_interval_s,
+                "pitch_calibration": config.pitch_calibration,
                 "allow_stream_url": self._settings.live_allow_stream_url,
                 "allow_private_streams": self._settings.live_allow_private_streams,
                 "allowed_hosts": list(self._settings.live_stream_allowed_hosts),
@@ -228,6 +246,7 @@ class SubprocessLiveRunner:
                     on_telemetry=on_telemetry,
                     on_frame=on_frame,
                     on_error=on_error,
+                    on_scoreboard_crop=on_scoreboard_crop,
                     raw_target=raw_target,
                 )
             )
@@ -245,6 +264,7 @@ class SubprocessLiveRunner:
         on_telemetry: TelemetryCallback,
         on_frame: FrameCallback,
         on_error: ErrorCallback,
+        on_scoreboard_crop: ScoreboardCropCallback | None = None,
         raw_target: str | None = None,
     ) -> None:
         try:
@@ -257,6 +277,9 @@ class SubprocessLiveRunner:
                     await on_frame(
                         LiveFramePacket(seq=seq, captured_at=_now_iso(), jpeg_bytes=payload)
                     )
+                elif pkt_type == PACKET_SCOREBOARD_CROP:
+                    if on_scoreboard_crop is not None:
+                        await on_scoreboard_crop(seq, payload)
                 elif pkt_type == PACKET_TELEMETRY:
                     data = json.loads(payload.decode("utf-8"))
                     if isinstance(data, dict):
@@ -308,10 +331,14 @@ class LiveSessionManager:
         runner: LiveRunner,
         settings: Settings,
         llm_limiter: ConcurrencyLimiter | None = None,
+        ocr_limiter: ConcurrencyLimiter | None = None,
+        football_repo: FootballDataRepository | None = None,
     ) -> None:
         self._repo = repo
         self._gpu_limiter = gpu_limiter
         self._llm_limiter = llm_limiter
+        self._ocr_limiter = ocr_limiter
+        self._football_repo = football_repo
         self._ollama = ollama
         self._runner = runner
         self._settings = settings
@@ -330,11 +357,94 @@ class LiveSessionManager:
         self._last_captured_at: str | None = None
         self._history: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAX_POINTS)
         self._error: dict[str, str] | None = None
+        self._scoreboard = ScoreboardTracker()
+        self._prior_lambda_home: float = POISSON_PRIOR_HOME
+        self._prior_lambda_away: float = POISSON_PRIOR_AWAY
+        self._prior_mode: str = "neutral_prior"
+        self._live_probabilities: dict[str, Any] | None = None
+        self._ocr_task: asyncio.Task[None] | None = None
 
         self._handle: LiveWorkerHandle | None = None
         self._session_task: asyncio.Task[None] | None = None
         self._stop_requested = False
         self._sse_queues: set[asyncio.Queue[dict[str, Any] | None]] = set()
+
+    def _recompute_live_probabilities(self) -> None:
+        # Unsupervised jersey clusters (team_0/team_1) are NOT guaranteed to match home/away
+        # scoreboard sides without an explicit team_side mapping, so do not feed unmapped CV xG
+        # into the live Dixon-Coles home/away tempo nudge.
+        res = compute_live_poisson(
+            LivePoissonInput(
+                home_score=self._scoreboard.home_score,
+                away_score=self._scoreboard.away_score,
+                minute=self._scoreboard.minute,
+                match_duration_min=self._scoreboard.match_duration_min,
+                base_lambda_home=self._prior_lambda_home,
+                base_lambda_away=self._prior_lambda_away,
+                prior_mode=(
+                    "match_calibrated"
+                    if self._prior_mode == "match_calibrated"
+                    else "neutral_prior"
+                ),
+                state_source=self._scoreboard.state_source,
+                live_xg_home=None,
+                live_xg_away=None,
+            )
+        )
+        self._live_probabilities = res.to_dict()
+
+    def _load_match_priors(
+        self, match_id: str | None
+    ) -> tuple[float, float, str, str | None, str | None]:
+        if not match_id or self._football_repo is None:
+            return (POISSON_PRIOR_HOME, POISSON_PRIOR_AWAY, "neutral_prior", None, None)
+        try:
+            probs = compute_match_probabilities(self._football_repo, match_id)
+            if (
+                probs.status == "computed"
+                and probs.poisson_lambda_home is not None
+                and probs.poisson_lambda_away is not None
+            ):
+                return (
+                    float(probs.poisson_lambda_home),
+                    float(probs.poisson_lambda_away),
+                    "match_calibrated",
+                    probs.home_team_name[:12].upper(),
+                    probs.away_team_name[:12].upper(),
+                )
+        except Exception:
+            logger.debug("Could not load pre-match priors for match_id=%s", match_id)
+        return (POISSON_PRIOR_HOME, POISSON_PRIOR_AWAY, "neutral_prior", None, None)
+
+    def update_scoreboard_manual(
+        self,
+        *,
+        home_team: str | None = None,
+        away_team: str | None = None,
+        home_score: int = 0,
+        away_score: int = 0,
+        minute: float = 0.0,
+        match_duration_min: float | None = None,
+        period: str | None = None,
+        manual_lock: bool = True,
+        reset_ocr: bool = False,
+    ) -> dict[str, Any]:
+        if reset_ocr:
+            self._scoreboard.reset(match_duration_min=match_duration_min)
+        else:
+            self._scoreboard.apply_manual(
+                home_team=home_team,
+                away_team=away_team,
+                home_score=home_score,
+                away_score=away_score,
+                minute=minute,
+                match_duration_min=match_duration_min,
+                period=period,
+                manual_lock=manual_lock,
+            )
+        self._recompute_live_probabilities()
+        self._broadcast_status()
+        return self.status_snapshot()
 
     def _reset_session_fields(
         self,
@@ -359,6 +469,18 @@ class LiveSessionManager:
         self._history.clear()
         self._error = None
         self._stop_requested = False
+        if config is not None:
+            lh, la, pmode, hname, aname = self._load_match_priors(config.match_id)
+            self._prior_lambda_home = lh
+            self._prior_lambda_away = la
+            self._prior_mode = pmode
+            self._scoreboard.reset(match_duration_min=config.match_duration_min)
+            if hname and aname:
+                self._scoreboard.home_team = hname
+                self._scoreboard.away_team = aname
+            self._recompute_live_probabilities()
+        else:
+            self._live_probabilities = None
 
     async def start(self, config: LiveConfig) -> dict[str, Any]:
         """Validate source outside lock, acquire single-GPU slot, and launch live worker."""
@@ -445,11 +567,37 @@ class LiveSessionManager:
 
     def _make_callbacks(
         self, session_id: str, error_flag: list[bool]
-    ) -> tuple[FrameCallback, TelemetryCallback, ErrorCallback]:
+    ) -> tuple[FrameCallback, TelemetryCallback, ErrorCallback, ScoreboardCropCallback]:
         async def _on_frame(packet: LiveFramePacket) -> None:
             if self._session_id != session_id or self._state not in ("starting", "running"):
                 return
             self._latest_frame = packet
+
+        async def _on_scoreboard_crop(_seq: int, payload: bytes) -> None:
+            if self._session_id != session_id or self._state not in ("starting", "running"):
+                return
+            if self._ocr_task is not None and not self._ocr_task.done():
+                return  # Drop crop if prior CPU OCR read is still running.
+
+            async def _run_ocr() -> None:
+                try:
+                    if self._ocr_limiter is not None:
+                        async with self._ocr_limiter.slot(timeout_s=0.1):
+                            read = await asyncio.to_thread(read_scoreboard_image_bytes, payload)
+                    else:
+                        read = await asyncio.to_thread(read_scoreboard_image_bytes, payload)
+                except (QueueFullError, QueueTimeoutError):
+                    return
+                except Exception:
+                    logger.debug("Scoreboard OCR frame read failed", exc_info=True)
+                    return
+                if self._session_id != session_id or self._state not in ("starting", "running"):
+                    return
+                self._scoreboard.apply_ocr_read(read)
+                self._recompute_live_probabilities()
+                self._broadcast_status()
+
+            self._ocr_task = asyncio.create_task(_run_ocr())
 
         async def _on_telemetry(payload: dict[str, Any]) -> None:
             if self._session_id != session_id or self._state not in ("starting", "running"):
@@ -462,6 +610,7 @@ class LiveSessionManager:
             self._last_captured_at = captured_at
             if isinstance(telemetry, dict):
                 self._telemetry = telemetry
+                self._recompute_live_probabilities()
                 measured = telemetry.get("measured") or {}
                 self._history.append(
                     {
@@ -483,7 +632,7 @@ class LiveSessionManager:
             error_flag[0] = True
             self._error = {"code": code, "message": message}
 
-        return _on_frame, _on_telemetry, _on_error
+        return _on_frame, _on_telemetry, _on_error, _on_scoreboard_crop
 
     async def _run_session(
         self,
@@ -494,7 +643,9 @@ class LiveSessionManager:
         start_error: list[BaseException],
     ) -> None:
         error_flag = [False]
-        on_frame, on_telemetry, on_error = self._make_callbacks(session_id, error_flag)
+        on_frame, on_telemetry, on_error, on_scoreboard_crop = self._make_callbacks(
+            session_id, error_flag
+        )
 
         try:
             try:
@@ -510,6 +661,7 @@ class LiveSessionManager:
                             on_telemetry=on_telemetry,
                             on_frame=on_frame,
                             on_error=on_error,
+                            on_scoreboard_crop=on_scoreboard_crop,
                         )
                         self._handle = handle
                         if not self._stop_requested:
@@ -596,6 +748,8 @@ class LiveSessionManager:
             "has_frame": self._latest_frame is not None,
             "last_captured_at": self._last_captured_at,
             "telemetry": self._telemetry,
+            "scoreboard": self._scoreboard.to_dict(),
+            "live_probabilities": self._live_probabilities,
             "history": list(self._history),
             "error": dict(self._error) if self._error is not None else None,
         }

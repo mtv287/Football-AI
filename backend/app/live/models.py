@@ -34,6 +34,11 @@ class LiveConfig:
     grid_h: int = 18
     ball_min_ratio: float = 0.15
     roi_polygon: tuple[tuple[float, float], ...] | None = None
+    scoreboard_roi: tuple[float, float, float, float] | None = None
+    scoreboard_ocr_interval_s: float = 4.0
+    match_id: str | None = None
+    match_duration_min: float = 90.0
+    pitch_calibration: dict[str, Any] | None = None
 
     def to_public_dict(self, *, redacted_source: str | None = None) -> dict[str, Any]:
         return {
@@ -56,6 +61,13 @@ class LiveConfig:
             "roi_polygon": (
                 [[x, y] for x, y in self.roi_polygon] if self.roi_polygon is not None else None
             ),
+            "scoreboard_roi": (
+                list(self.scoreboard_roi) if self.scoreboard_roi is not None else None
+            ),
+            "scoreboard_ocr_interval_s": self.scoreboard_ocr_interval_s,
+            "match_id": self.match_id,
+            "match_duration_min": self.match_duration_min,
+            "pitch_calibration": self.pitch_calibration,
         }
 
 
@@ -89,6 +101,7 @@ class LiveWorkerHandle(Protocol):
 
 TelemetryCallback = Callable[[dict[str, Any]], Awaitable[None]]
 FrameCallback = Callable[[LiveFramePacket], Awaitable[None]]
+ScoreboardCropCallback = Callable[[int, bytes], Awaitable[None]]
 ErrorCallback = Callable[[str, str], Awaitable[None]]
 
 
@@ -104,4 +117,5 @@ class LiveRunner(Protocol):
         on_telemetry: TelemetryCallback,
         on_frame: FrameCallback,
         on_error: ErrorCallback,
+        on_scoreboard_crop: ScoreboardCropCallback | None = None,
     ) -> LiveWorkerHandle: ...

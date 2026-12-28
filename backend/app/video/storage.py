@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import stat
+import sys
+import unicodedata
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, Literal
 
 from fastapi import UploadFile
 
+if TYPE_CHECKING:
+    from app.storage.repository import VideoRecord
+
 DEFAULT_CHUNK_BYTES = 1024 * 1024  # 1 MiB
+QUICK_FINGERPRINT_WINDOW_BYTES = 1024 * 1024  # 1 MiB head + 1 MiB tail
 MAX_ORIGINAL_NAME_LEN = 200
+MAX_LINKED_PATH_LEN = 1024
+_FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
 
 
 class UnsupportedMediaError(Exception):
@@ -24,6 +34,14 @@ class PayloadTooLargeError(Exception):
     """Upload exceeded max_bytes while streaming (-> HTTP 413)."""
 
 
+class InvalidLinkedPathError(ValueError):
+    """Linked local video path failed safety/format checks (-> HTTP 422)."""
+
+
+class LinkedVideoMissingError(FileNotFoundError):
+    """Linked local video file no longer exists on disk (-> HTTP 404)."""
+
+
 @dataclass(frozen=True)
 class SavedUpload:
     video_id: str
@@ -32,6 +50,167 @@ class SavedUpload:
     path: Path
     size_bytes: int
     sha256: str
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # Fail closed on unexpected inspection errors.
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _check_no_unc_or_device_prefix(raw_path: str) -> None:
+    stripped = raw_path.strip()
+    if len(stripped) >= 2 and stripped[0] in ("\\", "/") and stripped[1] in ("\\", "/"):
+        raise InvalidLinkedPathError("UNC network paths and Win32 device prefixes are not allowed")
+    if sys.platform == "win32" and ":" in stripped[2:]:
+        raise InvalidLinkedPathError("Alternate data stream syntax is not allowed in video paths")
+
+
+def _validate_linked_path_syntax(raw_path: str) -> Path:
+    if not isinstance(raw_path, str):
+        raise InvalidLinkedPathError("Video path must be a string")
+    if not raw_path or len(raw_path) > MAX_LINKED_PATH_LEN:
+        raise InvalidLinkedPathError("Video path must be between 1 and 1024 characters")
+    if any(unicodedata.category(ch)[0] == "C" for ch in raw_path):
+        raise InvalidLinkedPathError("Video path contains forbidden control characters")
+    cleaned = raw_path.strip()
+    if not cleaned:
+        raise InvalidLinkedPathError("Video path must not be empty")
+    _check_no_unc_or_device_prefix(cleaned)
+    candidate = Path(cleaned)
+    if not candidate.is_absolute():
+        raise InvalidLinkedPathError("Linked video path must be an absolute local file path")
+    if ".." in candidate.parts:
+        raise InvalidLinkedPathError("Parent traversal segments are not allowed in linked paths")
+    # Walk ancestors root-to-leaf so we reject a junction before traversing through it.
+    ancestors: list[Path] = []
+    current = candidate
+    while True:
+        ancestors.append(current)
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    for component in reversed(ancestors):
+        if _is_reparse_or_symlink(component):
+            raise InvalidLinkedPathError("Symlinks and junctions are not allowed in linked paths")
+    return candidate
+
+
+def validate_linked_video_path(
+    raw_path: str, *, allowed_extensions: Sequence[str]
+) -> Path:
+    """Strictly validate a user-picked absolute local video file path and magic bytes."""
+    candidate = _validate_linked_path_syntax(raw_path)
+    ext = candidate.suffix.lower()
+    allowed = {e.lower() for e in allowed_extensions}
+    if not ext or ext not in allowed:
+        raise UnsupportedMediaError(f"unsupported video extension '{ext or '<none>'}'")
+    try:
+        st = os.lstat(candidate)
+    except FileNotFoundError as exc:
+        raise LinkedVideoMissingError("Selected local video file does not exist") from exc
+    except OSError as exc:
+        raise InvalidLinkedPathError("Unable to inspect selected local video file") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise InvalidLinkedPathError("Selected path must be a regular local file")
+    if st.st_size <= 0:
+        raise UnsupportedMediaError("selected video file is empty")
+    resolved = candidate.resolve()
+    if sys.platform == "win32" and str(resolved).startswith("\\\\"):
+        raise InvalidLinkedPathError("Resolved path must be a local drive file")
+    try:
+        with resolved.open("rb") as fh:
+            header = fh.read(16)
+    except OSError as exc:
+        raise InvalidLinkedPathError("Unable to read selected local video file") from exc
+    if not has_valid_video_magic(header):
+        raise UnsupportedMediaError("file does not match a supported video format")
+    return resolved
+
+
+def compute_quick_file_fingerprint(path: Path) -> tuple[int, str]:
+    """Compute an instant ``(size_bytes, 'linked-quick:<sha256>')`` fingerprint (head+tail)."""
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            raise InvalidLinkedPathError("Selected path must be a regular local file")
+        size_bytes = int(st.st_size)
+        if size_bytes <= 0:
+            raise UnsupportedMediaError("selected video file is empty")
+        hasher = hashlib.sha256()
+        hasher.update(str(size_bytes).encode("ascii"))
+        hasher.update(b"|")
+        with path.open("rb") as fh:
+            fst = os.fstat(fh.fileno())
+            if fst.st_ino != st.st_ino or fst.st_dev != st.st_dev:
+                raise InvalidLinkedPathError("File changed while fingerprinting; retry")
+            head = fh.read(QUICK_FINGERPRINT_WINDOW_BYTES)
+            hasher.update(head)
+            if size_bytes > QUICK_FINGERPRINT_WINDOW_BYTES:
+                tail_offset = max(0, size_bytes - QUICK_FINGERPRINT_WINDOW_BYTES)
+                fh.seek(tail_offset)
+                hasher.update(fh.read(QUICK_FINGERPRINT_WINDOW_BYTES))
+    except UnsupportedMediaError:
+        raise
+    except OSError as exc:
+        raise InvalidLinkedPathError("Unable to read selected local video file") from exc
+    return size_bytes, f"linked-quick:{hasher.hexdigest()}"
+
+
+def resolve_video_path(video: VideoRecord, uploads_dir: Path) -> Path:
+    """Resolve either an uploaded managed video or a linked local video safely."""
+    if video.storage_mode == "linked":
+        if not video.linked_path:
+            raise LinkedVideoMissingError("linked video path is missing")
+        candidate = _validate_linked_path_syntax(video.linked_path)
+        try:
+            st = os.lstat(candidate)
+        except FileNotFoundError as exc:
+            raise LinkedVideoMissingError("linked video file missing on disk") from exc
+        except OSError as exc:
+            raise LinkedVideoMissingError("linked video file inaccessible on disk") from exc
+        if not stat.S_ISREG(st.st_mode):
+            raise LinkedVideoMissingError("linked video path is no longer a regular file")
+        resolved = candidate.resolve()
+        if sys.platform == "win32" and str(resolved).startswith("\\\\"):
+            raise LinkedVideoMissingError("linked video must remain on a local drive")
+        return resolved
+    path = safe_resolve_under(uploads_dir, video.storage_relpath)
+    if not path.is_file():
+        raise FileNotFoundError("video file missing on disk")
+    return path
+
+
+def check_video_file_status(
+    video: VideoRecord, uploads_dir: Path
+) -> Literal["available", "missing"]:
+    """Non-throwing availability check for list/catalog responses."""
+    try:
+        resolve_video_path(video, uploads_dir)
+        return "available"
+    except (FileNotFoundError, ValueError, OSError):
+        return "missing"
+
+
+def format_display_location(video: VideoRecord) -> str | None:
+    """Return a concise safe display location for linked videos (parent/name)."""
+    if video.storage_mode != "linked" or not video.linked_path:
+        return None
+    p = Path(video.linked_path)
+    parent = p.parent.name
+    return f"{parent}/{p.name}" if parent else p.name
+
+
+def sanitize_original_name(filename: str | None) -> str:
+    return _sanitize_original_name(filename)
 
 
 def safe_resolve_under(base_dir: Path, relpath: str) -> Path:

@@ -411,6 +411,8 @@ def create_app(
                 repo=repo,
                 gpu_limiter=app.state.gpu_limiter,
                 llm_limiter=app.state.llm_limiter,
+                ocr_limiter=app.state.ocr_limiter,
+                football_repo=football_repo,
                 ollama=app.state.ollama,
                 runner=active_live_runner,
                 settings=settings,

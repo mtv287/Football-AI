@@ -56,6 +56,7 @@ class FakeLiveRunner:
         on_telemetry: TelemetryCallback,
         on_frame: FrameCallback,
         on_error: ErrorCallback,
+        on_scoreboard_crop: object | None = None,
     ) -> _FakeHandle:
         self.starts.append((session_id, resolved, config))
         handle = _FakeHandle()

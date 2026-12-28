@@ -74,6 +74,7 @@ pub enum RuntimeId {
     Ollama,
     QwenModel,
     Ffprobe,
+    Ocr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +315,7 @@ pub fn check_runtimes() -> RuntimeCheckReport {
     let ollama_running = ollama_item.status == RuntimeStatus::Running;
     let qwen_item = check_qwen_model_item(ollama_running);
     let ffprobe_item = check_ffprobe_item();
+    let ocr_item = check_ocr_item(backend_dir.as_deref());
 
     let items = vec![
         python_item,
@@ -323,6 +325,7 @@ pub fn check_runtimes() -> RuntimeCheckReport {
         ollama_item,
         qwen_item,
         ffprobe_item,
+        ocr_item,
     ];
 
     let recommended_total = items
@@ -392,6 +395,7 @@ pub fn install_runtime(
         RuntimeId::Ollama => install_ollama(app, manager),
         RuntimeId::QwenModel => install_qwen_model(app, manager),
         RuntimeId::Ffprobe => install_ffprobe(app, manager),
+        RuntimeId::Ocr => install_ocr(app, manager),
     };
 
     if manager.is_shutting_down() {
@@ -495,6 +499,7 @@ fn runtime_label(id: RuntimeId) -> &'static str {
         RuntimeId::Ollama => "Ollama Service",
         RuntimeId::QwenModel => "Qwen3 1.7B Model",
         RuntimeId::Ffprobe => "FFprobe / FFmpeg",
+        RuntimeId::Ocr => "OCR (Lineup & Scoreboard)",
     }
 }
 
@@ -1725,6 +1730,116 @@ fn check_ffprobe_item() -> RuntimeItemReport {
     }
 }
 
+const OCR_PROBE_SCRIPT: &str = "import importlib.metadata, importlib.util, json\n\
+has_r = importlib.util.find_spec('rapidocr') is not None\n\
+has_o = importlib.util.find_spec('onnxruntime') is not None\n\
+rv = importlib.metadata.version('rapidocr') if has_r else None\n\
+ov = importlib.metadata.version('onnxruntime') if has_o else None\n\
+print(json.dumps({'rapidocr': rv, 'onnxruntime': ov, 'ok': bool(has_r and has_o)}))\n";
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+struct OcrProbeOutput {
+    rapidocr: Option<String>,
+    onnxruntime: Option<String>,
+    ok: bool,
+}
+
+fn parse_ocr_probe_output(stdout: &str) -> Option<(String, bool)> {
+    let line = stdout.lines().rev().find(|l| !l.trim().is_empty())?;
+    let parsed: OcrProbeOutput = serde_json::from_str(line.trim()).ok()?;
+    if !parsed.ok {
+        return None;
+    }
+    let rv = parsed.rapidocr.as_deref()?;
+    let ov = parsed.onnxruntime.as_deref()?;
+    let major = rv
+        .split('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let version = format!("rapidocr {rv} · onnxruntime {ov}");
+    Some((version, major >= 3))
+}
+
+fn check_ocr_item(backend_dir: Option<&Path>) -> RuntimeItemReport {
+    let Some(dir) = backend_dir else {
+        return RuntimeItemReport {
+            id: RuntimeId::Ocr,
+            group: RuntimeGroup::Optional,
+            status: RuntimeStatus::Missing,
+            required: false,
+            version: None,
+            detail: "Backend directory not found.".to_owned(),
+            can_install: false,
+            can_start: false,
+        };
+    };
+    let Some(venv_py) = verified_venv_python(dir) else {
+        return RuntimeItemReport {
+            id: RuntimeId::Ocr,
+            group: RuntimeGroup::Optional,
+            status: RuntimeStatus::Missing,
+            required: false,
+            version: None,
+            detail: "Install Backend Environment (.venv) first before adding optional OCR."
+                .to_owned(),
+            can_install: false,
+            can_start: false,
+        };
+    };
+
+    let mut cmd = Command::new(&venv_py);
+    cmd.args(["-I", "-c", OCR_PROBE_SCRIPT]);
+    clear_python_env(&mut cmd);
+    match run_command_capture(cmd, PROBE_TIMEOUT_VENV) {
+        Ok((true, stdout, _)) => match parse_ocr_probe_output(&stdout) {
+            Some((version, true)) => RuntimeItemReport {
+                id: RuntimeId::Ocr,
+                group: RuntimeGroup::Optional,
+                status: RuntimeStatus::Verified,
+                required: false,
+                version: Some(version),
+                detail: "CPU-only RapidOCR v3 + ONNX Runtime ready (zero GPU VRAM).".to_owned(),
+                can_install: false,
+                can_start: false,
+            },
+            Some((version, false)) => RuntimeItemReport {
+                id: RuntimeId::Ocr,
+                group: RuntimeGroup::Optional,
+                status: RuntimeStatus::Missing,
+                required: false,
+                version: Some(version),
+                detail: "rapidocr>=3.0 is required for Python 3.13+ lineup & scoreboard OCR."
+                    .to_owned(),
+                can_install: true,
+                can_start: false,
+            },
+            None => RuntimeItemReport {
+                id: RuntimeId::Ocr,
+                group: RuntimeGroup::Optional,
+                status: RuntimeStatus::Missing,
+                required: false,
+                version: None,
+                detail:
+                    "Optional CPU-only OCR extra (.[ocr]) not installed. One-click install available."
+                        .to_owned(),
+                can_install: true,
+                can_start: false,
+            },
+        },
+        _ => RuntimeItemReport {
+            id: RuntimeId::Ocr,
+            group: RuntimeGroup::Optional,
+            status: RuntimeStatus::Missing,
+            required: false,
+            version: None,
+            detail: "Could not verify optional OCR packages in backend/.venv.".to_owned(),
+            can_install: true,
+            can_start: false,
+        },
+    }
+}
+
 // --- Raw Loopback TCP Probes for Ollama ---
 
 fn loopback_http_get(path: &str, timeout: Duration) -> Option<Vec<u8>> {
@@ -1848,6 +1963,42 @@ fn install_ollama(app: &AppHandle, manager: &RuntimeManager) -> Result<(), Strin
 
 fn install_ffprobe(app: &AppHandle, manager: &RuntimeManager) -> Result<(), String> {
     install_winget_package(app, manager, RuntimeId::Ffprobe, "Gyan.FFmpeg")
+}
+
+fn install_ocr(app: &AppHandle, manager: &RuntimeManager) -> Result<(), String> {
+    let backend_dir = locate_backend_dir()?;
+    let venv_py = verified_venv_python(&backend_dir).ok_or_else(|| {
+        "Backend Environment (.venv) must be installed before adding OCR.".to_owned()
+    })?;
+    let clean_backend = strip_windows_verbatim_prefix(backend_dir.clone());
+
+    emit_progress(
+        app,
+        RuntimeId::Ocr,
+        "pip-ocr",
+        "Installing optional CPU-only rapidocr>=3.0 + onnxruntime (preserving CUDA torch)...",
+        "system",
+        false,
+        None,
+    );
+    let mut cmd = Command::new(&venv_py);
+    cmd.args([
+        "-I",
+        "-m",
+        "pip",
+        "install",
+        "--isolated",
+        "--disable-pip-version-check",
+        "--no-input",
+        "--upgrade-strategy",
+        "only-if-needed",
+        "-e",
+        ".[ocr]",
+    ])
+    .current_dir(&clean_backend);
+    clear_python_env(&mut cmd);
+    clear_pip_env(&mut cmd);
+    run_streaming_command(app, manager, RuntimeId::Ocr, "pip-ocr", cmd)
 }
 
 fn install_backend_venv(app: &AppHandle, manager: &RuntimeManager) -> Result<(), String> {
@@ -2259,5 +2410,22 @@ mod tests {
         assert!(YOLO_DOWNLOAD_SCRIPT.contains("\ntry:\n    settings.update({'sync': False})\n"));
         assert!(YOLO_DOWNLOAD_SCRIPT.contains("\nexcept Exception:\n    pass\n"));
         assert!(YOLO_DOWNLOAD_SCRIPT.contains(":\n    raise RuntimeError("));
+    }
+
+    #[test]
+    fn parses_ocr_probe_output_and_serializes_runtime_id() {
+        assert_eq!(serde_json::to_string(&RuntimeId::Ocr).unwrap(), "\"ocr\"");
+        let v3 = r#"{"rapidocr":"3.1.2","onnxruntime":"1.21.0","ok":true}"#;
+        assert_eq!(
+            parse_ocr_probe_output(v3),
+            Some(("rapidocr 3.1.2 · onnxruntime 1.21.0".to_owned(), true))
+        );
+        let v2 = r#"{"rapidocr":"2.0.0","onnxruntime":"1.19.0","ok":true}"#;
+        assert_eq!(
+            parse_ocr_probe_output(v2),
+            Some(("rapidocr 2.0.0 · onnxruntime 1.19.0".to_owned(), false))
+        );
+        let missing = r#"{"rapidocr":null,"onnxruntime":"1.21.0","ok":false}"#;
+        assert_eq!(parse_ocr_probe_output(missing), None);
     }
 }

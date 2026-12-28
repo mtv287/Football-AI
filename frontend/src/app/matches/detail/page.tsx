@@ -9,6 +9,7 @@ import {
   getHeadToHead,
   getMatch,
   getMatchEvents,
+  getMatchPreMatchContext,
   getMatchProbabilities,
   getTeamAnalytics,
   isAbortError,
@@ -19,6 +20,7 @@ import { readDetailId, teamHref } from "@/lib/routes";
 import type {
   HeadToHeadResult,
   MatchEventsBundleResponse,
+  MatchPreMatchContext,
   MatchProbabilitiesResult,
   MatchReportResponse,
   MatchResponse,
@@ -26,6 +28,7 @@ import type {
 } from "@/lib/types";
 import { MatchEventsPanel } from "@/components/football/MatchEventsPanel";
 import { MatchProbabilitiesCard } from "@/components/football/MatchProbabilitiesCard";
+import { PreMatchContextCard } from "@/components/football/PreMatchContextCard";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { FormPills } from "@/components/ui/FormPills";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
@@ -38,6 +41,7 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
   const [awayAnalytics, setAwayAnalytics] = useState<TeamAnalyticsResult | null>(null);
   const [h2h, setH2h] = useState<HeadToHeadResult | null>(null);
   const [probabilities, setProbabilities] = useState<MatchProbabilitiesResult | null>(null);
+  const [preMatchCtx, setPreMatchCtx] = useState<MatchPreMatchContext | null>(null);
   const [eventsBundle, setEventsBundle] = useState<MatchEventsBundleResponse | null>(null);
   const [reports, setReports] = useState<MatchReportResponse[]>([]);
   const [loading, setLoading] = useState(Boolean(matchId));
@@ -65,6 +69,7 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
     setAwayAnalytics(null);
     setH2h(null);
     setProbabilities(null);
+    setPreMatchCtx(null);
     setEventsBundle(null);
     setReports([]);
 
@@ -73,13 +78,14 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
       if (controller.signal.aborted) return;
       setMatch(m);
 
-      const [homeRes, awayRes, h2hRes, repRes, probRes, evRes] = await Promise.allSettled([
+      const [homeRes, awayRes, h2hRes, repRes, probRes, evRes, ctxRes] = await Promise.allSettled([
         getTeamAnalytics(m.home_team_id, { league_id: m.league_id }, controller.signal),
         getTeamAnalytics(m.away_team_id, { league_id: m.league_id }, controller.signal),
         getHeadToHead(m.home_team_id, m.away_team_id, 6, controller.signal),
         listReports({ match_id: m.id, limit: 10 }, controller.signal),
         getMatchProbabilities(m.id, controller.signal),
         getMatchEvents(m.id, { limit: 200 }, controller.signal),
+        getMatchPreMatchContext(m.id, controller.signal),
       ]);
       if (controller.signal.aborted) return;
       if (homeRes.status === "fulfilled") setHomeAnalytics(homeRes.value);
@@ -88,6 +94,7 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
       if (repRes.status === "fulfilled") setReports(repRes.value.items);
       if (probRes.status === "fulfilled") setProbabilities(probRes.value);
       if (evRes.status === "fulfilled") setEventsBundle(evRes.value);
+      if (ctxRes.status === "fulfilled") setPreMatchCtx(ctxRes.value);
       setError(null);
     } catch (err) {
       if (isAbortError(err)) return;
@@ -254,6 +261,8 @@ function MatchCenterContent({ matchId }: { matchId: string | null }) {
               ) : null}
             </div>
           </section>
+
+          {preMatchCtx ? <PreMatchContextCard context={preMatchCtx} /> : null}
 
           <section className="grid gap-5 lg:grid-cols-2">
             {[

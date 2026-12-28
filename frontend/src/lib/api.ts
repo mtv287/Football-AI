@@ -25,6 +25,7 @@ import type {
   MatchEventsBundleResponse,
   MatchEventType,
   MatchLinkResponse,
+  MatchPreMatchContext,
   MatchProbabilitiesResult,
   MatchReportResponse,
   MatchResponse,
@@ -47,6 +48,7 @@ import type {
   TeamDetailResponse,
   TeamResponse,
   UpdateCheckResponse,
+  UpdateScoreboardRequest,
   UpsertMatchLinkRequest,
   VideoDetailResponse,
   VideoResponse,
@@ -474,6 +476,16 @@ export function listVideos(
   );
 }
 
+export function deleteVideo(
+  videoId: string,
+  signal?: AbortSignal,
+): Promise<{ deleted: boolean; id: string; storage_mode: string }> {
+  return requestJson<{ deleted: boolean; id: string; storage_mode: string }>(
+    `/api/v1/videos/${encodeURIComponent(videoId)}`,
+    { method: "DELETE", signal },
+  );
+}
+
 export function listCvModels(signal?: AbortSignal): Promise<CvModelsCatalogResponse> {
   return requestJson<CvModelsCatalogResponse>("/api/v1/videos/models", { signal });
 }
@@ -808,6 +820,16 @@ export function getMatchProbabilities(
   );
 }
 
+export function getMatchPreMatchContext(
+  matchId: string,
+  signal?: AbortSignal,
+): Promise<MatchPreMatchContext> {
+  return requestJson<MatchPreMatchContext>(
+    `/api/v1/intelligence/matches/${encodeSeg(matchId)}/context`,
+    { signal },
+  );
+}
+
 export function predictMatchup(
   homeTeamId: string,
   awayTeamId: string,
@@ -1063,6 +1085,17 @@ export function startLiveSession(
 export function stopLiveSession(signal?: AbortSignal): Promise<LiveStatusResponse> {
   return requestJson<LiveStatusResponse>("/api/v1/live/stop", {
     method: "POST",
+    signal,
+  });
+}
+
+export function updateLiveScoreboard(
+  payload: UpdateScoreboardRequest,
+  signal?: AbortSignal,
+): Promise<LiveStatusResponse> {
+  return requestJson<LiveStatusResponse>("/api/v1/live/scoreboard", {
+    method: "PUT",
+    body: JSON.stringify(payload),
     signal,
   });
 }

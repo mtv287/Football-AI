@@ -1,4 +1,5 @@
 mod backend;
+mod media_picker;
 mod runtimes;
 mod security;
 pub mod updater;
@@ -78,6 +79,29 @@ async fn apply_app_update(
     .map_err(|e| format!("Update task failed: {e}"))?
 }
 
+#[tauri::command]
+async fn pick_and_link_video(
+    backend_mgr: tauri::State<'_, Arc<BackendManager>>,
+) -> Result<Option<serde_json::Value>, String> {
+    let bck = Arc::clone(backend_mgr.inner());
+    tauri::async_runtime::spawn_blocking(move || media_picker::pick_and_link_video(&bck))
+        .await
+        .map_err(|e| format!("Video link task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn pick_and_relink_video(
+    backend_mgr: tauri::State<'_, Arc<BackendManager>>,
+    video_id: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let bck = Arc::clone(backend_mgr.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        media_picker::pick_and_relink_video(&bck, &video_id)
+    })
+    .await
+    .map_err(|e| format!("Video relink task failed: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     updater::cleanup_stale_update_artifacts();
@@ -104,7 +128,9 @@ pub fn run() {
             install_runtime,
             start_backend,
             start_ollama,
-            apply_app_update
+            apply_app_update,
+            pick_and_link_video,
+            pick_and_relink_video
         ])
         .setup(move |app| {
             // Try attaching to an already-running local FastAPI instance or spawning the managed

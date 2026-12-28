@@ -142,6 +142,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Launch Uvicorn and watch duplicated stdin for desktop parent shutdown."""
     args = parse_args(argv)
     settings = get_settings()
+    # Keep per-launch desktop link token out of os.environ so child workers never inherit it.
+    os.environ.pop("FAI_DESKTOP_LINK_TOKEN", None)
     setup_logging(settings.log_level)
     server = build_uvicorn_server(settings, host=args.host, port=args.port)
 

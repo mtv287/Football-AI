@@ -20,7 +20,12 @@ from app.config import Settings
 from app.cv.models_catalog import SECURITY_NOTICE, list_local_cv_models
 from app.live.models import LiveConfig, ResolvedSource
 from app.storage.repository import AnalysisRepository
-from app.video.storage import safe_resolve_under
+from app.video.storage import (
+    LinkedVideoMissingError,
+    check_video_file_status,
+    resolve_video_path,
+    safe_resolve_under,
+)
 
 DEMO_VIDEO_FILENAME = "football1.mp4"
 MAX_STREAM_URL_LEN = 512
@@ -380,11 +385,17 @@ def _resolve_replay_source(
     if video is None:
         raise LiveSourceError("Uploaded video not found", status_code=404, code="not_found")
     try:
-        video_path = safe_resolve_under(settings.uploads_dir, video.storage_relpath)
+        video_path = resolve_video_path(video, settings.uploads_dir)
+    except LinkedVideoMissingError as exc:
+        raise LiveSourceError(
+            "Linked video file is missing on disk; relink or remove it in Videos Lab",
+            status_code=404,
+            code="linked_file_missing",
+        ) from exc
+    except FileNotFoundError as exc:
+        raise LiveSourceError("Stored video file is missing on disk", status_code=404) from exc
     except ValueError as exc:
         raise LiveSourceError("Stored video path is invalid", status_code=400) from exc
-    if not video_path.is_file():
-        raise LiveSourceError("Stored video file is missing on disk", status_code=404)
     return ResolvedSource(
         source_type="file_replay",
         label=f"Replay ({video.original_name})",
@@ -509,6 +520,8 @@ def build_sources_catalog(settings: Settings, repo: AnalysisRepository) -> dict[
                 "width": v.width,
                 "height": v.height,
                 "fps": round(v.fps, 2),
+                "storage_mode": "linked" if v.storage_mode == "linked" else "uploaded",
+                "file_status": check_video_file_status(v, settings.uploads_dir),
             }
             for v in videos
         ],

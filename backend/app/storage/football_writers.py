@@ -42,6 +42,7 @@ class PreparedBundle:
     match_team_stat_rows: list[tuple[Any, ...]]
     match_event_rows: list[tuple[Any, ...]]
     event_reset_keys: list[tuple[str, str]]
+    match_context_rows: list[tuple[Any, ...]]
     counts: dict[str, int]
 
 
@@ -62,6 +63,7 @@ def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
         {(mts.match_id, mts.team_id): mts for mts in bundle.match_team_stats}.values()
     )
     events = list({ev.id: ev for ev in bundle.match_events}.values())
+    contexts = list({c.match_id: c for c in bundle.match_context_snapshots}.values())
     event_reset_keys = list(
         dict.fromkeys(
             [
@@ -144,6 +146,18 @@ def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
             for ev in events
         ],
         event_reset_keys=event_reset_keys,
+        match_context_rows=[
+            (
+                c.match_id,
+                c.source_name,
+                c.source_url,
+                c.retrieved_at,
+                json.dumps(c.lineups, allow_nan=False),
+                json.dumps(c.injuries, allow_nan=False),
+                json.dumps(c.extra, allow_nan=False),
+            )
+            for c in contexts
+        ],
         counts={
             "leagues": len(leagues),
             "teams": len(teams),
@@ -153,6 +167,7 @@ def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
             "player_stats": len(stats),
             "match_team_stats": len(mt_stats),
             "match_events": len(events),
+            "match_context_snapshots": len(contexts),
         },
     )
 
@@ -580,5 +595,22 @@ def persist_prepared_on(conn: sqlite3.Connection, prepared: PreparedBundle) -> d
             WHERE match_events.match_id = excluded.match_id
             """,
             prepared.match_event_rows,
+        )
+    if prepared.match_context_rows:
+        conn.executemany(
+            """
+            INSERT INTO match_context_snapshots (
+                match_id, source_name, source_url, retrieved_at,
+                lineups_json, injuries_json, extra_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(match_id) DO UPDATE SET
+                source_name = excluded.source_name,
+                source_url = excluded.source_url,
+                retrieved_at = excluded.retrieved_at,
+                lineups_json = excluded.lineups_json,
+                injuries_json = excluded.injuries_json,
+                extra_json = excluded.extra_json
+            """,
+            prepared.match_context_rows,
         )
     return dict(prepared.counts)

@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { VideoResponse } from "./types";
 
 export type RuntimeId =
   | "python"
@@ -13,7 +14,8 @@ export type RuntimeId =
   | "yolo_model"
   | "ollama"
   | "qwen_model"
-  | "ffprobe";
+  | "ffprobe"
+  | "ocr";
 
 export type RuntimeGroup = "recommended" | "optional";
 
@@ -143,4 +145,12 @@ export function listenRuntimeProgress(
   return listen<RuntimeProgressEvent>("runtime:progress", (ev) => {
     handler(ev.payload);
   });
+}
+
+export function pickAndLinkVideo(): Promise<VideoResponse | null> {
+  return invoke<VideoResponse | null>("pick_and_link_video");
+}
+
+export function pickAndRelinkVideo(videoId: string): Promise<VideoResponse | null> {
+  return invoke<VideoResponse | null>("pick_and_relink_video", { videoId });
 }
