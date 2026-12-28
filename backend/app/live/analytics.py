@@ -203,6 +203,8 @@ class RollingLiveAnalytics:
         grid_h: int = 18,
         ball_min_ratio: float = 0.15,
         window_capped: bool = False,
+        team_labels: dict[str, str | None] | None = None,
+        team_sides: dict[str, str | None] | None = None,
     ) -> None:
         self._window_frames = max(10, window_frames)
         self._sample_fps = sample_fps
@@ -212,6 +214,14 @@ class RollingLiveAnalytics:
         self._grid_h = min(36, max(8, grid_h))
         self._ball_min_ratio = ball_min_ratio
         self._window_capped = window_capped
+        self._team_labels: dict[str, str | None] = {
+            "team_0": (team_labels or {}).get("team_0"),
+            "team_1": (team_labels or {}).get("team_1"),
+        }
+        self._team_sides: dict[str, str | None] = {
+            "team_0": (team_sides or {}).get("team_0"),
+            "team_1": (team_sides or {}).get("team_1"),
+        }
 
         self._window: deque[_WindowFrame] = deque(maxlen=self._window_frames)
         self._total_frames = 0
@@ -582,14 +592,14 @@ class RollingLiveAnalytics:
                     "team_0": _team_spatial_block(
                         agg.team_pts["team_0"],
                         agg.team_confs["team_0"],
-                        mapped_side=None,
-                        mapped_team_name=None,
+                        mapped_side=self._team_sides["team_0"],
+                        mapped_team_name=self._team_labels["team_0"],
                     ),
                     "team_1": _team_spatial_block(
                         agg.team_pts["team_1"],
                         agg.team_confs["team_1"],
-                        mapped_side=None,
-                        mapped_team_name=None,
+                        mapped_side=self._team_sides["team_1"],
+                        mapped_team_name=self._team_labels["team_1"],
                     ),
                 },
                 "inter_team_separation": {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import type { RoiPoint, RoiPolygon } from "@/lib/types";
+import { SectionHelp } from "@/components/ui/SectionHelp";
 
 export const DEFAULT_PITCH_ROI: RoiPolygon = [
   [0.08, 0.22],
@@ -101,7 +102,10 @@ export function PitchRoiEditor({
     <div className="tpr-inset space-y-3 p-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="font-medium text-slate-100">{t.cvUpgrades.roiTitle}</p>
+          <div className="flex items-center gap-1.5">
+            <p className="font-medium text-slate-100">{t.cvUpgrades.roiTitle}</p>
+            <SectionHelp section="pitchRoi" compact />
+          </div>
           <p className="text-[11px] text-[#9ca8b8]">{t.cvUpgrades.roiHint}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">

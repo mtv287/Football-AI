@@ -1,4 +1,6 @@
 import type {
+  ApiKeyProviderId,
+  ApiKeysStatusResponse,
   ChatMessage,
   ChatResponse,
   ChatScopeInput,
@@ -47,6 +49,7 @@ import type {
   TeamAnalyticsResult,
   TeamDetailResponse,
   TeamResponse,
+  UpdateApiKeysRequest,
   UpdateCheckResponse,
   UpdateScoreboardRequest,
   UpsertMatchLinkRequest,
@@ -265,6 +268,31 @@ export function checkForUpdates(signal?: AbortSignal): Promise<UpdateCheckRespon
     method: "POST",
     signal,
   });
+}
+
+export function getApiKeysStatus(signal?: AbortSignal): Promise<ApiKeysStatusResponse> {
+  return requestJson<ApiKeysStatusResponse>("/api/v1/system/api-keys", { signal });
+}
+
+export function updateApiKeys(
+  payload: UpdateApiKeysRequest,
+  signal?: AbortSignal,
+): Promise<ApiKeysStatusResponse> {
+  return requestJson<ApiKeysStatusResponse>("/api/v1/system/api-keys", {
+    method: "PUT",
+    body: payload,
+    signal,
+  });
+}
+
+export function deleteApiKey(
+  provider: ApiKeyProviderId,
+  signal?: AbortSignal,
+): Promise<ApiKeysStatusResponse> {
+  return requestJson<ApiKeysStatusResponse>(
+    `/api/v1/system/api-keys/${encodeSeg(provider)}`,
+    { method: "DELETE", signal },
+  );
 }
 
 // --- v2.1.0: Optional CPU-Only Pre-Match Lineup OCR ---

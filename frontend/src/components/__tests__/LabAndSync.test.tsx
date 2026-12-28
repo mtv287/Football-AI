@@ -17,6 +17,8 @@ vi.mock("@/lib/api", () => ({
   fetchVideoThumbnailBlobUrl: vi.fn(),
   triggerSync: vi.fn(),
   rebuildRagIndex: vi.fn(),
+  listMatches: vi.fn().mockResolvedValue({ items: [], pagination: { total: 0, limit: 150, offset: 0 } }),
+  upsertMatchLink: vi.fn(),
 }));
 
 const VIDEO: VideoResponse = {
@@ -95,6 +97,10 @@ describe("VideoUploadDropzone, CreateJobModal, SourcesSyncPanel & MatchesTable",
       security_notice: "Local .pt only",
     });
     vi.mocked(api.fetchVideoThumbnailBlobUrl).mockResolvedValueOnce(null);
+    vi.mocked(api.listMatches).mockResolvedValueOnce({
+      items: [],
+      pagination: { total: 0, limit: 150, offset: 0 },
+    });
     vi.mocked(api.createAnalysisJob).mockResolvedValueOnce({
       id: "j-1",
       video_id: "v-1",

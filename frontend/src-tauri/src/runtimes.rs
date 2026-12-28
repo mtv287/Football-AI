@@ -25,15 +25,23 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 #[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
+#[cfg(windows)]
 use std::os::windows::io::AsHandle;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 use crate::backend::{
-    locate_backend_dir, resolve_app_root, strip_windows_verbatim_prefix, venv_python_path,
+    locate_backend_dir, probe_health, resolve_app_root, strip_windows_verbatim_prefix,
+    venv_python_path, BackendManager, HealthProbeResult, DEFAULT_BACKEND_HOST,
+    DEFAULT_BACKEND_PORT,
 };
+use crate::security::ExternalOpenLimiter;
 #[cfg(windows)]
 use crate::win_job::WinJobObject;
+
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
 pub const RUNTIME_PROGRESS_EVENT: &str = "runtime:progress";
 pub const OLLAMA_MODEL_NAME: &str = "qwen3:1.7b";
@@ -372,6 +380,7 @@ pub fn check_runtimes() -> RuntimeCheckReport {
 pub fn install_runtime(
     app: &AppHandle,
     manager: &RuntimeManager,
+    backend_mgr: &BackendManager,
     id: RuntimeId,
 ) -> Result<RuntimeCheckReport, String> {
     manager.try_begin_install(id)?;
@@ -395,7 +404,7 @@ pub fn install_runtime(
         RuntimeId::Ollama => install_ollama(app, manager),
         RuntimeId::QwenModel => install_qwen_model(app, manager),
         RuntimeId::Ffprobe => install_ffprobe(app, manager),
-        RuntimeId::Ocr => install_ocr(app, manager),
+        RuntimeId::Ocr => install_ocr(app, manager, backend_mgr),
     };
 
     if manager.is_shutting_down() {
@@ -1965,23 +1974,125 @@ fn install_ffprobe(app: &AppHandle, manager: &RuntimeManager) -> Result<(), Stri
     install_winget_package(app, manager, RuntimeId::Ffprobe, "Gyan.FFmpeg")
 }
 
-fn install_ocr(app: &AppHandle, manager: &RuntimeManager) -> Result<(), String> {
-    let backend_dir = locate_backend_dir()?;
-    let venv_py = verified_venv_python(&backend_dir).ok_or_else(|| {
-        "Backend Environment (.venv) must be installed before adding OCR.".to_owned()
-    })?;
-    let clean_backend = strip_windows_verbatim_prefix(backend_dir.clone());
+struct TempConstraintsFile {
+    path: PathBuf,
+}
 
-    emit_progress(
-        app,
-        RuntimeId::Ocr,
-        "pip-ocr",
-        "Installing optional CPU-only rapidocr>=3.0 + onnxruntime (preserving CUDA torch)...",
-        "system",
-        false,
-        None,
-    );
-    let mut cmd = Command::new(&venv_py);
+fn random_temp_hex() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Security::Cryptography::{
+            BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        };
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err("CSPRNG failed generating temp constraints filename.".to_owned());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let mut f = fs::File::open("/dev/urandom")
+            .map_err(|e| format!("Failed opening /dev/urandom: {e}"))?;
+        f.read_exact(&mut bytes)
+            .map_err(|e| format!("Failed reading /dev/urandom: {e}"))?;
+    }
+    let mut hex = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+impl TempConstraintsFile {
+    fn write_opencv_pin(version: &str) -> Result<Self, String> {
+        let pin = format_opencv_constraints_content(version).ok_or_else(|| {
+            "Invalid opencv-python version string for constraints file.".to_owned()
+        })?;
+        let tmp_dir = validate_existing_folder(&env::temp_dir())?;
+        for _ in 0..8 {
+            let token = random_temp_hex()?;
+            let path = tmp_dir.join(format!("fai-ocr-constraints-{token}.txt"));
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&path) {
+                Ok(mut file) => {
+                    if let Err(err) = file
+                        .write_all(pin.as_bytes())
+                        .and_then(|()| file.sync_all())
+                    {
+                        drop(file);
+                        let _ = fs::remove_file(&path);
+                        return Err(format!("Failed to write pip constraints file: {err}"));
+                    }
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("Failed to create pip constraints file: {e}")),
+            }
+        }
+        Err("Failed to allocate unique temporary pip constraints file.".to_owned())
+    }
+}
+
+impl Drop for TempConstraintsFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+pub(crate) fn is_safe_pep440_version(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 32
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'))
+}
+
+pub(crate) fn format_opencv_constraints_content(version: &str) -> Option<String> {
+    let trimmed = version.trim();
+    if !is_safe_pep440_version(trimmed) {
+        return None;
+    }
+    Some(format!("opencv-python=={trimmed}\n"))
+}
+
+fn probe_installed_opencv_version(venv_py: &Path) -> Option<String> {
+    let mut cmd = Command::new(venv_py);
+    cmd.args([
+        "-I",
+        "-c",
+        "import importlib.metadata; print(importlib.metadata.version('opencv-python'))",
+    ]);
+    clear_python_env(&mut cmd);
+    let (ok, stdout, _) = run_command_capture(cmd, PROBE_TIMEOUT_SHORT).ok()?;
+    if !ok {
+        return None;
+    }
+    let line = stdout.lines().rev().find(|l| !l.trim().is_empty())?.trim();
+    is_safe_pep440_version(line).then(|| line.to_owned())
+}
+
+fn build_pip_ocr_command(
+    venv_py: &Path,
+    backend_dir: &Path,
+    constraints_path: Option<&Path>,
+) -> Command {
+    let mut cmd = Command::new(venv_py);
     cmd.args([
         "-I",
         "-m",
@@ -1992,13 +2103,338 @@ fn install_ocr(app: &AppHandle, manager: &RuntimeManager) -> Result<(), String> 
         "--no-input",
         "--upgrade-strategy",
         "only-if-needed",
-        "-e",
-        ".[ocr]",
-    ])
-    .current_dir(&clean_backend);
+    ]);
+    if let Some(cpath) = constraints_path {
+        cmd.arg("-c").arg(cpath);
+    }
+    cmd.args(["-e", ".[ocr]"]).current_dir(backend_dir);
     clear_python_env(&mut cmd);
     clear_pip_env(&mut cmd);
-    run_streaming_command(app, manager, RuntimeId::Ocr, "pip-ocr", cmd)
+    cmd
+}
+
+fn install_ocr(
+    app: &AppHandle,
+    manager: &RuntimeManager,
+    backend_mgr: &BackendManager,
+) -> Result<(), String> {
+    let backend_dir = locate_backend_dir()?;
+    let venv_py = verified_venv_python(&backend_dir).ok_or_else(|| {
+        "Backend Environment (.venv) must be installed before adding OCR.".to_owned()
+    })?;
+    let clean_backend = strip_windows_verbatim_prefix(backend_dir.clone());
+
+    // Stop the managed backend (and its Win32 Job child CV/live workers) so Windows releases
+    // locked native extensions like `cv2.pyd` before pip modifies site-packages.
+    let was_managed = backend_mgr.stop_managed_for_maintenance();
+    if was_managed {
+        emit_progress(
+            app,
+            RuntimeId::Ocr,
+            "stop-backend",
+            "Stopping managed backend to release locked native extensions (cv2.pyd)...",
+            "system",
+            false,
+            None,
+        );
+        thread::sleep(Duration::from_millis(300));
+    } else if matches!(
+        probe_health(
+            DEFAULT_BACKEND_HOST,
+            DEFAULT_BACKEND_PORT,
+            Duration::from_millis(400),
+        ),
+        HealthProbeResult::HealthyFootballAi { .. }
+    ) {
+        emit_progress(
+            app,
+            RuntimeId::Ocr,
+            "warning",
+            "An external FOOTBALL AI backend is still running on 127.0.0.1:8000 and may lock cv2.pyd. Stop it if installation fails with Access is denied.",
+            "stderr",
+            false,
+            None,
+        );
+    }
+
+    let install_result: Result<(), String> = {
+        let constraints = probe_installed_opencv_version(&venv_py).and_then(|ver| {
+            emit_progress(
+                app,
+                RuntimeId::Ocr,
+                "pin-opencv",
+                &format!("Pinning existing opencv-python=={ver} to avoid redundant upgrade."),
+                "system",
+                false,
+                None,
+            );
+            TempConstraintsFile::write_opencv_pin(&ver).ok()
+        });
+
+        emit_progress(
+            app,
+            RuntimeId::Ocr,
+            "pip-ocr",
+            "Installing optional CPU-only rapidocr>=3.0 + onnxruntime (preserving CUDA torch)...",
+            "system",
+            false,
+            None,
+        );
+        let first_cmd = build_pip_ocr_command(
+            &venv_py,
+            &clean_backend,
+            constraints.as_ref().map(|c| c.path.as_path()),
+        );
+        match run_streaming_command(app, manager, RuntimeId::Ocr, "pip-ocr", first_cmd) {
+            Ok(()) => Ok(()),
+            Err(first_err) if constraints.is_some() && !manager.is_shutting_down() => {
+                drop(constraints);
+                emit_progress(
+                    app,
+                    RuntimeId::Ocr,
+                    "pip-ocr-retry",
+                    "Retrying OCR install without opencv-python constraint...",
+                    "system",
+                    false,
+                    None,
+                );
+                let retry_cmd = build_pip_ocr_command(&venv_py, &clean_backend, None);
+                run_streaming_command(app, manager, RuntimeId::Ocr, "pip-ocr", retry_cmd)
+                    .map_err(|retry_err| format!("{first_err} (retry: {retry_err})"))
+            }
+            Err(err) => Err(err),
+        }
+    };
+
+    // Always restart the managed backend afterward (even if pip failed) unless closing.
+    if was_managed && !manager.is_shutting_down() {
+        emit_progress(
+            app,
+            RuntimeId::Ocr,
+            "restart-backend",
+            "Restarting managed backend...",
+            "system",
+            false,
+            None,
+        );
+        if let Err(restart_err) = backend_mgr.start_or_attach() {
+            emit_progress(
+                app,
+                RuntimeId::Ocr,
+                "restart-backend",
+                &format!("Backend restart warning: {restart_err}"),
+                "stderr",
+                false,
+                None,
+            );
+        }
+    }
+
+    install_result
+}
+
+// --- Allowlisted Open Folder ---
+
+fn is_not_reparse_dir(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        return false;
+    }
+    true
+}
+
+/// Strictly validates that `candidate` is an existing regular (non-symlink/non-reparse)
+/// local directory, rejecting UNC paths and control/NUL characters.
+pub(crate) fn validate_existing_folder(candidate: &Path) -> Result<PathBuf, String> {
+    if !candidate.exists() {
+        return Err("Target runtime folder does not exist yet.".to_owned());
+    }
+    if !is_not_reparse_dir(candidate) {
+        return Err("Refused to open symlink, junction, or non-directory path.".to_owned());
+    }
+    let canon = candidate
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve runtime folder: {e}"))?;
+    let clean = strip_windows_verbatim_prefix(canon);
+    let as_str = clean
+        .to_str()
+        .ok_or_else(|| "Runtime folder path contains invalid UTF-8.".to_owned())?;
+    if as_str.starts_with(r"\\") || as_str.chars().any(|c| c.is_control() || c == '\0') {
+        return Err("Refused unsafe UNC or control-character folder path.".to_owned());
+    }
+    Ok(clean)
+}
+
+fn first_valid_folder_under(
+    candidates: &[PathBuf],
+    base_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let canon_base = match base_dir {
+        Some(b) => Some(validate_existing_folder(b)?),
+        None => None,
+    };
+    for candidate in candidates {
+        if let Ok(valid) = validate_existing_folder(candidate) {
+            // Check every relative segment inside base_dir for symlinks/junctions.
+            if let Some(base) = canon_base.as_deref() {
+                if !valid.starts_with(base) {
+                    continue;
+                }
+                if let Ok(rel) = candidate.strip_prefix(base) {
+                    let mut cur = base.to_path_buf();
+                    let mut safe = true;
+                    for comp in rel.components() {
+                        cur.push(comp);
+                        if !is_not_reparse_dir(&cur) {
+                            safe = false;
+                            break;
+                        }
+                    }
+                    if !safe {
+                        continue;
+                    }
+                }
+            }
+            return Ok(valid);
+        }
+    }
+    Err("No installed folder was found for this runtime.".to_owned())
+}
+
+/// Maps a strictly allowlisted `RuntimeId` enum variant to its local directory on disk.
+/// Never accepts arbitrary filesystem paths from the WebView.
+pub fn resolve_runtime_folder_for_id(id: RuntimeId) -> Result<PathBuf, String> {
+    let backend_dir = locate_backend_dir().ok();
+    let app_root = backend_dir.as_deref().map(resolve_app_root);
+    let local_app_data = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let user_profile = env::var_os("USERPROFILE").map(PathBuf::from);
+
+    match id {
+        RuntimeId::Python => {
+            let mut candidates = Vec::new();
+            if let Some((py_exe, _, _)) = find_supported_python() {
+                if let Some(parent) = py_exe.parent() {
+                    candidates.push(parent.to_path_buf());
+                }
+            }
+            if let Some(dir) = backend_dir.as_deref() {
+                candidates.push(dir.join(".venv").join("Scripts"));
+                candidates.push(dir.to_path_buf());
+            }
+            first_valid_folder_under(&candidates, None)
+        }
+        RuntimeId::BackendVenv => {
+            let dir = backend_dir
+                .as_deref()
+                .ok_or_else(|| "Backend directory not found.".to_owned())?;
+            let candidates = [dir.join(".venv"), dir.to_path_buf()];
+            first_valid_folder_under(&candidates, Some(dir))
+        }
+        RuntimeId::Pytorch => {
+            let dir = backend_dir
+                .as_deref()
+                .ok_or_else(|| "Backend directory not found.".to_owned())?;
+            let sp = dir.join(".venv").join("Lib").join("site-packages");
+            let candidates = [sp.join("torch"), sp, dir.join(".venv"), dir.to_path_buf()];
+            first_valid_folder_under(&candidates, Some(dir))
+        }
+        RuntimeId::YoloModel => {
+            let root = app_root
+                .as_deref()
+                .ok_or_else(|| "Application root directory not found.".to_owned())?;
+            let candidates = [root.join("models"), root.to_path_buf()];
+            first_valid_folder_under(&candidates, Some(root))
+        }
+        RuntimeId::Ollama => {
+            let mut candidates = Vec::new();
+            if let Some(exe) = resolve_ollama_executable() {
+                if let Some(parent) = exe.parent() {
+                    candidates.push(parent.to_path_buf());
+                }
+            }
+            if let Some(lad) = local_app_data.as_deref() {
+                candidates.push(lad.join("Programs").join("Ollama"));
+            }
+            if let Some(up) = user_profile.as_deref() {
+                candidates.push(up.join(".ollama"));
+            }
+            first_valid_folder_under(&candidates, None)
+        }
+        RuntimeId::QwenModel => {
+            let mut candidates = Vec::new();
+            if let Some(env_models) = env::var_os("OLLAMA_MODELS") {
+                candidates.push(PathBuf::from(env_models));
+            }
+            if let Some(up) = user_profile.as_deref() {
+                candidates.push(up.join(".ollama").join("models"));
+                candidates.push(up.join(".ollama"));
+            }
+            first_valid_folder_under(&candidates, None)
+        }
+        RuntimeId::Ffprobe => {
+            let mut candidates = Vec::new();
+            if let Some(exe) = resolve_ffprobe_executable() {
+                if let Some(parent) = exe.parent() {
+                    candidates.push(parent.to_path_buf());
+                }
+            }
+            first_valid_folder_under(&candidates, None)
+        }
+        RuntimeId::Ocr => {
+            let dir = backend_dir
+                .as_deref()
+                .ok_or_else(|| "Backend directory not found.".to_owned())?;
+            let sp = dir.join(".venv").join("Lib").join("site-packages");
+            let candidates = [
+                sp.join("rapidocr"),
+                sp,
+                dir.join(".venv"),
+                dir.to_path_buf(),
+            ];
+            first_valid_folder_under(&candidates, Some(dir))
+        }
+    }
+}
+
+/// Opens the allowlisted local runtime folder directly in Windows Explorer (no shell).
+pub fn open_runtime_folder(id: RuntimeId, limiter: &ExternalOpenLimiter) -> Result<(), String> {
+    if !limiter.allow_now() {
+        return Err("Please wait a moment before opening another folder.".to_owned());
+    }
+    let dir_path = resolve_runtime_folder_for_id(id)?;
+
+    #[cfg(windows)]
+    {
+        // Prefer canonical fixed SystemRoot path instead of trusting mutable env vars.
+        let canonical_explorer = PathBuf::from(r"C:\Windows\explorer.exe");
+        let explorer_exe = if canonical_explorer.is_file() {
+            canonical_explorer
+        } else {
+            return Err(
+                "Windows Explorer (C:\\Windows\\explorer.exe) could not be found.".to_owned(),
+            );
+        };
+        Command::new(explorer_exe)
+            .arg(&dir_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to open runtime folder: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = dir_path;
+        Err("Open folder is implemented for Windows targets.".to_owned())
+    }
 }
 
 fn install_backend_venv(app: &AppHandle, manager: &RuntimeManager) -> Result<(), String> {
@@ -2427,5 +2863,59 @@ mod tests {
         );
         let missing = r#"{"rapidocr":null,"onnxruntime":"1.21.0","ok":false}"#;
         assert_eq!(parse_ocr_probe_output(missing), None);
+    }
+
+    #[test]
+    fn validates_opencv_constraints_formatting_and_version_safety() {
+        assert_eq!(
+            format_opencv_constraints_content("4.11.0.86"),
+            Some("opencv-python==4.11.0.86\n".to_owned())
+        );
+        assert_eq!(
+            format_opencv_constraints_content("4.12.0+cu12"),
+            Some("opencv-python==4.12.0+cu12\n".to_owned())
+        );
+        assert_eq!(format_opencv_constraints_content("4.11.0\nfoo==1"), None);
+        assert_eq!(format_opencv_constraints_content("4.11.0; whoami"), None);
+        assert_eq!(format_opencv_constraints_content(""), None);
+
+        let tmp = TempConstraintsFile::write_opencv_pin("4.11.0.86").expect("write pin");
+        let path = tmp.path.clone();
+        assert!(path.is_file());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "opencv-python==4.11.0.86\n"
+        );
+        drop(tmp);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn validates_existing_folder_and_rejects_files_or_missing() {
+        let unique = env::temp_dir().join(format!(
+            "fai_folder_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&unique).unwrap();
+        let file_path = unique.join("file.txt");
+        fs::write(&file_path, "x").unwrap();
+
+        assert!(validate_existing_folder(&unique).is_ok());
+        assert!(validate_existing_folder(&file_path).is_err());
+        assert!(validate_existing_folder(&unique.join("missing")).is_err());
+
+        let _ = fs::remove_dir_all(&unique);
+    }
+
+    #[test]
+    fn resolves_allowlisted_runtime_folders_in_workspace() {
+        // At minimum, backend/ and models/ resolve cleanly in the local dev workspace.
+        assert!(resolve_runtime_folder_for_id(RuntimeId::BackendVenv).is_ok());
+        assert!(resolve_runtime_folder_for_id(RuntimeId::YoloModel).is_ok());
+        assert!(resolve_runtime_folder_for_id(RuntimeId::Ocr).is_ok());
     }
 }

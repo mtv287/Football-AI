@@ -282,6 +282,7 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
               <MatchLinkPanel
                 jobId={jobId}
                 initialLink={link}
+                videoName={summary.video_name}
                 onUpdated={(next) => {
                   setLink(next);
                   void loadJobCore(true);

@@ -24,6 +24,7 @@ import { LineupOcrModal } from "@/components/cv/LineupOcrModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { SectionHelp } from "@/components/ui/SectionHelp";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { CreateJobModal } from "@/components/videos/CreateJobModal";
 import { VideoUploadDropzone } from "@/components/videos/VideoUploadDropzone";
@@ -115,9 +116,12 @@ export default function VideosLabPage() {
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
         <div>
           <span className="tpr-kicker">{t.nav.videos}</span>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
-            {t.videos.title}
-          </h1>
+          <div className="mt-1.5 flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
+              {t.videos.title}
+            </h1>
+            <SectionHelp section="videos" />
+          </div>
           <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.videos.subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -12,9 +12,11 @@ import {
   Film,
   LayoutDashboard,
   Menu,
+  Minus,
   Play,
   Radio,
   Shield,
+  Square,
   Trophy,
   Users,
   Wrench,
@@ -22,6 +24,14 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { RuntimesProvider, useRuntimes } from "@/lib/runtimes-context";
+import {
+  closeDesktopWindow,
+  isDesktopWindowMaximized,
+  isTauriDesktop,
+  listenDesktopWindowResized,
+  minimizeDesktopWindow,
+  toggleMaximizeDesktopWindow,
+} from "@/lib/tauri";
 import { UpdateProvider, useOptionalUpdateContext } from "@/lib/update-context";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { TelemetryStrip } from "./TelemetryStrip";
@@ -38,11 +48,42 @@ function AppShellInner({ children }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const [desktopWindowMode, setDesktopWindowMode] = useState(false);
+  const [windowMaximized, setWindowMaximized] = useState(false);
   const quickMenuRef = useRef<HTMLDivElement | null>(null);
   const { t } = useI18n();
   const updateCtx = useOptionalUpdateContext();
   const { report } = useRuntimes();
   const appVersion = process.env.NEXT_PUBLIC_APP_VERSION;
+
+  useEffect(() => {
+    const isDesktop = isTauriDesktop();
+    setDesktopWindowMode(isDesktop);
+    if (!isDesktop) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void isDesktopWindowMaximized()
+      .then((max) => {
+        if (active) setWindowMaximized(max);
+      })
+      .catch(() => {});
+    void listenDesktopWindowResized(() => {
+      void isDesktopWindowMaximized()
+        .then((max) => {
+          if (active) setWindowMaximized(max);
+        })
+        .catch(() => {});
+    })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const updateAvailable = updateCtx?.result?.status === "update_available";
   const missingRuntimes = Boolean(report && !report.all_required_ready);
@@ -108,9 +149,15 @@ function AppShellInner({ children }: AppShellProps) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Top Floating Pill Navigation Bar */}
-      <header className="ns-header-band sticky top-0 z-30 px-4 py-3 sm:px-6 lg:px-8">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3">
+      {/* Unified Frameless Night-Stadium Header & Navigation Bar */}
+      <header
+        data-tauri-drag-region
+        className="ns-header-band sticky top-0 z-30 select-none px-4 py-2.5 sm:px-5 lg:px-6"
+      >
+        <div
+          data-tauri-drag-region
+          className="mx-auto flex max-w-[1440px] items-center justify-between gap-2.5"
+        >
           {/* Left: Brand + Mobile Menu */}
           <div className="flex min-w-0 items-center gap-2.5">
             <button
@@ -122,7 +169,7 @@ function AppShellInner({ children }: AppShellProps) {
             >
               <Menu className="h-4 w-4" aria-hidden="true" />
             </button>
-            <Link href="/" className="flex items-center gap-2.5">
+            <Link href="/" className="flex items-center gap-2">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-400/35 bg-gradient-to-br from-emerald-500/25 to-[#0e1722] text-[#f5b942]">
                 <Shield className="h-4 w-4" aria-hidden="true" />
               </div>
@@ -132,7 +179,7 @@ function AppShellInner({ children }: AppShellProps) {
             </Link>
           </div>
 
-          {/* Center: Floating Pill Nav Dock */}
+          {/* Center: Compact Floating Pill Nav Dock */}
           <nav
             aria-label="Primary"
             className="ns-pill-dock hidden items-center gap-0.5 p-1 lg:flex"
@@ -145,7 +192,7 @@ function AppShellInner({ children }: AppShellProps) {
                   key={item.href}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
                     active
                       ? "bg-[#f1f5f9] font-semibold text-[#081018]"
                       : "text-[#d1dce8] hover:bg-white/[0.08] hover:text-white"
@@ -165,18 +212,52 @@ function AppShellInner({ children }: AppShellProps) {
             })}
           </nav>
 
-          {/* Right: Language Switcher + External GitHub Pill */}
+          {/* Right: Language Switcher + External GitHub Pill + Frameless Window Controls */}
           <div className="flex shrink-0 items-center gap-2">
             <LanguageSwitcher />
             <a
               href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden items-center gap-1 rounded-full border border-[#1e2e40] bg-[#070e15] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#2c435c] hover:bg-[#142030] sm:inline-flex"
+              className="hidden items-center gap-1 rounded-full border border-[#1e2e40] bg-[#070e15] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:border-[#2c435c] hover:bg-[#142030] sm:inline-flex"
             >
               <span>{t.nav.githubHub}</span>
               <ArrowUpRight className="h-3.5 w-3.5 text-[#9fb2c7]" aria-hidden="true" />
             </a>
+            {desktopWindowMode ? (
+              <div
+                data-testid="window-controls"
+                className="ml-1 flex items-center gap-0.5 border-l border-[#1e2e40] pl-2"
+              >
+                <button
+                  type="button"
+                  aria-label={t.nav.minimize}
+                  title={t.nav.minimize}
+                  onClick={() => void minimizeDesktopWindow()}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#9fb2c7] transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={windowMaximized ? t.nav.restore : t.nav.maximize}
+                  title={windowMaximized ? t.nav.restore : t.nav.maximize}
+                  onClick={() => void toggleMaximizeDesktopWindow()}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#9fb2c7] transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <Square className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={t.nav.closeWindow}
+                  title={t.nav.closeWindow}
+                  onClick={() => void closeDesktopWindow()}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#9fb2c7] transition-colors hover:bg-rose-500/85 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       </header>

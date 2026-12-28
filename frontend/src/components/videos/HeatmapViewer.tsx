@@ -92,8 +92,8 @@ export function HeatmapViewer({
   }, [jobId, scope]);
 
   const labelForScope = (s: HeatmapScope) => {
-    if (s === "team_0" && team0Label) return `Team 0 (${team0Label})`;
-    if (s === "team_1" && team1Label) return `Team 1 (${team1Label})`;
+    if (s === "team_0" && team0Label) return team0Label;
+    if (s === "team_1" && team1Label) return team1Label;
     return SCOPE_LABELS[s] ?? s;
   };
 

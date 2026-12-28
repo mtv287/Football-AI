@@ -21,6 +21,7 @@ vi.mock("@/lib/api", () => ({
   stopLiveSession: vi.fn(),
   fetchLiveFrameBlobUrl: vi.fn(),
   getLiveHeatmapJson: vi.fn(),
+  listMatches: vi.fn().mockResolvedValue({ items: [], pagination: { total: 0, limit: 150, offset: 0 } }),
 }));
 
 const SOURCES_FIXTURE: LiveSourcesResponse = {
@@ -181,6 +182,10 @@ describe("LiveStudioPage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.listMatches).mockResolvedValue({
+      items: [],
+      pagination: { total: 0, limit: 150, offset: 0 },
+    });
     resetLocaleForTests("en", true);
     vi.stubGlobal("URL", {
       ...URL,

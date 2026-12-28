@@ -323,6 +323,8 @@ def _build_quality(
     unknown_ratio: float,
     short_track_ratio: float,
     has_confirmed_mapping: bool,
+    team_0_label: str = "team_0",
+    team_1_label: str = "team_1",
     possession_estimated: bool = False,
     passes_estimated: bool = False,
     xg_estimated: bool = False,
@@ -330,7 +332,7 @@ def _build_quality(
     warnings = [
         "Coordinates are image_normalized (uncalibrated broadcast frame), not pitch meters.",
         "Heatmap PNGs are independently max-normalized per scope; do not compare PNG brightness "
-        "across team_0 and team_1.",
+        f"across {team_0_label} and {team_1_label}.",
     ]
     if ball_ratio < ball_min_ratio:
         warnings.append(
@@ -617,6 +619,8 @@ def compute_cv_tactical_summary(
         unknown_ratio=unknown_ratio,
         short_track_ratio=short_ratio,
         has_confirmed_mapping=has_mapping,
+        team_0_label=t0_name or "team_0",
+        team_1_label=t1_name or "team_1",
         possession_estimated=possession_est.get("status") == "estimated",
         passes_estimated=pass_est.get("status") == "estimated",
         xg_estimated=shots_xg.get("status") == "estimated",

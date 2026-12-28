@@ -21,13 +21,13 @@ describe("i18n store (EN / VI / JA)", () => {
     expect(getLocale()).toBe("vi");
     expect(window.localStorage.getItem("fai_locale")).toBe("vi");
     expect(document.documentElement.lang).toBe("vi");
-    expect(getMessages("vi").nav.commandCenter).toBe("Trung tâm Điều hành");
+    expect(getMessages("vi").nav.commandCenter).toBe("Trang chủ");
 
     setLocale("ja");
     expect(getLocale()).toBe("ja");
     expect(window.localStorage.getItem("fai_locale")).toBe("ja");
     expect(document.documentElement.lang).toBe("ja");
-    expect(getMessages("ja").nav.commandCenter).toBe("コマンドセンター");
+    expect(getMessages("ja").nav.commandCenter).toBe("ホーム");
   });
 
   it("hydrates saved locale from localStorage safely when unhydrated", () => {

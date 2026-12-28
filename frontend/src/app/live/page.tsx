@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ScanText } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { loadLivePrefs, saveLivePrefs } from "@/lib/preferences";
 import type { HeatmapScope, RoiPolygon } from "@/lib/types";
 import { useLiveSession } from "@/lib/use-live-session";
 import { LineupOcrModal } from "@/components/cv/LineupOcrModal";
@@ -11,12 +12,25 @@ import { LiveMetricsPanel } from "@/components/live/LiveMetricsPanel";
 import { LivePreviewViewport } from "@/components/live/LivePreviewViewport";
 import { LiveScoreboardCard } from "@/components/live/LiveScoreboardCard";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { SectionHelp } from "@/components/ui/SectionHelp";
 
 export default function LiveStudioPage() {
   const { t } = useI18n();
   const [heatmapScope, setHeatmapScope] = useState<HeatmapScope>("all_players");
   const [roiPolygon, setRoiPolygon] = useState<RoiPolygon | null>(null);
   const [ocrOpen, setOcrOpen] = useState(false);
+
+  useEffect(() => {
+    const saved = loadLivePrefs();
+    if (saved.roi_polygon !== undefined) {
+      setRoiPolygon(saved.roi_polygon);
+    }
+  }, []);
+
+  const handleRoiChange = (next: RoiPolygon | null) => {
+    setRoiPolygon(next);
+    saveLivePrefs({ roi_polygon: next });
+  };
   const {
     sources,
     status,
@@ -32,14 +46,26 @@ export default function LiveStudioPage() {
     refreshStatus,
   } = useLiveSession(heatmapScope);
 
+  const team0Label =
+    status?.team_labels?.team_0 ??
+    status?.telemetry?.estimated.team_spatial.team_0.mapped_team_name ??
+    null;
+  const team1Label =
+    status?.team_labels?.team_1 ??
+    status?.telemetry?.estimated.team_spatial.team_1.mapped_team_name ??
+    null;
+
   return (
     <div className="space-y-6">
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
         <div>
           <span className="tpr-kicker">{t.nav.live}</span>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
-            {t.live.title}
-          </h1>
+          <div className="mt-1.5 flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
+              {t.live.title}
+            </h1>
+            <SectionHelp section="live" />
+          </div>
           <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.live.subtitle}</p>
         </div>
         <button
@@ -85,7 +111,7 @@ export default function LiveStudioPage() {
             frameUrl={frameUrl}
             transport={transport}
             roiPolygon={roiPolygon}
-            onRoiChange={setRoiPolygon}
+            onRoiChange={handleRoiChange}
           />
         </div>
       </div>
@@ -94,6 +120,8 @@ export default function LiveStudioPage() {
         scoreboard={status?.scoreboard}
         liveProbabilities={status?.live_probabilities}
         shotsXg={status?.telemetry?.shots_xg}
+        team0Label={team0Label}
+        team1Label={team1Label}
         onUpdated={refreshStatus}
       />
 
@@ -105,6 +133,8 @@ export default function LiveStudioPage() {
           onSelectHeatmapScope={setHeatmapScope}
           heatmap={heatmap}
           heatmapPending={heatmapPending}
+          team0Label={team0Label}
+          team1Label={team1Label}
         />
       ) : null}
       {ocrOpen ? (

@@ -331,6 +331,37 @@ impl BackendManager {
         Ok(self.status_snapshot())
     }
 
+    /// Stops a managed FastAPI backend temporarily (e.g., to release locked DLLs like `cv2.pyd`
+    /// during pip installs) and resets state to `Idle` so `start_or_attach()` can restart it.
+    /// Returns `true` if a managed backend was stopped; leaves attached/external backends untouched.
+    pub fn stop_managed_for_maintenance(&self) -> bool {
+        let managed = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !matches!(*guard, BackendState::Managed { .. }) {
+                return false;
+            }
+            let prev = std::mem::replace(&mut *guard, BackendState::Stopping);
+            match prev {
+                BackendState::Managed { proc, .. } => Some(proc),
+                _ => None,
+            }
+        };
+
+        if let Some(mut proc) = managed {
+            terminate_managed_child(&mut proc);
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = BackendState::Idle;
+            return true;
+        }
+        false
+    }
+
     /// Gracefully stops the managed FastAPI backend (if owned); leaves attached backends and
     /// external Ollama completely untouched. Idempotent.
     pub fn shutdown(&self) {
@@ -1050,5 +1081,13 @@ mod tests {
         assert!(validate_backend_dir(&found).is_err());
 
         let _ = std::fs::remove_dir_all(&unique);
+    }
+
+    #[test]
+    fn stop_managed_for_maintenance_is_noop_when_idle_and_keeps_idle_state() {
+        let mgr = BackendManager::new("127.0.0.1", 8000);
+        assert_eq!(mgr.status_snapshot().mode, "starting");
+        assert!(!mgr.stop_managed_for_maintenance());
+        assert_eq!(mgr.status_snapshot().mode, "starting");
     }
 }

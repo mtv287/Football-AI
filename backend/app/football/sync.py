@@ -9,6 +9,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from pydantic import SecretStr
+
 from app.config import Settings
 from app.football.collectors import (
     FootballCollector,
@@ -71,6 +73,9 @@ class FootballSyncManager:
     ) -> None:
         self._repo = repo
         self._collectors = dict(collectors)
+        self._retired_collectors: list[FootballCollector] = []
+        self._retired_secrets: set[str] = set()
+        self._retire_tasks: set[asyncio.Task[None]] = set()
         self._limiter = limiter
         self._settings = settings
         self._on_sync_complete = on_sync_complete
@@ -97,6 +102,63 @@ class FootballSyncManager:
 
     def get_collector(self, source_name: str) -> FootballCollector | None:
         return self._collectors.get(source_name)
+
+    def _rebuild_secrets(self) -> None:
+        active = self._extract_secrets(self._settings)
+        self._secrets = tuple(dict.fromkeys((*active, *self._retired_secrets)))
+
+    async def _drain_retired_collectors(self) -> None:
+        if not self._retired_collectors or self._inflight > 0:
+            return
+        to_close = list(self._retired_collectors)
+        self._retired_collectors.clear()
+        await asyncio.gather(*(c.aclose() for c in to_close), return_exceptions=True)
+        self._retired_secrets.clear()
+        self._rebuild_secrets()
+
+    async def reload_api_keys(
+        self,
+        *,
+        football_data_api_key: SecretStr | None,
+        thesportsdb_api_key: SecretStr,
+    ) -> None:
+        """Hot-reload key-backed collectors without restarting FastAPI or dropping active syncs."""
+        if self._shutting_down:
+            return
+        timeout = self._settings.football_http_timeout_s
+        cap = self._settings.football_http_max_bytes
+        new_fd = FootballDataOrgCollector(
+            api_key=football_data_api_key, timeout_s=timeout, max_bytes=cap
+        )
+        try:
+            new_tsdb = TheSportsDBCollector(
+                api_key=thesportsdb_api_key, timeout_s=timeout, max_bytes=cap
+            )
+        except BaseException:
+            await new_fd.aclose()
+            raise
+
+        old_secrets = self._extract_secrets(self._settings)
+        old_fd = self._collectors.get("football_data_org")
+        old_tsdb = self._collectors.get("thesportsdb")
+        self._collectors["football_data_org"] = new_fd
+        self._collectors["thesportsdb"] = new_tsdb
+        self._settings = self._settings.model_copy(
+            update={
+                "football_data_api_key": football_data_api_key,
+                "thesportsdb_api_key": thesportsdb_api_key,
+            }
+        )
+
+        to_retire = [c for c in (old_fd, old_tsdb) if c is not None]
+        if self._inflight == 0:
+            await asyncio.gather(*(c.aclose() for c in to_retire), return_exceptions=True)
+            self._rebuild_secrets()
+        else:
+            # Retain rotated-out secrets for scrubbing until all in-flight syncs finish.
+            self._retired_secrets.update(old_secrets)
+            self._retired_collectors.extend(to_retire)
+            self._rebuild_secrets()
 
     async def submit(
         self, source_name: str, params: dict[str, Any] | None = None
@@ -215,6 +277,10 @@ class FootballSyncManager:
             )
         finally:
             self._inflight -= 1
+            if self._inflight == 0 and self._retired_collectors and not self._shutting_down:
+                drain_task = asyncio.create_task(self._drain_retired_collectors())
+                self._retire_tasks.add(drain_task)
+                drain_task.add_done_callback(self._retire_tasks.discard)
 
     async def _mark_cancelled(self, run_id: str) -> None:
         await asyncio.to_thread(
@@ -292,10 +358,15 @@ class FootballSyncManager:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self._retire_tasks:
+            await asyncio.gather(*list(self._retire_tasks), return_exceptions=True)
+        all_to_close = [*self._collectors.values(), *self._retired_collectors]
+        self._retired_collectors.clear()
+        self._retired_secrets.clear()
         results = await asyncio.gather(
-            *(collector.aclose() for collector in self._collectors.values()),
+            *(collector.aclose() for collector in all_to_close),
             return_exceptions=True,
         )
-        for name, res in zip(self._collectors, results, strict=True):
+        for idx, res in enumerate(results):
             if isinstance(res, Exception):
-                logger.warning("Failed to close collector '%s': %s", name, type(res).__name__)
+                logger.warning("Failed to close collector #%d: %s", idx, type(res).__name__)

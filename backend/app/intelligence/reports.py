@@ -385,6 +385,30 @@ class MatchReportService:
                     ),
                 }
             )
+            poss_est = cest.get("possession_estimate") or {}
+            pass_est = cest.get("pass_estimate") or {}
+            if poss_est.get("status") == "estimated" or pass_est.get("status") == "estimated":
+                parts: list[str] = []
+                if poss_est.get("status") == "estimated":
+                    parts.append(
+                        f"possession {t0_lbl} {poss_est['team_0_pct']}% / "
+                        f"{t1_lbl} {poss_est['team_1_pct']}%"
+                    )
+                if pass_est.get("status") == "estimated":
+                    parts.append(
+                        f"passes {t0_lbl} {pass_est['team_0_passes']} / "
+                        f"{t1_lbl} {pass_est['team_1_passes']}"
+                    )
+                key_facts.append(
+                    {
+                        "id": f"F{len(key_facts) + 1}",
+                        "tag": "estimated",
+                        "text": sanitize_rag_text(
+                            f"Quality-gated CV estimates: {'; '.join(parts)}.",
+                            max_len=320,
+                        ),
+                    }
+                )
             citations.append(
                 {
                     "id": f"E{len(citations) + 1}",

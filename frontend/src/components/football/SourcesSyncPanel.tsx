@@ -4,11 +4,13 @@ import { useState } from "react";
 import { CloudDownload, Database, KeyRound, RefreshCw } from "lucide-react";
 import { rebuildRagIndex, triggerSync } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import type {
   IndexRebuildSummary,
   SourceMetadataResponse,
   SyncRunResponse,
 } from "@/lib/types";
+import { ApiKeysCard } from "@/components/system/ApiKeysCard";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
@@ -18,11 +20,101 @@ interface SourcesSyncPanelProps {
   onSynced: () => void;
 }
 
+interface PresetOption {
+  id: string;
+  label: string;
+  params: Record<string, string>;
+}
+
+const COLLECTOR_PRESETS: Record<string, readonly PresetOption[]> = {
+  football_data_org: [
+    { id: "PL", label: "PL — Premier League", params: { competition_code: "PL" } },
+    { id: "CL", label: "CL — UEFA Champions League", params: { competition_code: "CL" } },
+    { id: "WC", label: "WC — FIFA World Cup", params: { competition_code: "WC" } },
+    { id: "EC", label: "EC — UEFA Euro", params: { competition_code: "EC" } },
+    { id: "PD", label: "PD — La Liga", params: { competition_code: "PD" } },
+    { id: "BL1", label: "BL1 — Bundesliga", params: { competition_code: "BL1" } },
+    { id: "SA", label: "SA — Serie A", params: { competition_code: "SA" } },
+    { id: "FL1", label: "FL1 — Ligue 1", params: { competition_code: "FL1" } },
+    { id: "DED", label: "DED — Eredivisie", params: { competition_code: "DED" } },
+    { id: "PPL", label: "PPL — Primeira Liga", params: { competition_code: "PPL" } },
+    { id: "ELC", label: "ELC — Championship", params: { competition_code: "ELC" } },
+    { id: "BSA", label: "BSA — Brasileirão Série A", params: { competition_code: "BSA" } },
+  ],
+  thesportsdb: [
+    { id: "4328", label: "4328 — Premier League", params: { league_id: "4328", season: "2024-2025" } },
+    { id: "4429", label: "4429 — FIFA World Cup", params: { league_id: "4429", season: "2022" } },
+    { id: "4502", label: "4502 — UEFA Euro", params: { league_id: "4502", season: "2024" } },
+    { id: "4335", label: "4335 — La Liga", params: { league_id: "4335", season: "2024-2025" } },
+    { id: "4331", label: "4331 — Bundesliga", params: { league_id: "4331", season: "2024-2025" } },
+    { id: "4332", label: "4332 — Serie A", params: { league_id: "4332", season: "2024-2025" } },
+    { id: "4334", label: "4334 — Ligue 1", params: { league_id: "4334", season: "2024-2025" } },
+    { id: "4480", label: "4480 — Champions League", params: { league_id: "4480", season: "2024-2025" } },
+  ],
+  openfootball: [
+    { id: "en.1", label: "en.1 — Premier League", params: { league_code: "en.1" } },
+    { id: "en.2", label: "en.2 — Championship", params: { league_code: "en.2" } },
+    { id: "es.1", label: "es.1 — La Liga", params: { league_code: "es.1" } },
+    { id: "de.1", label: "de.1 — Bundesliga", params: { league_code: "de.1" } },
+    { id: "it.1", label: "it.1 — Serie A", params: { league_code: "it.1" } },
+    { id: "fr.1", label: "fr.1 — Ligue 1", params: { league_code: "fr.1" } },
+    { id: "pt.1", label: "pt.1 — Primeira Liga", params: { league_code: "pt.1" } },
+    { id: "nl.1", label: "nl.1 — Eredivisie", params: { league_code: "nl.1" } },
+  ],
+  statsbomb: [
+    {
+      id: "9/281",
+      label: "9 / 281 — Bundesliga 2023-24",
+      params: { competition_id: "9", season_id: "281" },
+    },
+    {
+      id: "55/282",
+      label: "55 / 282 — UEFA Euro 2024",
+      params: { competition_id: "55", season_id: "282" },
+    },
+    {
+      id: "223/282",
+      label: "223 / 282 — Copa América 2024",
+      params: { competition_id: "223", season_id: "282" },
+    },
+    {
+      id: "43/106",
+      label: "43 / 106 — FIFA World Cup 2022",
+      params: { competition_id: "43", season_id: "106" },
+    },
+    {
+      id: "11/90",
+      label: "11 / 90 — La Liga 2020-21",
+      params: { competition_id: "11", season_id: "90" },
+    },
+    {
+      id: "2/27",
+      label: "2 / 27 — Premier League 2015-16",
+      params: { competition_id: "2", season_id: "27" },
+    },
+    {
+      id: "16/4",
+      label: "16 / 4 — Champions League 2018-19",
+      params: { competition_id: "16", season_id: "4" },
+    },
+  ],
+};
+
+function findPrimaryDatalistKey(sourceName: string): string | null {
+  if (sourceName === "football_data_org") return "competition_code";
+  if (sourceName === "thesportsdb") return "league_id";
+  if (sourceName === "openfootball") return "league_code";
+  if (sourceName === "statsbomb") return "competition_id";
+  return null;
+}
+
 export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelProps) {
+  const { t } = useI18n();
   const [paramDrafts, setParamDrafts] = useState<Record<string, Record<string, string>>>({});
   const [busySources, setBusySources] = useState<ReadonlySet<string>>(new Set());
   const [rebuilding, setRebuilding] = useState(false);
   const [rebuildSummary, setRebuildSummary] = useState<IndexRebuildSummary | null>(null);
+  const [keysOpen, setKeysOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const getParamValue = (source: SourceMetadataResponse, key: string): string => {
@@ -38,6 +130,16 @@ export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelPr
       [sourceName]: {
         ...(prev[sourceName] ?? {}),
         [key]: value,
+      },
+    }));
+  };
+
+  const applyPreset = (sourceName: string, preset: PresetOption) => {
+    setParamDrafts((prev) => ({
+      ...prev,
+      [sourceName]: {
+        ...(prev[sourceName] ?? {}),
+        ...preset.params,
       },
     }));
   };
@@ -99,18 +201,35 @@ export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelPr
             Keyless open football feeds plus optional API-key source.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={rebuilding}
-          onClick={() => void handleRebuild()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-50"
-        >
-          <Database
-            className={`h-3.5 w-3.5 text-emerald-400 ${rebuilding ? "animate-pulse motion-reduce:animate-none" : ""}`}
-          />
-          {rebuilding ? "Indexing..." : "Rebuild RAG Index"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={keysOpen}
+            onClick={() => setKeysOpen((prev) => !prev)}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+              keysOpen
+                ? "border-[#f5b942]/50 bg-[#f5b942]/12 text-[#f5b942]"
+                : "border-[#232b36] bg-[#161b22] text-slate-100 hover:border-[#303b4a] hover:bg-[#1d242e]"
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+            {t.apiKeys.buttonLabel}
+          </button>
+          <button
+            type="button"
+            disabled={rebuilding}
+            onClick={() => void handleRebuild()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3.5 py-1.5 text-xs font-medium text-slate-100 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-50"
+          >
+            <Database
+              className={`h-3.5 w-3.5 text-emerald-400 ${rebuilding ? "animate-pulse motion-reduce:animate-none" : ""}`}
+            />
+            {rebuilding ? "Indexing..." : "Rebuild RAG Index"}
+          </button>
+        </div>
       </div>
+
+      {keysOpen ? <ApiKeysCard compact onChanged={onSynced} /> : null}
 
       {error ? <ErrorBanner title="Data Sync Error" message={error} /> : null}
       {rebuildSummary ? (
@@ -125,6 +244,14 @@ export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelPr
         {sources.map((src) => {
           const paramEntries = Object.entries(src.default_params);
           const isBusy = busySources.has(src.name);
+          const presets = COLLECTOR_PRESETS[src.name] ?? [];
+          const primaryKey = findPrimaryDatalistKey(src.name);
+          const datalistId = `preset-list-${src.name}`;
+          const matchedPresetId =
+            presets.find((p) =>
+              Object.entries(p.params).every(([k, v]) => getParamValue(src, k) === v),
+            )?.id ?? "";
+
           return (
             <div
               key={src.name}
@@ -144,14 +271,46 @@ export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelPr
                       {src.requires_api_key ? "Key Configured" : "Keyless"}
                     </span>
                   ) : (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                    <button
+                      type="button"
+                      onClick={() => setKeysOpen(true)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 hover:bg-amber-400/20"
+                    >
                       <KeyRound className="h-3 w-3" />
                       API Key Needed
-                    </span>
+                    </button>
                   )}
                 </div>
 
                 <p className="text-[11px] text-[#788496]">Attribution: {src.attribution}</p>
+
+                {src.requires_api_key && !src.configured ? (
+                  <p className="rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                    Requires a free API key from football-data.org. Click <strong>API Keys</strong> above to paste &amp; save it.
+                  </p>
+                ) : null}
+
+                {presets.length > 0 ? (
+                  <label className="block space-y-1 text-[11px]">
+                    <span className="font-medium text-[#9fb2c7]">League / Competition Preset</span>
+                    <select
+                      aria-label={`${src.display_name} preset`}
+                      value={matchedPresetId}
+                      onChange={(e) => {
+                        const found = presets.find((p) => p.id === e.target.value);
+                        if (found) applyPreset(src.name, found);
+                      }}
+                      className="tpr-input w-full rounded-md px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="">Custom values...</option>
+                      {presets.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
 
                 {paramEntries.length > 0 ? (
                   <div className="grid gap-2.5 pt-1 sm:grid-cols-2">
@@ -160,6 +319,7 @@ export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelPr
                         <span className="font-mono text-[#9ca8b8]">{key}</span>
                         <input
                           type="text"
+                          list={key === primaryKey && presets.length > 0 ? datalistId : undefined}
                           value={getParamValue(src, key)}
                           onChange={(e) => setParamValue(src.name, key, e.target.value)}
                           className="tpr-input w-full rounded-md px-2.5 py-1.5 font-mono text-xs"
@@ -168,6 +328,16 @@ export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelPr
                     ))}
                   </div>
                 ) : null}
+
+                {presets.length > 0 && primaryKey ? (
+                  <datalist id={datalistId}>
+                    {presets.map((p) => (
+                      <option key={p.id} value={p.params[primaryKey] ?? p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </datalist>
+                ) : null}
               </div>
 
               <div className="flex items-center justify-end border-t border-[#232b36] pt-3.5">
@@ -175,7 +345,7 @@ export function SourcesSyncPanel({ sources, runs, onSynced }: SourcesSyncPanelPr
                   type="button"
                   disabled={!src.configured || isBusy}
                   onClick={() => void handleTrigger(src)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {isBusy ? (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />

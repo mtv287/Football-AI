@@ -1,22 +1,36 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Camera, Film, Globe, Lock, Monitor, Play, RefreshCw, Square } from "lucide-react";
+import { listMatches } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import {
+  loadLivePrefs,
+  saveLivePrefs,
+  type HomographyPresetOption,
+  type ScoreboardPresetOption,
+} from "@/lib/preferences";
 import type {
   LiveSourcesResponse,
   LiveSourceType,
   LiveStatusResponse,
+  MatchResponse,
   PitchCalibrationConfig,
   RoiPolygon,
   StartLiveRequest,
 } from "@/lib/types";
+import { SectionHelp } from "@/components/ui/SectionHelp";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import {
+  PreAnalysisMatchSetup,
+  type PreAnalysisMatchValue,
+} from "@/components/videos/PreAnalysisMatchSetup";
 
-const SCOREBOARD_ROI_PRESETS: Record<string, [number, number, number, number] | null> = {
+const SCOREBOARD_ROI_PRESETS: Record<ScoreboardPresetOption, [number, number, number, number] | null> = {
   off: null,
   top_left: [0.02, 0.02, 0.35, 0.14],
-  top_center: [0.30, 0.02, 0.70, 0.14],
+  top_center: [0.3, 0.02, 0.7, 0.14],
   bottom_center: [0.25, 0.84, 0.75, 0.98],
 };
 
@@ -28,7 +42,6 @@ const HOMOGRAPHY_PRESETS: Array<PitchCalibrationConfig["preset"]> = [
   "penalty_box_right",
   "futsal_40x20",
 ];
-import { StatusBadge } from "@/components/ui/StatusBadge";
 
 const FPS_OPTIONS = [1, 2, 3, 5, 10, 15, 20, 30] as const;
 const IMGSZ_OPTIONS = [320, 480, 640, 768, 960, 1280] as const;
@@ -61,32 +74,67 @@ export function LiveControlPanel({
   onRefreshSources,
 }: LiveControlPanelProps) {
   const { t } = useI18n();
+  const initialPrefs = useRef(loadLivePrefs()).current;
+
   const [sourceType, setSourceType] = useState<LiveSourceType>("file_replay");
   const [selectedVideoId, setSelectedVideoId] = useState<string>("");
   const [deviceIndex, setDeviceIndex] = useState<number>(0);
   const [windowHwnd, setWindowHwnd] = useState<number>(0);
   const [streamUrl, setStreamUrl] = useState<string>("");
   const [loop, setLoop] = useState<boolean>(true);
-  const [sampleFps, setSampleFps] = useState<number>(5);
-  const [imgsz, setImgsz] = useState<number>(640);
-  const [windowS, setWindowS] = useState<number>(60);
-  const [modelName, setModelName] = useState<string>("");
-  const [scoreboardPreset, setScoreboardPreset] = useState<string>("off");
-  const [matchDurationMin, setMatchDurationMin] = useState<number>(90);
-  const [homographyPreset, setHomographyPreset] = useState<string>("off");
-  const [overlay, setOverlay] = useState<boolean>(true);
-  const [unloadOllama, setUnloadOllama] = useState<boolean>(true);
+  const [sampleFps, setSampleFps] = useState<number>(initialPrefs.sample_fps ?? 5);
+  const [imgsz, setImgsz] = useState<number>(initialPrefs.imgsz ?? 640);
+  const [windowS, setWindowS] = useState<number>(initialPrefs.window_s ?? 60);
+  const [modelName, setModelName] = useState<string>(initialPrefs.model_name ?? "");
+  const [scoreboardPreset, setScoreboardPreset] = useState<ScoreboardPresetOption>(
+    initialPrefs.scoreboard_preset ?? "off",
+  );
+  const [matchDurationMin, setMatchDurationMin] = useState<40 | 90>(
+    initialPrefs.match_duration_min ?? 90,
+  );
+  const [homographyPreset, setHomographyPreset] = useState<HomographyPresetOption>(
+    initialPrefs.homography_preset ?? "off",
+  );
+  const [overlay, setOverlay] = useState<boolean>(initialPrefs.overlay ?? true);
+  const [unloadOllama, setUnloadOllama] = useState<boolean>(initialPrefs.unload_ollama ?? true);
+  const [matches, setMatches] = useState<MatchResponse[]>([]);
+  const [matchSetup, setMatchSetup] = useState<PreAnalysisMatchValue>({
+    matchId: "",
+    team0Side: "",
+    team1Side: "",
+  });
   const defaultsHydratedRef = useRef(false);
 
-  // Hydrate backend-configured defaults once when sources catalog loads
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void listMatches({ limit: 150 }, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setMatches(res.items);
+      })
+      .catch(() => {
+        // Non-fatal: users can still run unlinked live sessions.
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  // Hydrate backend-configured defaults once for any fields NOT already saved in localStorage.
   useEffect(() => {
     if (!sources || defaultsHydratedRef.current) return;
     defaultsHydratedRef.current = true;
-    setSampleFps(sources.defaults.sample_fps);
-    setImgsz(sources.defaults.imgsz);
-    setWindowS(sources.defaults.window_s);
-    setUnloadOllama(sources.defaults.unload_ollama);
-    if (sources.defaults.model_name) {
+    const saved = loadLivePrefs();
+    if (saved.sample_fps === undefined) setSampleFps(sources.defaults.sample_fps);
+    if (saved.imgsz === undefined) setImgsz(sources.defaults.imgsz);
+    if (saved.window_s === undefined) setWindowS(sources.defaults.window_s);
+    if (saved.unload_ollama === undefined) setUnloadOllama(sources.defaults.unload_ollama);
+    if (sources.models && sources.models.length > 0) {
+      const hasSavedModel =
+        saved.model_name && sources.models.some((m) => m.filename === saved.model_name);
+      if (!hasSavedModel && sources.defaults.model_name) {
+        setModelName(sources.defaults.model_name);
+      } else if (hasSavedModel && saved.model_name) {
+        setModelName(saved.model_name);
+      }
+    } else if (sources.defaults.model_name && !saved.model_name) {
       setModelName(sources.defaults.model_name);
     }
     if (!sources.demo.available && sources.uploaded_videos.length > 0) {
@@ -95,11 +143,46 @@ export function LiveControlPanel({
     }
   }, [sources]);
 
+  // Persist user-tuned Live Studio controls.
+  useEffect(() => {
+    saveLivePrefs({
+      ...(modelName ? { model_name: modelName } : {}),
+      sample_fps: sampleFps,
+      imgsz,
+      window_s: windowS,
+      overlay,
+      unload_ollama: unloadOllama,
+      scoreboard_preset: scoreboardPreset,
+      match_duration_min: matchDurationMin,
+      homography_preset: homographyPreset,
+    });
+  }, [
+    modelName,
+    sampleFps,
+    imgsz,
+    windowS,
+    overlay,
+    unloadOllama,
+    scoreboardPreset,
+    matchDurationMin,
+    homographyPreset,
+  ]);
+
   const selectedReplayVideo =
     selectedVideoId !== ""
       ? (sources?.uploaded_videos.find((v) => v.id === selectedVideoId) ?? null)
       : null;
   const selectedReplayMissing = selectedReplayVideo?.file_status === "missing";
+
+  const activeSourceTitle = useMemo(() => {
+    if (sourceType === "file_replay") {
+      return selectedReplayVideo?.original_name ?? sources?.demo.filename ?? null;
+    }
+    if (sourceType === "screen" && windowHwnd > 0) {
+      return sources?.screen?.windows.find((w) => w.hwnd === windowHwnd)?.title ?? null;
+    }
+    return null;
+  }, [sourceType, selectedReplayVideo, sources, windowHwnd]);
 
   const isActive = status?.active ?? false;
   const controlsDisabled = isActive || busyAction !== null;
@@ -126,7 +209,7 @@ export function LiveControlPanel({
     const pitchCal: PitchCalibrationConfig | null =
       homographyPreset !== "off" && roiPolygon
         ? {
-            preset: homographyPreset as PitchCalibrationConfig["preset"],
+            preset: homographyPreset,
             image_points: roiPolygon,
           }
         : null;
@@ -138,6 +221,13 @@ export function LiveControlPanel({
       ...(modelName ? { model_name: modelName } : {}),
       ...(roiPolygon ? { roi_polygon: roiPolygon } : {}),
       ...(sbRoi ? { scoreboard_roi: sbRoi } : {}),
+      ...(matchSetup.matchId
+        ? {
+            match_id: matchSetup.matchId,
+            team_0_match_side: matchSetup.team0Side || null,
+            team_1_match_side: matchSetup.team1Side || null,
+          }
+        : {}),
       match_duration_min: matchDurationMin,
       ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
       overlay,
@@ -352,6 +442,17 @@ export function LiveControlPanel({
         )}
       </div>
 
+      {/* Guided Pre-Analysis Match Setup + Filename/Window Auto-Suggest */}
+      {matches.length > 0 ? (
+        <PreAnalysisMatchSetup
+          matches={matches}
+          sourceTitle={activeSourceTitle}
+          value={matchSetup}
+          onChange={setMatchSetup}
+          disabled={controlsDisabled}
+        />
+      ) : null}
+
       {/* Horizontal Pill Hardware Presets (Low PC | Balanced | High | Ultra) */}
       <div className="space-y-2 border-t border-[#1e2e40] pt-3.5 text-xs">
         <span className="tpr-kicker block">{t.live.presetTitle}</span>
@@ -482,12 +583,16 @@ export function LiveControlPanel({
       ) : null}
 
       <div className="grid grid-cols-1 gap-2.5 border-t border-[#1e2e40] pt-3.5 text-xs sm:grid-cols-2">
-        <label className="space-y-1.5">
-          <span className="tpr-kicker block">{t.cvUpgrades.scoreboardRoiLabel}</span>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="tpr-kicker">{t.cvUpgrades.scoreboardRoiLabel}</span>
+            <SectionHelp section="scoreboardOcr" compact />
+          </div>
           <select
+            aria-label={t.cvUpgrades.scoreboardRoiLabel}
             disabled={controlsDisabled}
             value={scoreboardPreset}
-            onChange={(e) => setScoreboardPreset(e.target.value)}
+            onChange={(e) => setScoreboardPreset(e.target.value as ScoreboardPresetOption)}
             className="tpr-input w-full rounded-xl px-2.5 py-2 text-xs focus:outline-none disabled:opacity-50"
           >
             <option value="off">{t.cvUpgrades.scoreboardRoiOff}</option>
@@ -495,25 +600,29 @@ export function LiveControlPanel({
             <option value="top_center">{t.cvUpgrades.scoreboardRoiTopCenter}</option>
             <option value="bottom_center">{t.cvUpgrades.scoreboardRoiBottomCenter}</option>
           </select>
-        </label>
+        </div>
         <label className="space-y-1.5">
           <span className="tpr-kicker block">{t.cvUpgrades.matchDurationLabel}</span>
           <select
             disabled={controlsDisabled}
             value={matchDurationMin}
-            onChange={(e) => setMatchDurationMin(Number(e.target.value))}
+            onChange={(e) => setMatchDurationMin(Number(e.target.value) === 40 ? 40 : 90)}
             className="tpr-input w-full rounded-xl px-2.5 py-2 text-xs focus:outline-none disabled:opacity-50"
           >
             <option value={90}>{t.cvUpgrades.matchDuration90}</option>
             <option value={40}>{t.cvUpgrades.matchDuration40}</option>
           </select>
         </label>
-        <label className="space-y-1.5 sm:col-span-2">
-          <span className="tpr-kicker block">{t.cvUpgrades.homographyLabel}</span>
+        <div className="space-y-1.5 sm:col-span-2">
+          <div className="flex items-center gap-1.5">
+            <span className="tpr-kicker">{t.cvUpgrades.homographyLabel}</span>
+            <SectionHelp section="homography" compact />
+          </div>
           <select
+            aria-label={t.cvUpgrades.homographyLabel}
             disabled={controlsDisabled || !roiPolygon}
             value={roiPolygon ? homographyPreset : "off"}
-            onChange={(e) => setHomographyPreset(e.target.value)}
+            onChange={(e) => setHomographyPreset(e.target.value as HomographyPresetOption)}
             className="tpr-input w-full rounded-xl px-2.5 py-2 font-mono text-xs focus:outline-none disabled:opacity-50"
           >
             <option value="off">{t.cvUpgrades.homographyOff}</option>
@@ -523,7 +632,7 @@ export function LiveControlPanel({
               </option>
             ))}
           </select>
-        </label>
+        </div>
       </div>
 
       <div className="space-y-2 border-t border-[#1e2e40] pt-3.5 text-xs text-slate-200">

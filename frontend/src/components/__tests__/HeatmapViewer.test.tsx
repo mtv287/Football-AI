@@ -57,7 +57,7 @@ describe("HeatmapViewer", () => {
     expect(screen.getByLabelText("Density grid 4 by 2")).toBeInTheDocument();
 
     // Switch to mapped Team 0 scope and verify keyboard tab navigation
-    const team0Tab = screen.getByRole("tab", { name: "Team 0 (Arsenal)" });
+    const team0Tab = screen.getByRole("tab", { name: "Arsenal" });
     await user.click(team0Tab);
     await waitFor(() => {
       expect(api.fetchHeatmapBlobUrl).toHaveBeenCalledWith(
@@ -68,7 +68,7 @@ describe("HeatmapViewer", () => {
     });
     team0Tab.focus();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Team 1 (Chelsea)" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Chelsea" })).toHaveAttribute(
       "aria-selected",
       "true",
     );

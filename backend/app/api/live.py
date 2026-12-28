@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.background import BackgroundTask
 
 from app.cv.homography import validate_pitch_calibration
@@ -56,10 +56,22 @@ class StartLiveRequest(BaseModel):
     scoreboard_roi: list[float] | None = None
     scoreboard_ocr_interval_s: float = Field(default=4.0, ge=1.5, le=30.0, allow_inf_nan=False)
     match_id: str | None = Field(default=None, max_length=128)
+    team_0_match_side: Literal["home", "away"] | None = None
+    team_1_match_side: Literal["home", "away"] | None = None
     match_duration_min: float = Field(default=90.0, ge=10.0, le=150.0, allow_inf_nan=False)
     pitch_calibration: dict[str, Any] | None = None
     overlay: bool = True
     unload_ollama: bool | None = None
+
+    @model_validator(mode="after")
+    def _distinct_team_sides(self) -> StartLiveRequest:
+        if (
+            self.team_0_match_side is not None
+            and self.team_1_match_side is not None
+            and self.team_0_match_side == self.team_1_match_side
+        ):
+            raise ValueError("team_0_match_side and team_1_match_side must be distinct")
+        return self
 
     @field_validator("roi_polygon")
     @classmethod
@@ -223,6 +235,8 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         scoreboard_roi=sb_roi_tuple,
         scoreboard_ocr_interval_s=body.scoreboard_ocr_interval_s,
         match_id=body.match_id,
+        team_0_match_side=body.team_0_match_side,
+        team_1_match_side=body.team_1_match_side,
         match_duration_min=body.match_duration_min,
         pitch_calibration=body.pitch_calibration,
     )

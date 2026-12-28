@@ -29,6 +29,7 @@ vi.mock("@/lib/tauri", async () => {
     getBackendStatus: vi.fn(),
     checkRuntimes: vi.fn(),
     installRuntime: vi.fn(),
+    openRuntimeFolder: vi.fn(),
     startBackend: vi.fn(),
     startOllama: vi.fn(),
     listenRuntimeProgress: vi.fn(),
@@ -433,6 +434,32 @@ describe("RuntimesPage", () => {
     });
     await waitFor(() => {
       expect(screen.getByText("4/4 Verified")).toBeInTheDocument();
+    });
+  });
+
+  it("opens runtime folder strictly via ··· menu containing only Open folder", async () => {
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "managed",
+      url: "http://127.0.0.1:8000",
+      version: "2.5.4",
+      message: null,
+    });
+    vi.mocked(tauri.checkRuntimes).mockResolvedValue(ALL_READY_REPORT);
+    vi.mocked(tauri.openRuntimeFolder).mockResolvedValue(undefined);
+
+    const user = userEvent.setup();
+    renderWithProvider();
+
+    const moreBtn = await screen.findByRole("button", { name: /More actions: Python/i });
+    await user.click(moreBtn);
+    const menuItems = screen.getAllByRole("menuitem");
+    expect(menuItems).toHaveLength(1);
+    expect(menuItems[0]).toHaveTextContent("Open folder");
+    await user.click(menuItems[0]!);
+
+    await waitFor(() => {
+      expect(tauri.openRuntimeFolder).toHaveBeenCalledWith("python");
     });
   });
 });

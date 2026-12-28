@@ -1,7 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least-privilege capability for FOOTBALL AI desktop studio (event listen/unlisten only for runtime progress; zero FS, shell, HTTP, window, or emit permissions).",
+  "description": "Least-privilege capability for FOOTBALL AI desktop studio (runtime progress events + minimal frameless window controls; zero FS, shell, HTTP, or emit permissions).",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized"
+  ]
 }

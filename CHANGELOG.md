@@ -2,6 +2,33 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [2.5.4] - 2026-12-28 (UX Polish, Frameless Header, OCR Unlock Fix, In-App API Keys & Mapped Team Names)
+### Added
+- **In-App Masked API Key Configuration (`backend/app/services/env_store.py`, `api/system.py`, `ApiKeysCard.tsx`):**
+  - Save or clear `FAI_FOOTBALL_DATA_API_KEY` and optional custom `FAI_THESPORTSDB_API_KEY` safely into local `backend/.env` from `System → Health` or collapsible `Football Data → API Keys` drawer.
+  - Strict ASCII charset allowlist, symlink/junction/BOM handling, atomic file replace, zero secret echo (including sanitized 422 `RequestValidationError` handler), no `os.environ` secret propagation to worker subprocesses, serialized `asyncio.Lock`, and live collector hot-reload with safe retirement of in-flight HTTP clients.
+- **Allowlisted `open_runtime_folder` Command (`frontend/src-tauri/src/runtimes.rs`):**
+  - Strictly maps `RuntimeId` enum variants to canonical non-reparse local directories with ancestor/containment checks and rate-limited direct `C:\Windows\explorer.exe` invocation (no shell).
+- **Guided Pre-Analysis Match Setup, Searchable Picker & EN/VI/JA Auto-Suggest:**
+  - Added `frontend/src/lib/match-matcher.ts` (diacritic-insensitive search + EN/VI/JA team alias matching tagged `estimated`, never auto-confirmed), `PreAnalysisMatchSetup.tsx` (source filter → searchable match picker → Home/Away cluster mapping + *Unlinked / Free clip* skip) in `/videos` and `/live`, and searchable match filter + suggestion chip in `MatchLinkPanel.tsx`.
+- **Validated `localStorage` Parameter Persistence (`frontend/src/lib/preferences.ts`):**
+  - Remembers last-used CV batch settings (`model`, `sample_fps`, `imgsz`, `player_conf`, `ball_conf`, `unload_ollama`, Pitch ROI & Homography preset; safe fallback when a saved model is removed) and Live Studio settings (`sample_fps`, `imgsz`, `window_s`, `model`, `overlay`, `unload_ollama`, scoreboard OCR / homography preset, ROI).
+- **Human-Readable Collector Presets (`SourcesSyncPanel.tsx`, `thesportsdb.py`):**
+  - Added labeled preset dropdowns & `<datalist>` suggestions across all 4 collector cards (`football-data.org`, `TheSportsDB` incl. `4429` World Cup & `4502` Euro, `OpenFootball`, and `StatsBomb` dual competition+season presets) while keeping custom values editable.
+- **Per-Section Collapsible `?` Help Drawers (`SectionHelp.tsx`, EN / VI / JA):**
+  - Added compact quick guides for `/videos`, `/live`, `Match Link`, `Pitch ROI`, `Homography`, `Scoreboard OCR`, `/football`, `/reports`, `/chat`, and `/runtimes`.
+### Fixed
+- **OCR Install `[WinError 5] Access is denied` on `cv2.pyd` (`backend.rs`, `runtimes.rs`):**
+  - Added `BackendManager::stop_managed_for_maintenance()` to stop the managed backend (and Win32 Job child CV/live workers) before `pip-ocr`, pin existing `opencv-python` via CSPRNG-named exclusive-create temp constraints file (with fallback retry), and auto-restart the managed backend afterward.
+### Changed
+- **Unified Frameless Night-Stadium Header & Shorter Nav Labels (`lib.rs`, `capabilities/default.json`, `AppShell.tsx`, `i18n.ts`):**
+  - Merged native window controls (`—`, `□`, `×`) into the draggable Night-Stadium header (`decorations: false`, minimal 5 `core:window:allow-*` permissions) and shortened EN/VI/JA nav pill labels for a compact dock.
+- **Streamlined `/runtimes` Flat Hairline Layout:**
+  - Replaced nested runtime boxes with clean hairline-divided rows in Night-Stadium colors (`Recommended for your GPU X/Y Verified` and `Optional`), compact `↓ Install` pill, and `···` menu containing only `Open folder`.
+- **Real Mapped Team Names Everywhere (`live/*`, `CVTacticalPanel`, `HeatmapViewer`, `LiveMetricsPanel`, `LiveScoreboardCard`, `reports.py`):**
+  - Whenever a CV job or `/live` session is linked with Home/Away mapping, UI labels, heatmaps, charts, live overlays (ASCII-safe), reports, and quality warnings display actual team names (falling back to `team_0` / `team_1` only when unlinked).
+- Bumped version to **`2.5.4`** across all 5 manifests + lockfiles + `scripts/build_release.ps1` (`dist\release-v2.5.4\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [2.5.2] - 2026-12-28 (Linked Media Library, Optional OCR Runtime, Scoreboard OCR + Live Poisson, Pre-Match Context, Homography + Live xG)
 ### Added
 - **Linked Local Media Library (zero-copy, no 250 MB cap, `SCHEMA_VERSION = 5`):**

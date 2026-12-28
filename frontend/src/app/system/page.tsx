@@ -32,6 +32,7 @@ import {
 import { usePolling } from "@/lib/use-polling";
 import { useUpdateCheck } from "@/lib/use-update-check";
 import { SystemSubTabs } from "@/components/layout/SystemSubTabs";
+import { ApiKeysCard } from "@/components/system/ApiKeysCard";
 import { DetailsDrawer } from "@/components/ui/DetailsDrawer";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -469,6 +470,9 @@ function SystemTelemetryInner() {
                 </div>
               </div>
             </section>
+
+            {/* In-App Masked API Keys Card */}
+            <ApiKeysCard />
           </div>
 
           {/* Right 4 Cols: Need Diagnostics Card (matching Screenshot 1) */}

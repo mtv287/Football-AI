@@ -1089,6 +1089,8 @@ export interface StartLiveRequest {
   scoreboard_roi?: [number, number, number, number] | null;
   scoreboard_ocr_interval_s?: number;
   match_id?: string | null;
+  team_0_match_side?: MatchSide | null;
+  team_1_match_side?: MatchSide | null;
   match_duration_min?: number;
   pitch_calibration?: PitchCalibrationConfig | null;
   overlay?: boolean;
@@ -1229,6 +1231,15 @@ export interface LiveStatusResponse {
   telemetry: LiveTelemetry | null;
   scoreboard?: LiveScoreboardState | null;
   live_probabilities?: LivePoissonProbabilities | null;
+  linked_match?: {
+    match_id: string;
+    home_team_name: string;
+    away_team_name: string;
+  } | null;
+  team_labels?: {
+    team_0: string | null;
+    team_1: string | null;
+  } | null;
   history: LiveHistoryPoint[];
   error: { code: string; message: string } | null;
 }
@@ -1440,4 +1451,27 @@ export interface SavedLineupResponse {
   notes: string | null;
   created_at: string;
   updated_at: string;
+}
+
+// --- v2.5.4: Masked API Key Configuration ---
+
+export type ApiKeyProviderId = "football_data_org" | "thesportsdb";
+
+export interface ApiKeyProviderStatus {
+  provider: ApiKeyProviderId;
+  env_var: string;
+  configured: boolean;
+  is_custom: boolean;
+}
+
+export interface ApiKeysStatusResponse {
+  football_data_org: ApiKeyProviderStatus;
+  thesportsdb: ApiKeyProviderStatus;
+}
+
+export interface UpdateApiKeysRequest {
+  football_data_api_key?: string;
+  clear_football_data_api_key?: boolean;
+  thesportsdb_api_key?: string;
+  clear_thesportsdb_api_key?: boolean;
 }

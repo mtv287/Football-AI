@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Ban } from "lucide-react";
-import { formatDuration, formatNumber, formatPercent } from "@/lib/format";
+import { formatDuration, formatNumber, formatPercent, resolveTeamLabel } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type { CVTacticalSummary, TeamSpatialBlock } from "@/lib/types";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
@@ -29,7 +29,7 @@ function ThirdsBar({
         <div>
           <p className="text-sm font-semibold text-slate-100">
             {block.mapped_team_name
-              ? `${block.mapped_team_name} (${label})`
+              ? block.mapped_team_name
               : `${label} (unmapped cluster)`}
           </p>
           <p className="font-mono text-[11px] text-[#9ca8b8] tabular-nums">
@@ -77,6 +77,8 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
   const possEst = estimated.possession_estimate;
   const passEst = estimated.pass_estimate;
   const shotsXg = estimated.shots_xg;
+  const team0Name = resolveTeamLabel("team_0", estimated.team_spatial.team_0.mapped_team_name);
+  const team1Name = resolveTeamLabel("team_1", estimated.team_spatial.team_1.mapped_team_name);
 
   return (
     <div className="space-y-5">
@@ -200,7 +202,7 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
               <p className="mt-0.5 text-[11px] text-[#9ca8b8]">
                 {ball.status === "insufficient_data"
                   ? ball.reason
-                  : `Team 0 ${formatPercent(ball.nearest_team_proximity.team_0_share)} · Team 1 ${formatPercent(ball.nearest_team_proximity.team_1_share)} (NOT possession %)`}
+                  : `${team0Name} ${formatPercent(ball.nearest_team_proximity.team_0_share)} · ${team1Name} ${formatPercent(ball.nearest_team_proximity.team_1_share)} (NOT possession %)`}
               </p>
             </div>
           </div>
@@ -218,8 +220,8 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                   {possEst.status === "estimated" ? (
                     <div className="mt-2 space-y-1.5">
                       <div className="flex justify-between font-mono text-sm font-semibold">
-                        <span className="text-emerald-400">t0 {possEst.team_0_pct.toFixed(1)}%</span>
-                        <span className="text-sky-400">t1 {possEst.team_1_pct.toFixed(1)}%</span>
+                        <span className="text-emerald-400">{team0Name} {possEst.team_0_pct.toFixed(1)}%</span>
+                        <span className="text-sky-400">{team1Name} {possEst.team_1_pct.toFixed(1)}%</span>
                       </div>
                       <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#161b22]">
                         <div className="h-full bg-emerald-500" style={{ width: `${possEst.team_0_pct}%` }} />
@@ -243,7 +245,7 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                   </div>
                   {passEst.status === "estimated" ? (
                     <p className="mt-2 font-mono text-sm font-semibold text-slate-100">
-                      t0 {passEst.team_0_passes} · t1 {passEst.team_1_passes} ({passEst.total_passes}{" "}
+                      {team0Name} {passEst.team_0_passes} · {team1Name} {passEst.team_1_passes} ({passEst.total_passes}{" "}
                       {t.cvUpgrades.passesWord})
                     </p>
                   ) : (
@@ -264,9 +266,11 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                   </div>
                   {shotsXg.status === "estimated" ? (
                     <p className="mt-2 font-mono text-sm font-semibold text-slate-100 tabular-nums">
-                      xG {(shotsXg.team_0_xg ?? 0).toFixed(2)} – {(shotsXg.team_1_xg ?? 0).toFixed(2)} ·{" "}
+                      xG {team0Name} {(shotsXg.team_0_xg ?? 0).toFixed(2)} – {team1Name}{" "}
+                      {(shotsXg.team_1_xg ?? 0).toFixed(2)} ·{" "}
                       {t.cvUpgrades.shotsLabel}: {shotsXg.shots_total ?? 0} ·{" "}
-                      {t.cvUpgrades.dangerousAttacksLabel}: {shotsXg.dangerous_attacks?.team_0 ?? 0}–
+                      {t.cvUpgrades.dangerousAttacksLabel}: {team0Name}{" "}
+                      {shotsXg.dangerous_attacks?.team_0 ?? 0} – {team1Name}{" "}
                       {shotsXg.dangerous_attacks?.team_1 ?? 0}
                     </p>
                   ) : (

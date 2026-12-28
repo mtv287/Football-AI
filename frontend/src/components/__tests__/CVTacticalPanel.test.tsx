@@ -106,8 +106,8 @@ describe("CVTacticalPanel", () => {
 
     expect(screen.getByText("151")).toBeInTheDocument();
     expect(screen.getByText("5.62")).toBeInTheDocument();
-    expect(screen.getByText("Arsenal (team_0)")).toBeInTheDocument();
-    expect(screen.getByText("Chelsea (team_1)")).toBeInTheDocument();
+    expect(screen.getByText("Arsenal")).toBeInTheDocument();
+    expect(screen.getByText("Chelsea")).toBeInTheDocument();
     expect(screen.getByText("Withheld")).toBeInTheDocument();
     expect(screen.getByText(/minimum 15% recall required/i)).toBeInTheDocument();
     expect(screen.getByText("possession_pct")).toBeInTheDocument();

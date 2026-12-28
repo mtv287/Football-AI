@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { AlertTriangle, Ban, Grid3X3 } from "lucide-react";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, resolveTeamLabel } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type {
   HeatmapScope,
@@ -23,6 +23,8 @@ interface LiveMetricsPanelProps {
   onSelectHeatmapScope: (scope: HeatmapScope) => void;
   heatmap: LiveHeatmapResponse | null;
   heatmapPending?: boolean;
+  team0Label?: string | null;
+  team1Label?: string | null;
 }
 
 function PlayersSparkline({ history, title }: { history: LiveHistoryPoint[]; title: string }) {
@@ -119,17 +121,23 @@ export function LiveMetricsPanel({
   onSelectHeatmapScope,
   heatmap,
   heatmapPending = false,
+  team0Label = null,
+  team1Label = null,
 }: LiveMetricsPanelProps) {
   const { t } = useI18n();
   const { measured, estimated, data_quality: quality } = telemetry;
   const ball = estimated.ball_analytics;
   const possEst = estimated.possession_estimate;
   const passEst = estimated.pass_estimate;
+  const resolvedTeam0 = team0Label?.trim() || estimated.team_spatial.team_0.mapped_team_name?.trim() || null;
+  const resolvedTeam1 = team1Label?.trim() || estimated.team_spatial.team_1.mapped_team_name?.trim() || null;
+  const team0Name = resolveTeamLabel("team_0", resolvedTeam0);
+  const team1Name = resolveTeamLabel("team_1", resolvedTeam1);
 
   const scopeLabels: Record<HeatmapScope, string> = {
     all_players: t.live.scopeAllPlayers,
-    team_0: t.live.scopeTeam0,
-    team_1: t.live.scopeTeam1,
+    team_0: resolvedTeam0 ?? t.live.scopeTeam0,
+    team_1: resolvedTeam1 ?? t.live.scopeTeam1,
     ball: t.live.scopeBall,
   };
 
@@ -331,7 +339,7 @@ export function LiveMetricsPanel({
 
           <div className="space-y-3 p-5">
             <LiveTeamBar
-              label={`team_0 (${t.live.unsupervisedCluster})`}
+              label={resolvedTeam0 ?? `team_0 (${t.live.unsupervisedCluster})`}
               block={estimated.team_spatial.team_0}
               share={estimated.team_detection_share.team_0_share}
               primary={true}
@@ -339,7 +347,7 @@ export function LiveMetricsPanel({
               detsWord={t.live.detsWord}
             />
             <LiveTeamBar
-              label={`team_1 (${t.live.unsupervisedCluster})`}
+              label={resolvedTeam1 ?? `team_1 (${t.live.unsupervisedCluster})`}
               block={estimated.team_spatial.team_1}
               share={estimated.team_detection_share.team_1_share}
               primary={false}
@@ -371,7 +379,7 @@ export function LiveMetricsPanel({
                 <p className="mt-0.5 text-[11px] text-[#9ca8b8]">
                   {ball.status === "insufficient_data"
                     ? ball.reason
-                    : `t0 ${formatPercent(ball.nearest_team_proximity.team_0_share)} · t1 ${formatPercent(ball.nearest_team_proximity.team_1_share)} (${t.live.notPossessionNote})`}
+                    : `${team0Name} ${formatPercent(ball.nearest_team_proximity.team_0_share)} · ${team1Name} ${formatPercent(ball.nearest_team_proximity.team_1_share)} (${t.live.notPossessionNote})`}
                 </p>
               </div>
               {possEst ? (
@@ -379,7 +387,8 @@ export function LiveMetricsPanel({
                   <span className="tpr-kicker block">{t.cvUpgrades.possessionTitle}</span>
                   {possEst.status === "estimated" ? (
                     <p className="mt-1 font-mono text-sm font-semibold text-slate-100">
-                      t0 {possEst.team_0_pct.toFixed(1)}% · t1 {possEst.team_1_pct.toFixed(1)}%
+                      {team0Name} {possEst.team_0_pct.toFixed(1)}% · {team1Name}{" "}
+                      {possEst.team_1_pct.toFixed(1)}%
                     </p>
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">{possEst.reason}</p>
@@ -391,7 +400,7 @@ export function LiveMetricsPanel({
                   <span className="tpr-kicker block">{t.cvUpgrades.passesTitle}</span>
                   {passEst.status === "estimated" ? (
                     <p className="mt-1 font-mono text-sm font-semibold text-slate-100">
-                      t0 {passEst.team_0_passes} · t1 {passEst.team_1_passes}
+                      {team0Name} {passEst.team_0_passes} · {team1Name} {passEst.team_1_passes}
                     </p>
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">{passEst.reason}</p>

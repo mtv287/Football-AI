@@ -271,3 +271,13 @@ export function formatScore(
   }
   return `${homeScore} – ${awayScore}`;
 }
+
+export function resolveTeamLabel(
+  cluster: "team_0" | "team_1",
+  mappedName?: string | null,
+  fallback?: string,
+): string {
+  const cleaned = mappedName?.trim();
+  if (cleaned) return cleaned;
+  return fallback ?? cluster;
+}

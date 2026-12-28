@@ -2,15 +2,34 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Play, X } from "lucide-react";
-import { createAnalysisJob, fetchVideoThumbnailBlobUrl, listCvModels } from "@/lib/api";
+import {
+  createAnalysisJob,
+  fetchVideoThumbnailBlobUrl,
+  listCvModels,
+  listMatches,
+  upsertMatchLink,
+} from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import {
+  loadCvJobPrefs,
+  saveCvJobPrefs,
+  type HomographyPresetOption,
+} from "@/lib/preferences";
 import type {
   CvModelEntry,
   JobResponse,
+  MatchResponse,
   PitchCalibrationConfig,
   RoiPolygon,
   VideoResponse,
 } from "@/lib/types";
+import { PitchRoiEditor } from "@/components/cv/PitchRoiEditor";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { SectionHelp } from "@/components/ui/SectionHelp";
+import {
+  PreAnalysisMatchSetup,
+  type PreAnalysisMatchValue,
+} from "@/components/videos/PreAnalysisMatchSetup";
 
 const HOMOGRAPHY_PRESETS: Array<PitchCalibrationConfig["preset"]> = [
   "full_pitch_105x68",
@@ -20,8 +39,6 @@ const HOMOGRAPHY_PRESETS: Array<PitchCalibrationConfig["preset"]> = [
   "penalty_box_right",
   "futsal_40x20",
 ];
-import { PitchRoiEditor } from "@/components/cv/PitchRoiEditor";
-import { ErrorBanner } from "@/components/ui/ErrorBanner";
 
 interface CreateJobModalProps {
   video: VideoResponse;
@@ -34,16 +51,28 @@ const IMGSZ_OPTIONS = [640, 960, 1280] as const;
 export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const [sampleFps, setSampleFps] = useState(5);
-  const [imgsz, setImgsz] = useState<number>(640);
-  const [playerConf, setPlayerConf] = useState(0.25);
-  const [ballConf, setBallConf] = useState(0.15);
-  const [modelName, setModelName] = useState<string>("");
+  const initialPrefs = useRef(loadCvJobPrefs()).current;
+
+  const [sampleFps, setSampleFps] = useState(initialPrefs.sample_fps ?? 5);
+  const [imgsz, setImgsz] = useState<number>(initialPrefs.imgsz ?? 640);
+  const [playerConf, setPlayerConf] = useState(initialPrefs.player_conf ?? 0.25);
+  const [ballConf, setBallConf] = useState(initialPrefs.ball_conf ?? 0.15);
+  const [modelName, setModelName] = useState<string>(initialPrefs.model_name ?? "");
   const [models, setModels] = useState<CvModelEntry[]>([]);
-  const [roiPolygon, setRoiPolygon] = useState<RoiPolygon | null>(null);
-  const [homographyPreset, setHomographyPreset] = useState<string>("off");
+  const [matches, setMatches] = useState<MatchResponse[]>([]);
+  const [matchSetup, setMatchSetup] = useState<PreAnalysisMatchValue>({
+    matchId: "",
+    team0Side: "",
+    team1Side: "",
+  });
+  const [roiPolygon, setRoiPolygon] = useState<RoiPolygon | null>(
+    initialPrefs.roi_polygon ?? null,
+  );
+  const [homographyPreset, setHomographyPreset] = useState<HomographyPresetOption>(
+    initialPrefs.homography_preset ?? "off",
+  );
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
-  const [unloadOllama, setUnloadOllama] = useState(true);
+  const [unloadOllama, setUnloadOllama] = useState(initialPrefs.unload_ollama ?? true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,10 +84,21 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       .then((catalog) => {
         if (controller.signal.aborted) return;
         setModels(catalog.models);
-        setModelName(catalog.default_model);
+        // Safely keep saved model only if still present in models/; else fall back to default.
+        const saved = loadCvJobPrefs().model_name;
+        const hasSaved = saved && catalog.models.some((m) => m.filename === saved);
+        setModelName(hasSaved ? saved : catalog.default_model);
       })
       .catch(() => {
         // Leave default backend model if catalog fetch fails.
+      });
+
+    void listMatches({ limit: 150 }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setMatches(res.items);
+      })
+      .catch(() => {
+        // Non-fatal: users can still run unlinked clips.
       });
 
     void fetchVideoThumbnailBlobUrl(video.id, controller.signal)
@@ -79,6 +119,20 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [video.id]);
+
+  // Persist user-tuned parameters across closes/restarts.
+  useEffect(() => {
+    saveCvJobPrefs({
+      ...(modelName ? { model_name: modelName } : {}),
+      sample_fps: sampleFps,
+      imgsz,
+      player_conf: playerConf,
+      ball_conf: ballConf,
+      unload_ollama: unloadOllama,
+      roi_polygon: roiPolygon,
+      homography_preset: homographyPreset,
+    });
+  }, [modelName, sampleFps, imgsz, playerConf, ballConf, unloadOllama, roiPolygon, homographyPreset]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -103,7 +157,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       const pitchCal: PitchCalibrationConfig | null =
         homographyPreset !== "off" && roiPolygon
           ? {
-              preset: homographyPreset as PitchCalibrationConfig["preset"],
+              preset: homographyPreset,
               image_points: roiPolygon,
             }
           : null;
@@ -117,6 +171,18 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
         ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
         unload_ollama: unloadOllama,
       });
+      if (matchSetup.matchId) {
+        try {
+          await upsertMatchLink(job.id, {
+            match_id: matchSetup.matchId,
+            team_0_match_side: matchSetup.team0Side || null,
+            team_1_match_side: matchSetup.team1Side || null,
+            mapping_source: "user_confirmed",
+          });
+        } catch {
+          // Non-fatal: job was already created; user can retry linking in job detail page.
+        }
+      }
       onCreated(job);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit CV job");
@@ -153,13 +219,23 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-md p-1.5 text-[#788496] transition-colors hover:bg-[#161b22] hover:text-slate-100"
+            className="cursor-pointer rounded-md p-1.5 text-[#788496] transition-colors hover:bg-[#161b22] hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4 text-xs">
+          {matches.length > 0 ? (
+            <PreAnalysisMatchSetup
+              matches={matches}
+              sourceTitle={video.original_name}
+              value={matchSetup}
+              onChange={setMatchSetup}
+              disabled={submitting}
+            />
+          ) : null}
+
           {models.length > 0 ? (
             <label className="block space-y-1.5">
               <span className="tpr-kicker block">{t.cvUpgrades.modelLabel}</span>
@@ -250,12 +326,16 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
             disabled={submitting}
           />
 
-          <label className="block space-y-1 text-xs">
-            <span className="tpr-kicker block">{t.cvUpgrades.homographyLabel}</span>
+          <div className="space-y-1 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="tpr-kicker">{t.cvUpgrades.homographyLabel}</span>
+              <SectionHelp section="homography" compact />
+            </div>
             <select
+              aria-label={t.cvUpgrades.homographyLabel}
               disabled={submitting || !roiPolygon}
               value={roiPolygon ? homographyPreset : "off"}
-              onChange={(e) => setHomographyPreset(e.target.value)}
+              onChange={(e) => setHomographyPreset(e.target.value as HomographyPresetOption)}
               className="tpr-input w-full rounded-md px-3 py-2 font-mono text-xs disabled:opacity-50"
             >
               <option value="off">{t.cvUpgrades.homographyOff}</option>
@@ -265,7 +345,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
                 </option>
               ))}
             </select>
-          </label>
+          </div>
 
           <label className="tpr-inset flex items-start gap-3 p-3.5">
             <input
@@ -290,14 +370,14 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-[#232b36] bg-[#161b22] px-4 py-2 font-medium text-slate-200 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e]"
+              className="cursor-pointer rounded-md border border-[#232b36] bg-[#161b22] px-4 py-2 font-medium text-slate-200 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e]"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-4 py-2 font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-emerald-500 px-4 py-2 font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
               {submitting ? "Queuing..." : "Start CV Job"}

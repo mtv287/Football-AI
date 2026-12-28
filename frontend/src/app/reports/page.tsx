@@ -15,6 +15,7 @@ import type {
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { PaginationControls } from "@/components/ui/PaginationControls";
+import { SectionHelp } from "@/components/ui/SectionHelp";
 import { KnowledgeSearchPanel } from "@/components/intelligence/KnowledgeSearchPanel";
 import { ReportViewer } from "@/components/intelligence/ReportViewer";
 
@@ -117,9 +118,12 @@ export default function ReportsAndSearchPage() {
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
         <div>
           <span className="tpr-kicker">{t.nav.reports}</span>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
-            {t.reports.title}
-          </h1>
+          <div className="mt-1.5 flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
+              {t.reports.title}
+            </h1>
+            <SectionHelp section="reports" />
+          </div>
           <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.reports.subtitle}</p>
         </div>
         <button

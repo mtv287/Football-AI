@@ -19,6 +19,7 @@ import logging
 import os
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -316,6 +317,16 @@ def _capture_loop(
             )
 
 
+def _ascii_overlay_label(raw: str | None, max_len: int = 10) -> str | None:
+    if not raw:
+        return None
+    folded = unicodedata.normalize("NFKD", raw.replace("đ", "d").replace("Đ", "D"))
+    ascii_only = "".join(ch for ch in folded if ord(ch) < 128 and ch.isprintable()).strip()
+    if not ascii_only:
+        return None
+    return ascii_only[:max_len].strip()
+
+
 def render_preview_jpeg(
     frame_bgr: np.ndarray,
     *,
@@ -325,6 +336,7 @@ def render_preview_jpeg(
     jpeg_quality: int,
     overlay: bool,
     roi_polygon: RoiPolygon | None = None,
+    team_labels: dict[str, str | None] | None = None,
 ) -> bytes:
     """Resize frame, draw optional minimal overlays, and encode bounded in-memory JPEG."""
     fh, fw = frame_bgr.shape[:2]
@@ -377,9 +389,11 @@ def render_preview_jpeg(
                 color = _TEAM_COLORS_BGR[team]
                 cv2.rectangle(canvas, (sx1, sy1), (sx2, sy2), color, 1, cv2.LINE_AA)
                 if det.track_id is not None:
+                    short_team = _ascii_overlay_label((team_labels or {}).get(team), max_len=10)
+                    txt = f"{short_team} #{det.track_id}" if short_team else f"#{det.track_id}"
                     cv2.putText(
                         canvas,
-                        f"#{det.track_id}",
+                        txt,
                         (sx1, max(12, sy1 - 4)),
                         cv2.FONT_HERSHEY_SIMPLEX,
                         0.38,
@@ -499,6 +513,40 @@ def run_worker_session(
     team_clf = RollingTeamClassifier()
     official_tracker = OnlineOfficialTracker(roi_polygon=roi_poly)
     roi_filtered_out = 0
+    raw_team_labels = cfg.get("team_labels")
+    team_labels: dict[str, str | None] = (
+        {
+            "team_0": (
+                str(raw_team_labels["team_0"])
+                if raw_team_labels.get("team_0")
+                else None
+            ),
+            "team_1": (
+                str(raw_team_labels["team_1"])
+                if raw_team_labels.get("team_1")
+                else None
+            ),
+        }
+        if isinstance(raw_team_labels, dict)
+        else {"team_0": None, "team_1": None}
+    )
+    raw_team_sides = cfg.get("team_sides")
+    team_sides: dict[str, str | None] = (
+        {
+            "team_0": (
+                str(raw_team_sides["team_0"])
+                if raw_team_sides.get("team_0")
+                else None
+            ),
+            "team_1": (
+                str(raw_team_sides["team_1"])
+                if raw_team_sides.get("team_1")
+                else None
+            ),
+        }
+        if isinstance(raw_team_sides, dict)
+        else {"team_0": None, "team_1": None}
+    )
     requested_frames = max(30, round(window_s * sample_fps))
     window_frames = min(MAX_ROLLING_WINDOW_FRAMES, requested_frames)
     analytics = RollingLiveAnalytics(
@@ -509,6 +557,8 @@ def run_worker_session(
         grid_h=grid_h,
         ball_min_ratio=float(cfg.get("ball_min_ratio", 0.15)),
         window_capped=requested_frames > MAX_ROLLING_WINDOW_FRAMES,
+        team_labels=team_labels,
+        team_sides=team_sides,
     )
 
     tick_interval = 1.0 / max(0.5, sample_fps)
@@ -704,6 +754,7 @@ def run_worker_session(
                 jpeg_quality=jpeg_quality,
                 overlay=overlay,
                 roi_polygon=roi_poly,
+                team_labels=team_labels,
             )
             write_bytes_packet(ipc_stream, PACKET_JPEG, out_seq, jpeg_bytes)
             if scoreboard_roi is not None and (time.monotonic() - last_sb_emit) >= sb_interval_s:

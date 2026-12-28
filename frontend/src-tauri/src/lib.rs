@@ -36,12 +36,22 @@ async fn check_runtimes() -> Result<RuntimeCheckReport, String> {
 async fn install_runtime(
     app: AppHandle,
     runtime_mgr: tauri::State<'_, Arc<RuntimeManager>>,
+    backend_mgr: tauri::State<'_, Arc<BackendManager>>,
     id: RuntimeId,
 ) -> Result<RuntimeCheckReport, String> {
     let mgr = Arc::clone(runtime_mgr.inner());
-    tauri::async_runtime::spawn_blocking(move || runtimes::install_runtime(&app, &mgr, id))
+    let bck = Arc::clone(backend_mgr.inner());
+    tauri::async_runtime::spawn_blocking(move || runtimes::install_runtime(&app, &mgr, &bck, id))
         .await
         .map_err(|e| format!("Runtime install task failed: {e}"))?
+}
+
+#[tauri::command]
+fn open_runtime_folder(
+    id: RuntimeId,
+    limiter: tauri::State<'_, Arc<ExternalOpenLimiter>>,
+) -> Result<(), String> {
+    runtimes::open_runtime_folder(id, limiter.inner())
 }
 
 #[tauri::command]
@@ -116,16 +126,19 @@ pub fn run() {
     let backend_for_exit = Arc::clone(&backend);
     let runtime_mgr_for_exit = Arc::clone(&runtime_mgr);
     let open_limiter = Arc::new(ExternalOpenLimiter::new());
+    let open_limiter_for_window = Arc::clone(&open_limiter);
     let dev_mode = cfg!(debug_assertions);
 
     let app = tauri::Builder::default()
         .manage(backend)
         .manage(runtime_mgr)
         .manage(update_mgr)
+        .manage(open_limiter)
         .invoke_handler(tauri::generate_handler![
             get_backend_status,
             check_runtimes,
             install_runtime,
+            open_runtime_folder,
             start_backend,
             start_ollama,
             apply_app_update,
@@ -149,6 +162,7 @@ pub fn run() {
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(1024.0, 680.0)
                 .resizable(true)
+                .decorations(false)
                 .background_color(Color(5, 5, 7, 255))
                 .on_navigation(move |url| {
                     // Strictly keep top-level WebView navigation inside local app origins;
@@ -158,7 +172,7 @@ pub fn run() {
                 .on_new_window(move |url, _features| {
                     // Citation/source links use target="_blank" rel="noopener noreferrer":
                     // open validated public https:// URLs in the OS browser and deny popups.
-                    let _ = open_external_https_url(&url, &open_limiter);
+                    let _ = open_external_https_url(&url, &open_limiter_for_window);
                     NewWindowResponse::Deny
                 })
                 .build()?;

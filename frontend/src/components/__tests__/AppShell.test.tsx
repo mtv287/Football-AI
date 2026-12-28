@@ -112,7 +112,7 @@ describe("AppShell, TelemetryStrip, and Startup Auto-Update", () => {
       "href",
       "https://github.com/mtv287/Football-AI",
     );
-    expect(screen.getByRole("link", { name: /Video & CV Lab/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Video CV/i })).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -258,9 +258,11 @@ describe("AppShell, TelemetryStrip, and Startup Auto-Update", () => {
     expect(screen.queryByRole("dialog", { name: /Navigation menu/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "VI" }));
-    expect(screen.getByRole("link", { name: /Phòng Lab Video & CV/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Video CV/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Trang chủ/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "JA" }));
-    expect(screen.getByRole("link", { name: /映像・CVラボ/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /映像CV/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /ホーム/i })).toBeInTheDocument();
   });
 });

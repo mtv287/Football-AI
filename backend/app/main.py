@@ -12,9 +12,11 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -36,6 +38,7 @@ from app.live.lifecycle import request_live_shutdown, reset_live_shutdown
 from app.live.manager import LiveSessionManager, SubprocessLiveRunner
 from app.live.models import LiveRunner
 from app.logging_config import setup_logging
+from app.services.env_store import EnvKeyStore
 from app.services.limiter import ConcurrencyLimiter
 from app.services.ollama_client import LLMClient, OllamaClient
 from app.services.update_checker import UpdateChecker
@@ -263,6 +266,7 @@ def create_app(
     football_collectors: dict[str, FootballCollector] | None = None,
     live_runner: LiveRunner | None = None,
     update_checker: UpdateChecker | None = None,
+    env_file_path: Path | None = None,
 ) -> FastAPI:
     """Build the app. External clients/runners can be injected for isolated testing."""
     settings = settings if settings is not None else get_settings()
@@ -286,6 +290,8 @@ def create_app(
                 else UpdateChecker(settings, current_version=__version__)
             )
             app.state.update_checker = active_update_checker
+            app.state.env_key_store = EnvKeyStore(env_path=env_file_path)
+            app.state.api_keys_lock = asyncio.Lock()
             app.state.llm_limiter = ConcurrencyLimiter(
                 "llm", settings.max_concurrent_llm, settings.llm_max_waiting
             )
@@ -449,6 +455,26 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     _add_middleware(app, settings)
+
+    @app.exception_handler(RequestValidationError)
+    async def _sanitized_validation_error(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # Strip raw submitted `input`/`ctx` so malformed API-key payloads never echo secrets.
+        safe_errors = [
+            {
+                "loc": err.get("loc", ()),
+                "msg": err.get("msg", "Invalid value"),
+                "type": err.get("type", "value_error"),
+            }
+            for err in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=422,
+            content={"detail": safe_errors},
+            headers=SECURITY_HEADERS,
+        )
+
     app.include_router(health.router)
     app.include_router(system.router)
     app.include_router(chat.router)

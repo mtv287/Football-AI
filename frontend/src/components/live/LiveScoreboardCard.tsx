@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Activity, Clock, Edit3, RotateCcw, Target } from "lucide-react";
 import { updateLiveScoreboard } from "@/lib/api";
+import { resolveTeamLabel } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type {
   LivePoissonProbabilities,
@@ -10,11 +11,14 @@ import type {
   ShotsXgSnapshot,
 } from "@/lib/types";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
+import { SectionHelp } from "@/components/ui/SectionHelp";
 
 interface LiveScoreboardCardProps {
   scoreboard?: LiveScoreboardState | null;
   liveProbabilities?: LivePoissonProbabilities | null;
   shotsXg?: ShotsXgSnapshot | null;
+  team0Label?: string | null;
+  team1Label?: string | null;
   onUpdated?: () => Promise<void> | void;
 }
 
@@ -22,8 +26,12 @@ export function LiveScoreboardCard({
   scoreboard,
   liveProbabilities,
   shotsXg,
+  team0Label = null,
+  team1Label = null,
   onUpdated,
 }: LiveScoreboardCardProps) {
+  const team0Name = resolveTeamLabel("team_0", team0Label);
+  const team1Name = resolveTeamLabel("team_1", team1Label);
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [homeTeam, setHomeTeam] = useState(scoreboard?.home_team ?? "HOME");
@@ -102,6 +110,7 @@ export function LiveScoreboardCard({
           <h2 className="text-sm font-semibold tracking-tight text-slate-100">
             {t.cvUpgrades.scoreboardTitle}
           </h2>
+          <SectionHelp section="scoreboardOcr" compact />
           {probs ? <ProvenanceBadge tag={probs.source} compact /> : null}
         </div>
         <div className="flex items-center gap-2">
@@ -287,14 +296,15 @@ export function LiveScoreboardCard({
           {shotsXg.status === "estimated" ? (
             <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[11.5px] tabular-nums text-slate-200">
               <div>
-                xG: {(shotsXg.team_0_xg ?? 0).toFixed(2)} – {(shotsXg.team_1_xg ?? 0).toFixed(2)}
+                xG {team0Name}: {(shotsXg.team_0_xg ?? 0).toFixed(2)} – {team1Name}:{" "}
+                {(shotsXg.team_1_xg ?? 0).toFixed(2)}
               </div>
               <div>
                 {t.cvUpgrades.shotsLabel}: {shotsXg.shots_total ?? 0}
               </div>
               <div>
-                {t.cvUpgrades.dangerousAttacksLabel}:{" "}
-                {shotsXg.dangerous_attacks?.team_0 ?? 0} –{" "}
+                {t.cvUpgrades.dangerousAttacksLabel}: {team0Name}{" "}
+                {shotsXg.dangerous_attacks?.team_0 ?? 0} – {team1Name}{" "}
                 {shotsXg.dangerous_attacks?.team_1 ?? 0}
               </div>
             </div>

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useI18n } from "@/lib/i18n";
 import type { ChatScopeInput } from "@/lib/types";
 import { ChatStudio } from "@/components/chat/ChatStudio";
+import { SectionHelp } from "@/components/ui/SectionHelp";
 
 function ChatPageInner() {
   const searchParams = useSearchParams();
@@ -26,9 +27,12 @@ export default function ChatPage() {
     <div className="space-y-6">
       <section className="border-b border-[#232b36] pb-5">
         <span className="tpr-kicker">{t.nav.chat}</span>
-        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
-          {t.chat.title}
-        </h1>
+        <div className="mt-1.5 flex items-center gap-2.5">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
+            {t.chat.title}
+          </h1>
+          <SectionHelp section="chat" />
+        </div>
         <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.chat.subtitle}</p>
       </section>
 

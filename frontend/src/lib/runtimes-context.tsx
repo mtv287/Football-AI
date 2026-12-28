@@ -17,6 +17,7 @@ import {
   installRuntime,
   isTauriDesktop,
   listenRuntimeProgress,
+  openRuntimeFolder,
   startBackend,
   startOllama,
   type BackendStatusSnapshot,
@@ -91,6 +92,7 @@ interface RuntimesContextValue {
   setupMissing: (fallbackError: string, checkFallbackError: string) => Promise<void>;
   handleStartOllama: (fallbackError: string, checkFallbackError: string) => Promise<void>;
   handleStartBackend: (fallbackError: string) => Promise<BackendStatusSnapshot | null>;
+  openFolder: (id: RuntimeId, fallbackError: string) => Promise<void>;
 }
 
 const RuntimesContext = createContext<RuntimesContextValue | null>(null);
@@ -223,6 +225,12 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
         if (updated.all_required_ready && startedOfflineKnownRef.current) {
           setAutoStartAttempted(false);
         }
+        try {
+          const nextBackend = await getBackendStatus();
+          if (mountedRef.current) setBackendStatus(nextBackend);
+        } catch {
+          // Non-fatal: keep previous backend snapshot.
+        }
       } catch (err) {
         if (!mountedRef.current) return;
         setActionError(formatTauriError(err, fallbackError));
@@ -267,6 +275,12 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
         }
         if (currentReport.all_required_ready && startedOfflineKnownRef.current) {
           setAutoStartAttempted(false);
+        }
+        try {
+          const nextBackend = await getBackendStatus();
+          if (mountedRef.current) setBackendStatus(nextBackend);
+        } catch {
+          // Non-fatal: keep previous backend snapshot.
         }
       } catch (err) {
         if (!mountedRef.current) return;
@@ -329,6 +343,15 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
 
   const clearLogs = useCallback(() => setLogs([]), []);
   const markAutoStartAttempted = useCallback(() => setAutoStartAttempted(true), []);
+  const openFolder = useCallback(async (id: RuntimeId, fallbackError: string) => {
+    setActionError(null);
+    try {
+      await openRuntimeFolder(id);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setActionError(formatTauriError(err, fallbackError));
+    }
+  }, []);
 
   const value = useMemo<RuntimesContextValue>(
     () => ({
@@ -355,6 +378,7 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
       setupMissing,
       handleStartOllama,
       handleStartBackend,
+      openFolder,
     }),
     [
       actionError,
@@ -373,6 +397,7 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
       logOpen,
       logs,
       markAutoStartAttempted,
+      openFolder,
       report,
       setupMissing,
       startedOffline,

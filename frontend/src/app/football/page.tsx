@@ -14,6 +14,7 @@ import type {
 } from "@/lib/types";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { SectionHelp } from "@/components/ui/SectionHelp";
 import { MatchesTable } from "@/components/football/MatchesTable";
 import { SourcesSyncPanel } from "@/components/football/SourcesSyncPanel";
 import { StandingsTable } from "@/components/football/StandingsTable";
@@ -133,9 +134,12 @@ export default function FootballDataHubPage() {
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
         <div>
           <span className="tpr-kicker">{t.nav.football}</span>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
-            {t.football.title}
-          </h1>
+          <div className="mt-1.5 flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-100 sm:text-[28px]">
+              {t.football.title}
+            </h1>
+            <SectionHelp section="football" />
+          </div>
           <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.football.subtitle}</p>
         </div>
         <button

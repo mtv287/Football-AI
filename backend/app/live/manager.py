@@ -174,6 +174,7 @@ class SubprocessLiveRunner:
         on_frame: FrameCallback,
         on_error: ErrorCallback,
         on_scoreboard_crop: ScoreboardCropCallback | None = None,
+        team_labels: dict[str, str | None] | None = None,
     ) -> LiveWorkerHandle:
         cmd = [
             sys.executable,
@@ -230,6 +231,15 @@ class SubprocessLiveRunner:
                 ),
                 "scoreboard_ocr_interval_s": config.scoreboard_ocr_interval_s,
                 "pitch_calibration": config.pitch_calibration,
+                "team_labels": (
+                    dict(team_labels)
+                    if team_labels is not None
+                    else {"team_0": None, "team_1": None}
+                ),
+                "team_sides": {
+                    "team_0": config.team_0_match_side,
+                    "team_1": config.team_1_match_side,
+                },
                 "allow_stream_url": self._settings.live_allow_stream_url,
                 "allow_private_streams": self._settings.live_allow_private_streams,
                 "allowed_hosts": list(self._settings.live_stream_allowed_hosts),
@@ -362,6 +372,8 @@ class LiveSessionManager:
         self._prior_lambda_away: float = POISSON_PRIOR_AWAY
         self._prior_mode: str = "neutral_prior"
         self._live_probabilities: dict[str, Any] | None = None
+        self._linked_match: dict[str, str] | None = None
+        self._team_labels: dict[str, str | None] = {"team_0": None, "team_1": None}
         self._ocr_task: asyncio.Task[None] | None = None
 
         self._handle: LiveWorkerHandle | None = None
@@ -395,9 +407,28 @@ class LiveSessionManager:
 
     def _load_match_priors(
         self, match_id: str | None
-    ) -> tuple[float, float, str, str | None, str | None]:
+    ) -> tuple[float, float, str, str | None, str | None, str | None, str | None]:
+        """Resolve linked match team names unconditionally plus Poisson priors when available."""
         if not match_id or self._football_repo is None:
-            return (POISSON_PRIOR_HOME, POISSON_PRIOR_AWAY, "neutral_prior", None, None)
+            return (
+                POISSON_PRIOR_HOME,
+                POISSON_PRIOR_AWAY,
+                "neutral_prior",
+                None,
+                None,
+                None,
+                None,
+            )
+        home_full: str | None = None
+        away_full: str | None = None
+        try:
+            match_item = self._football_repo.get_match(match_id)
+            if match_item is not None:
+                home_full = match_item.home_team_name
+                away_full = match_item.away_team_name
+        except Exception:
+            logger.debug("Could not load match metadata for match_id=%s", match_id)
+
         try:
             probs = compute_match_probabilities(self._football_repo, match_id)
             if (
@@ -405,16 +436,46 @@ class LiveSessionManager:
                 and probs.poisson_lambda_home is not None
                 and probs.poisson_lambda_away is not None
             ):
+                resolved_h = home_full or probs.home_team_name
+                resolved_a = away_full or probs.away_team_name
                 return (
                     float(probs.poisson_lambda_home),
                     float(probs.poisson_lambda_away),
                     "match_calibrated",
-                    probs.home_team_name[:12].upper(),
-                    probs.away_team_name[:12].upper(),
+                    resolved_h[:12].upper(),
+                    resolved_a[:12].upper(),
+                    resolved_h,
+                    resolved_a,
                 )
         except Exception:
             logger.debug("Could not load pre-match priors for match_id=%s", match_id)
-        return (POISSON_PRIOR_HOME, POISSON_PRIOR_AWAY, "neutral_prior", None, None)
+        return (
+            POISSON_PRIOR_HOME,
+            POISSON_PRIOR_AWAY,
+            "neutral_prior",
+            home_full[:12].upper() if home_full else None,
+            away_full[:12].upper() if away_full else None,
+            home_full,
+            away_full,
+        )
+
+    @staticmethod
+    def _resolve_cluster_team_labels(
+        config: LiveConfig,
+        home_full: str | None,
+        away_full: str | None,
+    ) -> dict[str, str | None]:
+        def _side_to_name(side: str | None) -> str | None:
+            if side == "home":
+                return home_full
+            if side == "away":
+                return away_full
+            return None
+
+        return {
+            "team_0": _side_to_name(config.team_0_match_side),
+            "team_1": _side_to_name(config.team_1_match_side),
+        }
 
     def update_scoreboard_manual(
         self,
@@ -470,16 +531,28 @@ class LiveSessionManager:
         self._error = None
         self._stop_requested = False
         if config is not None:
-            lh, la, pmode, hname, aname = self._load_match_priors(config.match_id)
+            lh, la, pmode, hshort, ashort, hfull, afull = self._load_match_priors(config.match_id)
             self._prior_lambda_home = lh
             self._prior_lambda_away = la
             self._prior_mode = pmode
+            self._linked_match = (
+                {
+                    "match_id": config.match_id,
+                    "home_team_name": hfull,
+                    "away_team_name": afull,
+                }
+                if config.match_id and hfull and afull
+                else None
+            )
+            self._team_labels = self._resolve_cluster_team_labels(config, hfull, afull)
             self._scoreboard.reset(match_duration_min=config.match_duration_min)
-            if hname and aname:
-                self._scoreboard.home_team = hname
-                self._scoreboard.away_team = aname
+            if hshort and ashort:
+                self._scoreboard.home_team = hshort
+                self._scoreboard.away_team = ashort
             self._recompute_live_probabilities()
         else:
+            self._linked_match = None
+            self._team_labels = {"team_0": None, "team_1": None}
             self._live_probabilities = None
 
     async def start(self, config: LiveConfig) -> dict[str, Any]:
@@ -654,15 +727,18 @@ class LiveSessionManager:
                         if config.unload_ollama:
                             await self._unload_ollama_safely()
 
-                        handle = await self._runner.start(
-                            session_id=session_id,
-                            resolved=resolved,
-                            config=config,
-                            on_telemetry=on_telemetry,
-                            on_frame=on_frame,
-                            on_error=on_error,
-                            on_scoreboard_crop=on_scoreboard_crop,
-                        )
+                        start_kwargs: dict[str, Any] = {
+                            "session_id": session_id,
+                            "resolved": resolved,
+                            "config": config,
+                            "on_telemetry": on_telemetry,
+                            "on_frame": on_frame,
+                            "on_error": on_error,
+                            "on_scoreboard_crop": on_scoreboard_crop,
+                        }
+                        if isinstance(self._runner, SubprocessLiveRunner):
+                            start_kwargs["team_labels"] = dict(self._team_labels)
+                        handle = await self._runner.start(**start_kwargs)
                         self._handle = handle
                         if not self._stop_requested:
                             self._state = "running"
@@ -750,6 +826,8 @@ class LiveSessionManager:
             "telemetry": self._telemetry,
             "scoreboard": self._scoreboard.to_dict(),
             "live_probabilities": self._live_probabilities,
+            "linked_match": dict(self._linked_match) if self._linked_match is not None else None,
+            "team_labels": dict(self._team_labels),
             "history": list(self._history),
             "error": dict(self._error) if self._error is not None else None,
         }

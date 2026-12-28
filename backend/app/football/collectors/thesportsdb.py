@@ -56,6 +56,8 @@ KNOWN_LEAGUES: dict[str, tuple[str, str]] = {
     "4332": ("Italian Serie A", "Italy"),
     "4334": ("French Ligue 1", "France"),
     "4480": ("UEFA Champions League", "Europe"),
+    "4429": ("FIFA World Cup", "World"),
+    "4502": ("UEFA European Championship", "Europe"),
 }
 
 

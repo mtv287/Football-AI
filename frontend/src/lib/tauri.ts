@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { VideoResponse } from "./types";
 
 export type RuntimeId =
@@ -153,4 +154,35 @@ export function pickAndLinkVideo(): Promise<VideoResponse | null> {
 
 export function pickAndRelinkVideo(videoId: string): Promise<VideoResponse | null> {
   return invoke<VideoResponse | null>("pick_and_relink_video", { videoId });
+}
+
+export function openRuntimeFolder(id: RuntimeId): Promise<void> {
+  return invoke<void>("open_runtime_folder", { id });
+}
+
+export async function minimizeDesktopWindow(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await getCurrentWindow().minimize();
+}
+
+export async function toggleMaximizeDesktopWindow(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await getCurrentWindow().toggleMaximize();
+}
+
+export async function closeDesktopWindow(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await getCurrentWindow().close();
+}
+
+export async function isDesktopWindowMaximized(): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  return getCurrentWindow().isMaximized();
+}
+
+export async function listenDesktopWindowResized(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauriDesktop()) return () => {};
+  return getCurrentWindow().onResized(() => {
+    cb();
+  });
 }

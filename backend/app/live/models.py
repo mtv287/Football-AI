@@ -37,6 +37,8 @@ class LiveConfig:
     scoreboard_roi: tuple[float, float, float, float] | None = None
     scoreboard_ocr_interval_s: float = 4.0
     match_id: str | None = None
+    team_0_match_side: Literal["home", "away"] | None = None
+    team_1_match_side: Literal["home", "away"] | None = None
     match_duration_min: float = 90.0
     pitch_calibration: dict[str, Any] | None = None
 
@@ -66,6 +68,8 @@ class LiveConfig:
             ),
             "scoreboard_ocr_interval_s": self.scoreboard_ocr_interval_s,
             "match_id": self.match_id,
+            "team_0_match_side": self.team_0_match_side,
+            "team_1_match_side": self.team_1_match_side,
             "match_duration_min": self.match_duration_min,
             "pitch_calibration": self.pitch_calibration,
         }
@@ -118,4 +122,5 @@ class LiveRunner(Protocol):
         on_frame: FrameCallback,
         on_error: ErrorCallback,
         on_scoreboard_crop: ScoreboardCropCallback | None = None,
+        team_labels: dict[str, str | None] | None = None,
     ) -> LiveWorkerHandle: ...
