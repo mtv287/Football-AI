@@ -30,6 +30,7 @@ import numpy as np
 from app.cv.ball_tracker import BallTemporalFilter
 from app.cv.models import JobConfig, RawDetection, TeamId
 from app.cv.models_catalog import validate_local_model_name
+from app.cv.officials import OnlineOfficialTracker
 from app.cv.pipeline import YoloByteTrackAnalyzer
 from app.cv.roi import RoiPolygon, is_detection_in_roi, validate_roi_polygon
 from app.live.analytics import RollingLiveAnalytics, RollingTeamClassifier
@@ -462,6 +463,7 @@ def run_worker_session(
     analyzer = YoloByteTrackAnalyzer(weights_path=weights_path, config=job_cfg)
     ball_filter = BallTemporalFilter(sample_fps=sample_fps)
     team_clf = RollingTeamClassifier()
+    official_tracker = OnlineOfficialTracker(roi_polygon=roi_poly)
     roi_filtered_out = 0
     requested_frames = max(30, round(window_s * sample_fps))
     window_frames = min(MAX_ROLLING_WINDOW_FRAMES, requested_frames)
@@ -508,6 +510,7 @@ def run_worker_session(
                 analyzer.reset_tracker()
                 ball_filter.reset()
                 team_clf.reset_tracks(keep_centers=True)
+                official_tracker.reset()
                 last_epoch = item.loop_epoch
 
             t0 = time.perf_counter()
@@ -526,13 +529,28 @@ def run_worker_session(
 
             non_ball = [d for d in raw_dets if d.object_class != "ball"]
             raw_balls = [d for d in raw_dets if d.object_class == "ball"]
+            player_boxes = [
+                d.bbox for d in non_ball if d.object_class in ("player", "goalkeeper")
+            ]
             smooth_balls = ball_filter.filter_frame(
-                raw_balls, timestamp_s=time.monotonic(), width=fw, height=fh
+                raw_balls,
+                timestamp_s=time.monotonic(),
+                width=fw,
+                height=fh,
+                player_boxes=player_boxes,
             )
             dets = [*non_ball, *smooth_balls]
 
+            flagged_official_ids: set[int] = set()
             for det in dets:
                 if det.object_class == "player" and det.track_id is not None:
+                    if analyzer.class_mode == "coco":
+                        x1, _, x2, y2 = det.bbox
+                        official_tracker.update(
+                            det.track_id,
+                            max(0.0, min(1.0, ((x1 + x2) * 0.5) / max(1, fw))),
+                            max(0.0, min(1.0, y2 / max(1, fh))),
+                        )
                     team_clf.add_sample(det.track_id, item.image, det.bbox)
             team_clf.maybe_refit()
 
@@ -540,6 +558,43 @@ def run_worker_session(
             for det in dets:
                 if det.object_class == "player" and det.track_id is not None:
                     team_by_track.setdefault(det.track_id, team_clf.classify_track(det.track_id))
+
+            # Fallback COCO referee/linesman separation (native 4-class models bypass this).
+            official_method = (
+                "native_4class_model"
+                if analyzer.class_mode == "football_4class"
+                else "coco_color_touchline_heuristic"
+            )
+            if analyzer.class_mode == "coco":
+                active_outfield = sum(1 for d in dets if d.object_class == "player")
+                max_kit_cap = min(3, max(1, int(active_outfield * 0.20)))
+                official_count = 0
+                adjusted: list[RawDetection] = []
+                for det in dets:
+                    if (
+                        det.object_class == "player"
+                        and det.track_id is not None
+                        and official_count < max_kit_cap
+                    ):
+                        t_id, t_conf = team_by_track.get(det.track_id, ("unknown", 0.0))
+                        if official_tracker.is_official(
+                            det.track_id,
+                            team_id=t_id,
+                            team_conf=t_conf,
+                            lab_median=team_clf.track_lab_median(det.track_id),
+                            team_centers=team_clf.centers,
+                            team_separation=team_clf.separation,
+                            active_outfield_count=active_outfield,
+                        ):
+                            adjusted.append(
+                                RawDetection("referee", det.bbox, det.conf, det.track_id)
+                            )
+                            team_by_track[det.track_id] = ("unknown", 0.0)
+                            flagged_official_ids.add(det.track_id)
+                            official_count += 1
+                            continue
+                    adjusted.append(det)
+                dets = adjusted
 
             out_seq += 1
             analytics.record_frame(
@@ -560,6 +615,8 @@ def run_worker_session(
                 roi_filtered_out_count=roi_filtered_out,
                 ball_filter_stats=ball_filter.stats().to_dict(),
             )
+            telemetry["official_method"] = official_method
+            telemetry["official_heuristic_tracks"] = len(flagged_official_ids)
             jpeg_bytes = render_preview_jpeg(
                 item.image,
                 detections=dets,

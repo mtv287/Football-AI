@@ -3,7 +3,7 @@
 param(
     [switch]$SkipTests,
     [switch]$IncludeNsis,
-    [string]$OutDir = "dist\release-v2.0.0"
+    [string]$OutDir = "dist\release-v2.1.0"
 )
 
 Set-StrictMode -Version Latest
@@ -11,9 +11,9 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$ExpectedVersion = "2.0.0"
+$ExpectedVersion = "2.1.0"
 $EscapedVersion = [regex]::Escape($ExpectedVersion)
-$PortableZipName = "FootballAI-v$ExpectedVersion-win-x64.zip"
+$PortableZipName = "FootballAI-win64x.zip"
 $PortableExeName = "FOOTBALL AI.exe"
 
 function Assert-ExitCode {
@@ -271,11 +271,16 @@ foreach ($pyScript in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "scripts")
     Copy-Item -LiteralPath $pyScript.FullName -Destination (Join-Path $StageScripts $pyScript.Name) -Force
 }
 
-# Empty models/ & data/ directories preserved in ZIP via .gitkeep.
+# Empty models/ & data/ directories preserved in ZIP via .gitkeep; include models/README.md.
 foreach ($emptyDir in @("models", "data")) {
     $dirPath = Join-Path $StageDir $emptyDir
     [void][System.IO.Directory]::CreateDirectory($dirPath)
     [System.IO.File]::WriteAllText((Join-Path $dirPath ".gitkeep"), "")
+}
+$ModelsReadme = Join-Path $RepoRoot "models\README.md"
+if (Test-Path -LiteralPath $ModelsReadme) {
+    Assert-NotReparsePoint -Path $ModelsReadme -Label "models/README.md"
+    Copy-Item -LiteralPath $ModelsReadme -Destination (Join-Path $StageDir "models\README.md") -Force
 }
 
 # Documentation.

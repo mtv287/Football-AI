@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS videos (
@@ -627,6 +627,27 @@ CREATE TABLE detections_new (
 )
 """
 
+V4_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS pre_match_lineups (
+        id TEXT PRIMARY KEY,
+        video_id TEXT REFERENCES videos(id) ON DELETE SET NULL,
+        match_id TEXT REFERENCES matches(id) ON DELETE SET NULL,
+        team_name TEXT NOT NULL DEFAULT '',
+        formation TEXT,
+        head_coach TEXT,
+        players_json TEXT NOT NULL
+            CHECK (json_valid(players_json) AND json_type(players_json) = 'array'),
+        source TEXT NOT NULL CHECK (source IN ('estimated', 'user_verified')),
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_lineups_created ON pre_match_lineups(created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_lineups_video ON pre_match_lineups(video_id)",
+)
+
 
 def _configure_connection(conn: sqlite3.Connection) -> None:
     conn.row_factory = sqlite3.Row
@@ -778,6 +799,10 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
                         f"{len(fk_violations)} error(s)"
                     )
                 conn.execute("PRAGMA user_version = 3")
+            if current < 4:
+                for stmt in V4_SCHEMA_STATEMENTS:
+                    conn.execute(stmt)
+                conn.execute("PRAGMA user_version = 4")
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:

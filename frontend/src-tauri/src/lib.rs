@@ -1,6 +1,7 @@
 mod backend;
 mod runtimes;
 mod security;
+pub mod updater;
 #[cfg(windows)]
 mod win_job;
 
@@ -16,6 +17,7 @@ use crate::backend::{
 };
 use crate::runtimes::{RuntimeCheckReport, RuntimeId, RuntimeManager};
 use crate::security::{is_allowed_app_navigation, open_external_https_url, ExternalOpenLimiter};
+use crate::updater::{ApplyUpdateRequest, UpdateManager};
 
 #[tauri::command]
 fn get_backend_status(state: tauri::State<'_, Arc<BackendManager>>) -> BackendStatusSnapshot {
@@ -58,13 +60,33 @@ async fn start_ollama() -> Result<(), String> {
         .map_err(|e| format!("Ollama start task failed: {e}"))?
 }
 
+#[tauri::command]
+async fn apply_app_update(
+    app: AppHandle,
+    update_mgr: tauri::State<'_, Arc<UpdateManager>>,
+    backend_mgr: tauri::State<'_, Arc<BackendManager>>,
+    runtime_mgr: tauri::State<'_, Arc<RuntimeManager>>,
+    request: ApplyUpdateRequest,
+) -> Result<(), String> {
+    let upd = Arc::clone(update_mgr.inner());
+    let bck = Arc::clone(backend_mgr.inner());
+    let rtm = Arc::clone(runtime_mgr.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::apply_app_update_blocking(&app, &upd, &bck, &rtm, request)
+    })
+    .await
+    .map_err(|e| format!("Update task failed: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::cleanup_stale_update_artifacts();
     let backend = Arc::new(BackendManager::new(
         DEFAULT_BACKEND_HOST,
         DEFAULT_BACKEND_PORT,
     ));
     let runtime_mgr = Arc::new(RuntimeManager::new());
+    let update_mgr = Arc::new(UpdateManager::new());
 
     let backend_for_setup = Arc::clone(&backend);
     let backend_for_exit = Arc::clone(&backend);
@@ -75,12 +97,14 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(backend)
         .manage(runtime_mgr)
+        .manage(update_mgr)
         .invoke_handler(tauri::generate_handler![
             get_backend_status,
             check_runtimes,
             install_runtime,
             start_backend,
-            start_ollama
+            start_ollama,
+            apply_app_update
         ])
         .setup(move |app| {
             // Try attaching to an already-running local FastAPI instance or spawning the managed

@@ -7,7 +7,7 @@ import json
 import re
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -24,6 +24,11 @@ _MAX_RESPONSE_BYTES = 256 * 1024
 _MAX_RELEASE_URL_LEN = 512
 _MAX_NAME_LEN = 120
 _MAX_WAITING_CHECKERS = 2
+_PORTABLE_ASSET_NAME = "FootballAI-win64x.zip"
+_CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt"
+_MAX_ASSET_BYTES = 200 * 1024 * 1024
+_MAX_CHECKSUMS_ASSET_BYTES = 64 * 1024
+_MAX_ASSETS_SCANNED = 50
 _SEMVER_RE = re.compile(
     r"^[vV]?(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})"
     r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
@@ -46,6 +51,11 @@ class UpdateCheckResult:
     repository: str
     cached: bool
     message: str
+    asset_name: str | None = None
+    asset_url: str | None = None
+    asset_size_bytes: int | None = None
+    checksums_url: str | None = None
+    can_auto_update: bool = False
 
 
 @dataclass(frozen=True)
@@ -132,8 +142,7 @@ def parse_semver(raw: str) -> SemVer | None:
     return SemVer(major=major, minor=minor, patch=patch)
 
 
-def validate_release_url(url: Any, repo: str) -> str | None:
-    """Accept only strict HTTPS GitHub Releases tag URLs for the configured repository."""
+def _parse_github_https_url(url: Any) -> Any | None:
     if not isinstance(url, str):
         return None
     if (
@@ -161,11 +170,35 @@ def validate_release_url(url: Any, repo: str) -> str | None:
         or parts.fragment
     ):
         return None
+    return parts
+
+
+def validate_release_url(url: Any, repo: str) -> str | None:
+    """Accept only strict HTTPS GitHub Releases tag URLs for the configured repository."""
+    parts = _parse_github_https_url(url)
+    if parts is None:
+        return None
     prefix = f"/{repo}/releases/tag/"
     if not parts.path.startswith(prefix):
         return None
     tag_segment = parts.path[len(prefix) :]
     if tag_segment in (".", "..") or not _RELEASE_TAG_SEGMENT_RE.match(tag_segment):
+        return None
+    return url
+
+
+def validate_release_asset_url(url: Any, repo: str, tag: str, filename: str) -> str | None:
+    """Accept only strict HTTPS GitHub Releases download URLs for the exact repo/tag/asset."""
+    if not isinstance(tag, str) or not isinstance(filename, str):
+        return None
+    if tag in (".", "..") or not _RELEASE_TAG_SEGMENT_RE.match(tag):
+        return None
+    if filename not in (_PORTABLE_ASSET_NAME, _CHECKSUMS_ASSET_NAME):
+        return None
+    parts = _parse_github_https_url(url)
+    if parts is None:
+        return None
+    if parts.path != f"/{repo}/releases/download/{tag}/{filename}":
         return None
     return url
 
@@ -209,6 +242,11 @@ class UpdateChecker:
         release_url: str | None = None,
         published_at: str | None = None,
         cached: bool = False,
+        asset_name: str | None = None,
+        asset_url: str | None = None,
+        asset_size_bytes: int | None = None,
+        checksums_url: str | None = None,
+        can_auto_update: bool = False,
     ) -> UpdateCheckResult:
         return UpdateCheckResult(
             status=status,
@@ -221,6 +259,11 @@ class UpdateChecker:
             repository=self._repo,
             cached=cached,
             message=message,
+            asset_name=asset_name,
+            asset_url=asset_url,
+            asset_size_bytes=asset_size_bytes,
+            checksums_url=checksums_url,
+            can_auto_update=can_auto_update,
         )
 
     def _read_cache(self) -> UpdateCheckResult | None:
@@ -231,19 +274,7 @@ class UpdateChecker:
             or (time.monotonic() - self._cached_at_mono) >= self._cooldown_s
         ):
             return None
-        r = self._cached_result
-        return UpdateCheckResult(
-            status=r.status,
-            current_version=r.current_version,
-            latest_version=r.latest_version,
-            release_name=r.release_name,
-            release_url=r.release_url,
-            published_at=r.published_at,
-            checked_at=r.checked_at,
-            repository=r.repository,
-            cached=True,
-            message=r.message,
-        )
+        return replace(self._cached_result, cached=True)
 
     def _store_cache(self, result: UpdateCheckResult) -> UpdateCheckResult:
         # Never cache transient errors so users can retry right after reconnecting.
@@ -264,19 +295,19 @@ class UpdateChecker:
             return self._result("error", "An update check is already in progress; retry shortly.")
 
         self._waiting += 1
+        decremented = False
         try:
             async with self._lock:
                 self._waiting -= 1
+                decremented = True
                 cached = self._read_cache()
                 if cached is not None:
                     return cached
                 result = await self._fetch_latest_release()
                 return self._store_cache(result)
-        except BaseException:
-            # Decrement only if cancelled while still waiting for the lock.
-            if not self._lock.locked() and self._waiting > 0:
+        finally:
+            if not decremented:
                 self._waiting -= 1
-            raise
 
     async def _fetch_latest_release(self) -> UpdateCheckResult:
         url = f"https://{_GITHUB_API_HOST}/repos/{self._repo}/releases/latest"
@@ -385,10 +416,51 @@ class UpdateChecker:
         if latest_parsed is None or current_parsed is None:
             return self._result("error", "Unable to compare release version tags.")
 
-        latest_version = raw_tag.strip().lstrip("vV")
+        clean_tag = raw_tag.strip()
+        latest_version = clean_tag.lstrip("vV")
         release_name = _sanitize_line(payload.get("name"))
         release_url = validate_release_url(payload.get("html_url"), self._repo)
         published_at = _sanitize_iso_timestamp(payload.get("published_at"))
+
+        asset_name: str | None = None
+        asset_url: str | None = None
+        asset_size_bytes: int | None = None
+        checksums_url: str | None = None
+        raw_assets = payload.get("assets")
+        if isinstance(raw_assets, list):
+            for entry in raw_assets[:_MAX_ASSETS_SCANNED]:
+                if not isinstance(entry, dict):
+                    continue
+                name = entry.get("name")
+                dl_url = entry.get("browser_download_url")
+                if name == _PORTABLE_ASSET_NAME and asset_url is None:
+                    validated = validate_release_asset_url(
+                        dl_url, self._repo, clean_tag, _PORTABLE_ASSET_NAME
+                    )
+                    raw_size = entry.get("size")
+                    if (
+                        entry.get("state", "uploaded") == "uploaded"
+                        and validated is not None
+                        and isinstance(raw_size, int)
+                        and not isinstance(raw_size, bool)
+                        and 0 < raw_size <= _MAX_ASSET_BYTES
+                    ):
+                        asset_name = _PORTABLE_ASSET_NAME
+                        asset_url = validated
+                        asset_size_bytes = raw_size
+                elif name == _CHECKSUMS_ASSET_NAME and checksums_url is None:
+                    validated_cs = validate_release_asset_url(
+                        dl_url, self._repo, clean_tag, _CHECKSUMS_ASSET_NAME
+                    )
+                    cs_size = entry.get("size")
+                    if (
+                        entry.get("state", "uploaded") == "uploaded"
+                        and validated_cs is not None
+                        and isinstance(cs_size, int)
+                        and not isinstance(cs_size, bool)
+                        and 0 < cs_size <= _MAX_CHECKSUMS_ASSET_BYTES
+                    ):
+                        checksums_url = validated_cs
 
         if latest_parsed > current_parsed:
             return self._result(
@@ -398,6 +470,11 @@ class UpdateChecker:
                 release_name=release_name,
                 release_url=release_url,
                 published_at=published_at,
+                asset_name=asset_name,
+                asset_url=asset_url,
+                asset_size_bytes=asset_size_bytes,
+                checksums_url=checksums_url,
+                can_auto_update=bool(asset_url and checksums_url),
             )
         return self._result(
             "up_to_date",
@@ -406,6 +483,11 @@ class UpdateChecker:
             release_name=release_name,
             release_url=release_url,
             published_at=published_at,
+            asset_name=asset_name,
+            asset_url=asset_url,
+            asset_size_bytes=asset_size_bytes,
+            checksums_url=checksums_url,
+            can_auto_update=False,
         )
 
     async def aclose(self) -> None:

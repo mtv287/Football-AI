@@ -146,6 +146,9 @@ class AnalysisRepository(Protocol):
     def update_track_teams(
         self, job_id: str, assignments: dict[int, tuple[str, float, tuple[float, float, float]]]
     ) -> None: ...
+    def reclassify_tracks_as_referee(
+        self, job_id: str, track_ids: Sequence[int], label_source: str = "estimated_heuristic"
+    ) -> int: ...
     def list_tracks(self, job_id: str) -> list[TrackRecord]: ...
     def upsert_heatmap(self, heatmap: HeatmapRecord) -> None: ...
     def get_heatmap(self, job_id: str, scope: str) -> HeatmapRecord | None: ...
@@ -531,6 +534,36 @@ class SQLiteAnalysisRepository:
                 """,
                 rows,
             )
+
+    def reclassify_tracks_as_referee(
+        self, job_id: str, track_ids: Sequence[int], label_source: str = "estimated_heuristic"
+    ) -> int:
+        if not track_ids:
+            return 0
+        unique_ids = sorted({int(tid) for tid in track_ids})
+        track_rows = [(label_source, job_id, tid) for tid in unique_ids]
+        det_rows = [(label_source, job_id, tid) for tid in unique_ids]
+        with open_connection(self.db_path) as conn:
+            cur = conn.executemany(
+                """
+                UPDATE tracks
+                SET object_class = 'referee', team_id = 'unknown',
+                    team_confidence = 0.0, label_source = ?
+                WHERE job_id = ? AND track_id = ?
+                """,
+                track_rows,
+            )
+            conn.executemany(
+                """
+                UPDATE detections
+                SET object_class = 'referee', source = ?
+                WHERE job_id = ? AND track_id = ?
+                """,
+                det_rows,
+            )
+            if cur.rowcount is None or cur.rowcount < 0:
+                return 0
+            return int(cur.rowcount)
 
     def list_tracks(self, job_id: str) -> list[TrackRecord]:
         with open_connection(self.db_path, readonly=True) as conn:

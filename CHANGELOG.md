@@ -2,6 +2,25 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [2.1.0] - 2026-12-28 (Self-Updater, Stable Release Asset, Ball/Official Hardening & Lineup OCR)
+### Added
+- **Stable Portable ZIP Filename & Release Asset Metadata (`scripts/build_release.ps1`, `update_checker.py`):**
+  - Emits version-free `dist\release-v2.1.0\FootballAI-win64x.zip` (plus internal & outer `SHA256SUMS.txt` and `models/README.md`).
+  - `POST /api/v1/system/updates/check` parses exact `FootballAI-win64x.zip` and `SHA256SUMS.txt` assets with strict HTTPS `github.com/mtv287/Football-AI/releases/download/<tag>/<asset>` validation (`can_auto_update`, `asset_url`, `asset_size_bytes`, `checksums_url`). Zero background phone-home.
+- **Pure-Rust Staged Self-Updater (`frontend/src-tauri/src/updater.rs`, `VersionUpdateCard.tsx`):**
+  - Zero-shell, zero-FS/HTTP-plugin Tauri v2 updater (`reqwest` rustls-tls, `sha2`, `zip`), adding manual **Update & Restart** button + live `update:progress` bar/stages inside the bottom-left version popover (EN/VI/JA) with GitHub Releases fallback on error.
+  - Strictly enforces GitHub CDN redirect allowlist, fail-closed SHA-256 verification against both downloaded and internal `SHA256SUMS.txt`, Zip-Slip/symlink/size-bomb rejection, dev/git checkout refusal, detached `--apply-update` swapper with `.bak` rollback, and 100% preservation of `data/`, `uploads/`, `models/`, `backend/.env`, and `backend/.venv/`.
+- **Ball Detection Stability, Official/Linesman Heuristic & 4-Class Model Import:**
+  - Tightened `ball_tracker.py` (stricter box area/aspect gates, adaptive cold-start confidence + 2-frame confirmation, player head/torso overlap suppression, EMA box-size smoothing, velocity decay, tighter jump clamp).
+  - Added fallback `backend/app/cv/officials.py` (batch & bounded online touchline/corner linesman + distinctive-kit referee outlier heuristic, active strictly in COCO mode) and `reclassify_tracks_as_referee()` in `repository.py`; officials are excluded from player counts/heatmaps and drawn in amber on live overlays.
+  - Added `POST /api/v1/models/import` (explicit PyTorch pickle & AGPL-3.0 acknowledgement checkbox, streaming SHA-256 + `.meta.json` sidecar, 250 MB cap, symlink/overwrite guards), `models/README.md`, and the **Football 4-Class CV Models** panel on `/runtimes` (EN/VI/JA).
+- **Optional CPU-Only Pre-Match Lineup OCR (`rapidocr>=3.0,<4` + `onnxruntime>=1.19`):**
+  - Zero `torch`, zero GPU VRAM, thread-capped CPU ONNX (`backend/app/cv/lineup_ocr.py`, `backend/app/api/lineups.py`, `backend/app/storage/lineup_repo.py`).
+  - Atomic SQLite **`SCHEMA_VERSION = 4`** migration adding `pre_match_lineups`.
+  - Opt-in **Scan Lineup (OCR)** button & editable `LineupOcrModal.tsx` in `/videos` and `/live` (upload image, video frame, or active live frame; editable team name, formation, coach, players, GK flag; `estimated` provenance badge; EN/VI/JA).
+### Changed
+- Bumped version to **`2.1.0`** across all 5 manifests (`backend/app/__init__.py`, `backend/pyproject.toml`, `frontend/package.json` + `package-lock.json`, `frontend/src-tauri/Cargo.toml` + `Cargo.lock`, `frontend/src-tauri/tauri.conf.json`) and `scripts/build_release.ps1`.
+
 ## [2.0.0] - 2026-12-27 (Tactical Events, Probabilities, Fine-Tuned CV, Fast Screen Capture & Desktop Polish)
 ### Added
 - **Desktop UI & UX Polish (Milestone 1):**

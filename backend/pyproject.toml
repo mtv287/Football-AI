@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "football-ai-backend"
-version = "2.0.0"
+version = "2.1.0"
 description = "FOOTBALL AI: local football analysis platform (backend)"
 requires-python = ">=3.11,<3.15"
 dependencies = [
@@ -27,6 +27,8 @@ cv = ["ultralytics>=8.3", "opencv-python>=4.10", "lap>=0.5.12"]
 intel = ["fastembed>=0.4"]
 # Optional MIT-licensed Windows Graphics Capture (WGC) for smoother screen/window capture.
 wgc = ["windows-capture>=2.0,<3"]
+# Optional CPU-only ONNX OCR for pre-match broadcast lineup extraction (zero torch/VRAM).
+ocr = ["rapidocr>=3.0,<4", "onnxruntime>=1.19"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "pytest-cov>=5.0", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]

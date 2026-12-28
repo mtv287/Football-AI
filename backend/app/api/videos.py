@@ -4,18 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.cv.models import HeatmapScope, JobConfig
-from app.cv.models_catalog import SECURITY_NOTICE, list_local_cv_models, validate_local_model_name
+from app.cv.models_catalog import (
+    SECURITY_NOTICE,
+    TRUSTED_4CLASS_GUIDANCE,
+    ModelConflictError,
+    import_local_model_file,
+    list_local_cv_models,
+    validate_local_model_name,
+)
 from app.cv.roi import validate_roi_polygon
-from app.services.limiter import QueueFullError
+from app.services.limiter import QueueFullError, QueueTimeoutError
 from app.storage.repository import (
     DetectionRecord,
     HeatmapRecord,
@@ -292,7 +300,67 @@ async def list_cv_models(request: Request) -> dict[str, Any]:
         "default_model": s.cv_default_model,
         "models": models,
         "security_notice": SECURITY_NOTICE,
+        "guidance": TRUSTED_4CLASS_GUIDANCE,
     }
+
+
+async def _iter_upload_chunks(
+    upload: UploadFile, chunk_size: int = 1024 * 1024
+) -> AsyncIterator[bytes]:
+    while True:
+        data = await upload.read(chunk_size)
+        if not data:
+            break
+        yield data
+
+
+@router.post("/models/import", status_code=201)
+async def import_cv_model(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    acknowledge_pickle_risk: Annotated[bool, Form()] = False,
+    profile: Annotated[str, Form(max_length=32)] = "football_4class",
+    license_note: Annotated[str, Form(max_length=240)] = "",
+    overwrite: Annotated[bool, Form()] = False,
+) -> dict[str, Any]:
+    """Explicit user-confirmed local .pt model import (never auto-downloads or loads torch)."""
+    if not acknowledge_pickle_risk:
+        await file.close()
+        raise HTTPException(
+            status_code=422,
+            detail="You must acknowledge PyTorch .pt pickle execution risk & AGPL-3.0 terms.",
+        )
+    filename = file.filename or ""
+    s = request.app.state.settings
+    try:
+        async with request.app.state.model_import_limiter.slot(timeout_s=5.0):
+            entry = await import_local_model_file(
+                s.models_dir,
+                filename,
+                _iter_upload_chunks(file),
+                profile=profile,
+                license_note=license_note,
+                default_model=s.cv_default_model,
+                overwrite=overwrite,
+            )
+    except (QueueFullError, QueueTimeoutError) as exc:
+        raise HTTPException(
+            status_code=429, detail="Another model import is in progress; retry shortly"
+        ) from exc
+    except ModelConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PayloadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        await file.close()
+    logger.info(
+        "Local CV model imported filename=%s size_mb=%s",
+        entry["filename"],
+        entry["size_mb"],
+    )
+    return entry
 
 
 @router.get("/videos/{video_id}/thumbnail")

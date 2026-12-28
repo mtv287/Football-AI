@@ -16,6 +16,7 @@ from app.main import create_app
 from app.services.update_checker import (
     UpdateChecker,
     parse_semver,
+    validate_release_asset_url,
     validate_release_url,
 )
 
@@ -399,3 +400,146 @@ def test_updates_endpoint_and_csrf_protection(tmp_path) -> None:
         assert body["status"] == "up_to_date"
         assert body["current_version"] == "1.0.0"
         assert body["repository"] == "mtv287/Football-AI"
+        assert body["can_auto_update"] is False
+
+
+class TestReleaseAssetMetadata:
+    def test_validate_release_asset_url_strict(self) -> None:
+        zip_url = "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/FootballAI-win64x.zip"
+        cs_url = "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/SHA256SUMS.txt"
+        assert (
+            validate_release_asset_url(
+                zip_url, "mtv287/Football-AI", "v2.1.0", "FootballAI-win64x.zip"
+            )
+            == zip_url
+        )
+        assert (
+            validate_release_asset_url(
+                cs_url, "mtv287/Football-AI", "v2.1.0", "SHA256SUMS.txt"
+            )
+            == cs_url
+        )
+        # Reject wrong host, tag mismatch, extra query, traversal, unexpected filename.
+        bad_urls = [
+            "http://github.com/mtv287/Football-AI/releases/download/v2.1.0/FootballAI-win64x.zip",
+            "https://evil.example/mtv287/Football-AI/releases/download/v2.1.0/FootballAI-win64x.zip",
+            "https://github.com/mtv287/Football-AI/releases/download/v2.0.0/FootballAI-win64x.zip",
+            "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/FootballAI-win64x.zip?x=1",
+            "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/evil.exe",
+            "https://github.com/mtv287/Football-AI/releases/download/../FootballAI-win64x.zip",
+            "https://user:pass@github.com/mtv287/Football-AI/releases/download/v2.1.0/FootballAI-win64x.zip",
+            "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/%46ootballAI-win64x.zip",
+        ]
+        for bad in bad_urls:
+            assert (
+                validate_release_asset_url(
+                    bad, "mtv287/Football-AI", "v2.1.0", "FootballAI-win64x.zip"
+                )
+                is None
+            )
+
+    async def test_parses_portable_zip_and_checksums_and_preserves_cache(self) -> None:
+        zip_url = "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/FootballAI-win64x.zip"
+        cs_url = "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/SHA256SUMS.txt"
+        checker = UpdateChecker(
+            _settings(),
+            current_version="2.0.0",
+            transport=_mock_transport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "tag_name": "v2.1.0",
+                        "name": "FOOTBALL AI v2.1.0",
+                        "html_url": "https://github.com/mtv287/Football-AI/releases/tag/v2.1.0",
+                        "published_at": "2026-12-28T00:00:00Z",
+                        "draft": False,
+                        "assets": [
+                            {
+                                "name": "FootballAI-win64x.zip",
+                                "browser_download_url": zip_url,
+                                "size": 12_345_678,
+                            },
+                            {
+                                "name": "SHA256SUMS.txt",
+                                "browser_download_url": cs_url,
+                                "size": 128,
+                            },
+                        ],
+                    },
+                )
+            ),
+        )
+        try:
+            first = await checker.check()
+            second = await checker.check()
+            for res in (first, second):
+                assert res.status == "update_available"
+                assert res.can_auto_update is True
+                assert res.asset_name == "FootballAI-win64x.zip"
+                assert res.asset_url == zip_url
+                assert res.asset_size_bytes == 12_345_678
+                assert res.checksums_url == cs_url
+            assert second.cached is True
+        finally:
+            await checker.aclose()
+
+    async def test_disables_auto_update_when_checksums_missing_or_oversized(self) -> None:
+        zip_url = "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/FootballAI-win64x.zip"
+        cs_url = "https://github.com/mtv287/Football-AI/releases/download/v2.1.0/SHA256SUMS.txt"
+
+        missing_cs = UpdateChecker(
+            _settings(),
+            current_version="2.0.0",
+            transport=_mock_transport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "tag_name": "v2.1.0",
+                        "assets": [
+                            {
+                                "name": "FootballAI-win64x.zip",
+                                "browser_download_url": zip_url,
+                                "size": 1000,
+                            }
+                        ],
+                    },
+                )
+            ),
+        )
+        oversized = UpdateChecker(
+            _settings(),
+            current_version="2.0.0",
+            transport=_mock_transport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "tag_name": "v2.1.0",
+                        "assets": [
+                            {
+                                "name": "FootballAI-win64x.zip",
+                                "browser_download_url": zip_url,
+                                "size": 300 * 1024 * 1024,
+                            },
+                            {
+                                "name": "SHA256SUMS.txt",
+                                "browser_download_url": cs_url,
+                                "size": 128,
+                            },
+                        ],
+                    },
+                )
+            ),
+        )
+        try:
+            r1 = await missing_cs.check()
+            assert r1.status == "update_available"
+            assert r1.can_auto_update is False
+            assert r1.checksums_url is None
+
+            r2 = await oversized.check()
+            assert r2.status == "update_available"
+            assert r2.can_auto_update is False
+            assert r2.asset_url is None
+        finally:
+            await missing_cs.aclose()
+            await oversized.aclose()

@@ -2,7 +2,7 @@
 
 A local-first football (soccer) analysis platform: computer vision on match video and live streams, football data ingestion, tactical intelligence, and a grounded local AI chatbot. It uses **no paid AI APIs** — all inference runs on your own machine.
 
-> **Status:** **`v2.0.0`** — Single-ZIP Portable Package & Persistent Runtimes Manager, clickable sidebar Version/Update popover, StatsBomb Open Data events & Dixon-Coles Poisson/Elo outcome probabilities (`SCHEMA_VERSION=3`), 4-corner Pitch ROI, local 4-class YOLO support, ball temporal smoothing, quality-gated `estimated` possession/passes, deadline-paced + optional WGC capture, and EN/VI/JA Tactical Press Room UI. See [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), and [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
+> **Status:** **`v2.1.0`** — Stable portable `FootballAI-win64x.zip`, in-app pure-Rust staged self-updater (**Update & Restart**), tightened ball smoother + COCO referee/linesman heuristic + explicit local 4-class model import (`models/README.md`), optional CPU-only pre-match lineup OCR (`[ocr]` extra, `SCHEMA_VERSION=4`), StatsBomb Open Data events & Dixon-Coles Poisson/Elo probabilities, Pitch ROI, optional WGC capture, and EN/VI/JA Tactical Press Room UI. See [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), and [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
 
 ## What works today (Phases 1–6)
 - **Local GPU & LLM Runtime:** PyTorch + CUDA (`scripts/verify_env.py`) and local Ollama + `qwen3:1.7b` (`scripts/bench_llm.py`)
@@ -33,7 +33,8 @@ A local-first football (soccer) analysis platform: computer vision on match vide
   - Dual-mode build: web mode (`http://127.0.0.1:3000`) with hardened loopback rewrite proxy and native Windows desktop shell (`football-ai-desktop.exe` via Tauri v2 + WebView2) with Win32 Job Object + `PeekNamedPipe` graceful backend cleanup
 - **FastAPI backend (localhost only):**
   - `GET  /health` · `GET /api/v1/system/diagnostics` · `POST /api/v1/system/updates/check` (manual opt-in) · `POST /api/v1/chat` (optional `grounding=true`)
-  - `POST/GET /api/v1/videos[/{video_id}[/jobs|/thumbnail]]` · `GET /api/v1/videos/models` · `GET /api/v1/jobs[/{job_id}[/results|/heatmaps/{scope}]]`
+  - `POST/GET /api/v1/videos[/{video_id}[/jobs|/thumbnail]]` · `GET /api/v1/videos/models` · `POST /api/v1/models/import` · `GET /api/v1/jobs[/{job_id}[/results|/heatmaps/{scope}]]`
+  - `GET /api/v1/lineups/status` · `POST /api/v1/lineups/extract` (optional CPU `[ocr]`) · `GET/POST/DELETE /api/v1/lineups[/{lineup_id}]`
   - `GET  /api/v1/live/sources` · `GET /api/v1/live/status` · `POST /api/v1/live/start` · `POST /api/v1/live/stop` · `GET /api/v1/live/events` · `GET /api/v1/live/frame` · `GET /api/v1/live/heatmaps/{scope}`
   - `GET  /api/v1/football/sources` · `POST /api/v1/football/sync` · `GET /api/v1/football/sync/runs[/{run_id}]` · `leagues` · `teams` · `players` · `matches[/{match_id}/events]`
   - `PUT/GET/DELETE /api/v1/intelligence/jobs/{job_id}/match-link` · `tactical-summary` · `standings/computed` · `analytics` · `head-to-head` · `summary` · `matches/{match_id}/probabilities` · `teams/predict` · `index/rebuild` · `search` · `chat` · `reports[/{report_id}[/narrative]]`
@@ -98,17 +99,18 @@ cd ..
 > **Sample clip:** Place any short legal football `.mp4` clip at `data\football1.mp4` for the built-in Live Demo Replay option and CV benchmarks (`data/` and `*.mp4` are git-ignored).
 
 ## Run
-### Option A — Portable ZIP Desktop App (v2.0.0, Recommended)
-Download **`FootballAI-v2.0.0-win-x64.zip`** from Releases (or build locally with `scripts\build_release.ps1`), extract it to a writable folder, and run **`FOOTBALL AI.exe`**.
+### Option A — Portable ZIP Desktop App (v2.1.0, Recommended)
+Download **`FootballAI-win64x.zip`** from Releases (or build locally with `scripts\build_release.ps1`), extract it to a writable folder, and run **`FOOTBALL AI.exe`**.
 
 - On first run, if Python 3.13, `backend\.venv`, PyTorch, or `models\yolo11n.pt` are missing, FOOTBALL AI opens cleanly into the built-in **Runtimes** screen.
 - Click **Setup Missing** to install required components in order with live streamed logs; once verified, the app auto-starts the local backend and resumes into the Command Center without restarting.
-- Optional tools (**Ollama**, **`qwen3:1.7b`**, **`ffprobe`**) can also be installed and started from **Runtimes**.
+- Optional tools (**Ollama**, **`qwen3:1.7b`**, **`ffprobe`**) and local 4-class YOLO models (`models/README.md`) can be managed from **Runtimes**.
+- Optional CPU-only lineup OCR (`zero torch`, `zero VRAM`): `backend\.venv\Scripts\python.exe -m pip install -e "backend[ocr]"` (`rapidocr>=3.0,<4` + `onnxruntime>=1.19`).
 
 ```powershell
 # Build the portable ZIP + SHA256SUMS.txt locally from the repo root:
 powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1
-# Output: dist\release-v2.0.0\FootballAI-v2.0.0-win-x64.zip
+# Output: dist\release-v2.1.0\FootballAI-win64x.zip
 
 # Or run in hot-reload Tauri dev mode:
 cd frontend

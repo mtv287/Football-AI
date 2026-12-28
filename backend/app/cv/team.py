@@ -81,6 +81,9 @@ class JerseyTeamClassifier:
     def __init__(self, *, max_samples_per_track: int = MAX_SAMPLES_PER_TRACK) -> None:
         self._max_samples = max_samples_per_track
         self._samples: dict[int, list[tuple[float, float, float]]] = {}
+        self.last_centers: tuple[np.ndarray, np.ndarray] | None = None
+        self.last_separation: float = 0.0
+        self.last_medians: dict[int, tuple[float, float, float]] = {}
 
     def add_sample(
         self, track_id: int, frame_bgr: np.ndarray, bbox: tuple[float, float, float, float]
@@ -107,6 +110,9 @@ class JerseyTeamClassifier:
 
     def classify_tracks(self) -> dict[int, TeamAssignment]:
         medians = self._compute_medians()
+        self.last_medians = medians
+        self.last_centers = None
+        self.last_separation = 0.0
         if not medians:
             return {}
         if len(medians) < 2:
@@ -137,6 +143,8 @@ class JerseyTeamClassifier:
             return result
 
         first_idx, second_idx = _canonical_order(centers)
+        self.last_centers = (centers[first_idx].copy(), centers[second_idx].copy())
+        self.last_separation = separation
         cluster_to_team: dict[int, TeamId] = {first_idx: "team_0", second_idx: "team_1"}
         outlier_dist = max(35.0, 1.8 * separation)
 

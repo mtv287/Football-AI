@@ -21,6 +21,7 @@ from typing import Any
 from app.cv.ball_tracker import BallTemporalFilter
 from app.cv.heatmap import build_density_grid, render_heatmap_png
 from app.cv.models import HeatmapScope, JobConfig, ObjectClass, RawDetection
+from app.cv.officials import identify_coco_official_tracks
 from app.cv.protocols import FrameAnalyzer
 from app.cv.roi import is_detection_in_roi, validate_roi_polygon
 from app.cv.team import JerseyTeamClassifier
@@ -336,7 +337,7 @@ def _assign_and_persist_teams(
     tracks: dict[int, _TrackAccumulator],
     team_clf: JerseyTeamClassifier,
     repo: AnalysisRepository,
-) -> tuple[dict[int, str], dict[str, int]]:
+) -> tuple[dict[int, str], dict[str, int], dict[int, Any]]:
     assignments = team_clf.classify_tracks()
     db_updates: dict[int, tuple[str, float, tuple[float, float, float]]] = {
         tid: (a.team_id, a.confidence, a.color_lab) for tid, a in assignments.items()
@@ -353,7 +354,7 @@ def _assign_and_persist_teams(
         label: sum(1 for t in team_by_track.values() if t == label)
         for label in ("team_0", "team_1", "unknown")
     }
-    return team_by_track, counts
+    return team_by_track, counts, assignments
 
 
 def run_analysis_pipeline(
@@ -416,8 +417,15 @@ def run_analysis_pipeline(
 
                 non_ball_dets = [d for d in raw_dets if d.object_class != "ball"]
                 raw_ball_dets = [d for d in raw_dets if d.object_class == "ball"]
+                player_boxes = [
+                    d.bbox for d in non_ball_dets if d.object_class in ("player", "goalkeeper")
+                ]
                 smooth_balls = ball_filter.filter_frame(
-                    raw_ball_dets, timestamp_s=frame.timestamp_s, width=fw, height=fh
+                    raw_ball_dets,
+                    timestamp_s=frame.timestamp_s,
+                    width=fw,
+                    height=fh,
+                    player_boxes=player_boxes,
                 )
                 frame_dets = [*non_ball_dets, *smooth_balls]
                 frame_has_ball = False
@@ -489,7 +497,45 @@ def run_analysis_pipeline(
 
     if on_progress is not None:
         on_progress(0.90, "classifying_teams", frames_processed)
-    team_by_track, team_counts = _assign_and_persist_teams(job_id, tracks, team_clf, repo)
+    team_by_track, team_counts, assignments = _assign_and_persist_teams(
+        job_id, tracks, team_clf, repo
+    )
+
+    class_mode = getattr(analyzer, "class_mode", "coco")
+    official_heuristic_tracks = 0
+    official_method = (
+        "native_4class_model"
+        if class_mode == "football_4class"
+        else "coco_color_touchline_heuristic"
+    )
+    if class_mode == "coco":
+        foot_pts_by_tid = {
+            tid: pts for tid, pts in player_pts.items() if tid is not None
+        }
+        flagged = identify_coco_official_tracks(
+            track_foot_points=foot_pts_by_tid,
+            track_team_assignments=assignments,
+            track_lab_medians=team_clf.last_medians,
+            team_centers=team_clf.last_centers,
+            team_separation=team_clf.last_separation,
+            roi_polygon=roi_poly,
+        )
+        if flagged:
+            flagged_ids = sorted(flagged)
+            repo.reclassify_tracks_as_referee(
+                job_id, flagged_ids, label_source="estimated_heuristic"
+            )
+            official_heuristic_tracks = len(flagged_ids)
+            for tid in flagged_ids:
+                if tid in tracks:
+                    player_det_count = max(0, player_det_count - tracks[tid].sample_count)
+                    tracks[tid].object_class = "referee"
+                player_pts.pop(tid, None)
+                team_by_track.pop(tid, None)
+            team_counts = {
+                label: sum(1 for t in team_by_track.values() if t == label)
+                for label in ("team_0", "team_1", "unknown")
+            }
 
     if on_progress is not None:
         on_progress(0.96, "generating_heatmaps", frames_processed)
@@ -505,11 +551,12 @@ def run_analysis_pipeline(
 
     elapsed_s = round(time.perf_counter() - started, 2)
     peak_vram_fn = getattr(analyzer, "peak_vram_mb", None)
-    class_mode = getattr(analyzer, "class_mode", "coco")
     b_stats = ball_filter.stats().to_dict()
     return {
         "model_name": config.model_name,
         "model_class_mode": class_mode,
+        "official_method": official_method,
+        "official_heuristic_tracks": official_heuristic_tracks,
         "imgsz": config.imgsz,
         "sample_fps": config.sample_fps,
         "player_conf": config.player_conf,

@@ -1,4 +1,4 @@
-"""Ball temporal smoothing and velocity-bounded outlier jump filter (batch & live CV)."""
+"""Ball temporal smoothing, adaptive confidence, overlap & outlier jump filter (batch & live CV)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ class BallFilterStats:
     ball_accepted_detections: int
     ball_outliers_rejected: int
     ball_size_rejected: int
+    ball_conf_rejected: int = 0
+    ball_overlap_rejected: int = 0
 
     def to_dict(self) -> dict[str, int]:
         return {
@@ -21,31 +23,56 @@ class BallFilterStats:
             "ball_accepted_detections": self.ball_accepted_detections,
             "ball_outliers_rejected": self.ball_outliers_rejected,
             "ball_size_rejected": self.ball_size_rejected,
+            "ball_conf_rejected": self.ball_conf_rejected,
+            "ball_overlap_rejected": self.ball_overlap_rejected,
         }
 
 
+def _is_player_head_overlap(
+    cx_px: float,
+    cy_px: float,
+    player_boxes: list[tuple[float, float, float, float]],
+) -> bool:
+    """True when a candidate ball center sits inside the upper 55% (head/torso) of a player box."""
+    for px1, py1, px2, py2 in player_boxes:
+        bh = py2 - py1
+        if bh <= 0.0:
+            continue
+        if px1 <= cx_px <= px2 and py1 <= cy_px <= (py1 + 0.55 * bh):
+            return True
+    return False
+
+
 class BallTemporalFilter:
-    """Alpha-beta smoother with box-size sanity gate and 2-frame jump re-acquisition."""
+    """Alpha-beta smoother with adaptive conf, head-overlap suppression, and jump re-acquisition."""
 
     def __init__(
         self,
         *,
         sample_fps: float = 5.0,
-        max_area_ratio: float = 0.015,
-        min_aspect: float = 0.45,
-        max_aspect: float = 2.2,
-        max_speed_norm_per_s: float = 1.8,
+        min_area_ratio: float = 0.00003,
+        max_area_ratio: float = 0.0045,
+        min_aspect: float = 0.55,
+        max_aspect: float = 1.80,
+        max_speed_norm_per_s: float = 1.35,
+        cold_start_conf: float = 0.25,
         alpha: float = 0.65,
         beta: float = 0.25,
+        size_alpha: float = 0.50,
+        velocity_decay: float = 0.80,
         max_gap_s: float = 1.5,
     ) -> None:
         self._sample_fps = max(0.5, sample_fps)
+        self._min_area_ratio = min_area_ratio
         self._max_area_ratio = max_area_ratio
         self._min_aspect = min_aspect
         self._max_aspect = max_aspect
         self._max_speed = max_speed_norm_per_s
+        self._cold_start_conf = cold_start_conf
         self._alpha = alpha
         self._beta = beta
+        self._size_alpha = size_alpha
+        self._velocity_decay = velocity_decay
         self._max_gap_s = max_gap_s
         self.reset()
 
@@ -53,6 +80,8 @@ class BallTemporalFilter:
         """Reset filter state and counters (e.g. on replay loop wrap)."""
         self._cx: float | None = None
         self._cy: float | None = None
+        self._bw: float | None = None
+        self._bh: float | None = None
         self._vx: float = 0.0
         self._vy: float = 0.0
         self._last_ts: float | None = None
@@ -61,6 +90,8 @@ class BallTemporalFilter:
         self._accepted = 0
         self._outliers_rejected = 0
         self._size_rejected = 0
+        self._conf_rejected = 0
+        self._overlap_rejected = 0
 
     def stats(self) -> BallFilterStats:
         return BallFilterStats(
@@ -68,6 +99,8 @@ class BallTemporalFilter:
             ball_accepted_detections=self._accepted,
             ball_outliers_rejected=self._outliers_rejected,
             ball_size_rejected=self._size_rejected,
+            ball_conf_rejected=self._conf_rejected,
+            ball_overlap_rejected=self._overlap_rejected,
         )
 
     def _is_plausible_box(self, det: RawDetection, width: int, height: int) -> bool:
@@ -78,16 +111,30 @@ class BallTemporalFilter:
             return False
         area_ratio = (bw * bh) / max(1.0, float(width * height))
         aspect = bw / bh
-        return area_ratio <= self._max_area_ratio and (
-            self._min_aspect <= aspect <= self._max_aspect
+        return (
+            self._min_area_ratio <= area_ratio <= self._max_area_ratio
+            and self._min_aspect <= aspect <= self._max_aspect
         )
+
+    def _decay_velocity(self) -> None:
+        if self._last_ts is not None:
+            self._vx *= self._velocity_decay
+            self._vy *= self._velocity_decay
 
     def _smooth_detection(
         self, det: RawDetection, cx: float, cy: float, width: int, height: int
     ) -> RawDetection:
         x1, y1, x2, y2 = det.bbox
-        half_w = (x2 - x1) * 0.5
-        half_h = (y2 - y1) * 0.5
+        raw_bw = max(1.0, x2 - x1)
+        raw_bh = max(1.0, y2 - y1)
+        if self._bw is None or self._bh is None:
+            self._bw, self._bh = raw_bw, raw_bh
+        else:
+            sa = self._size_alpha
+            self._bw = sa * raw_bw + (1.0 - sa) * self._bw
+            self._bh = sa * raw_bh + (1.0 - sa) * self._bh
+        half_w = self._bw * 0.5
+        half_h = self._bh * 0.5
         px = cx * width
         py = cy * height
         sx1 = max(0.0, min(float(width), px - half_w))
@@ -101,6 +148,44 @@ class BallTemporalFilter:
             track_id=None,
         )
 
+    def _accept_cold(
+        self,
+        det: RawDetection,
+        cx: float,
+        cy: float,
+        timestamp_s: float,
+        fw: int,
+        fh: int,
+        *,
+        vx: float = 0.0,
+        vy: float = 0.0,
+    ) -> list[RawDetection]:
+        self._cx, self._cy = cx, cy
+        self._bw, self._bh = None, None
+        self._vx, self._vy = vx, vy
+        self._last_ts = timestamp_s
+        self._pending = None
+        self._accepted += 1
+        return [self._smooth_detection(det, cx, cy, fw, fh)]
+
+    def _try_confirm_pending(
+        self, cx: float, cy: float, timestamp_s: float, eff_max_gap: float
+    ) -> tuple[float, float] | None:
+        if self._pending is None:
+            return None
+        px, py, p_ts = self._pending
+        p_dt = max(1.0 / self._sample_fps, timestamp_s - p_ts)
+        p_limit = min(0.30, max(0.06, self._max_speed * p_dt))
+        if (
+            timestamp_s >= p_ts
+            and p_dt <= eff_max_gap
+            and math.hypot(cx - px, cy - py) <= p_limit
+        ):
+            vx = max(-self._max_speed, min(self._max_speed, (cx - px) / p_dt))
+            vy = max(-self._max_speed, min(self._max_speed, (cy - py) / p_dt))
+            return (vx, vy)
+        return None
+
     def filter_frame(
         self,
         ball_detections: list[RawDetection],
@@ -108,48 +193,73 @@ class BallTemporalFilter:
         timestamp_s: float,
         width: int,
         height: int,
+        player_boxes: list[tuple[float, float, float, float]] | None = None,
     ) -> list[RawDetection]:
         """Select at most one plausible, temporally consistent ball detection for a frame."""
         if not ball_detections:
+            self._decay_velocity()
             return []
 
         self._raw += len(ball_detections)
         fw = max(1, width)
         fh = max(1, height)
+        overlap_conf_floor = max(self._cold_start_conf, 0.30)
 
         plausible: list[tuple[RawDetection, float, float]] = []
         for det in ball_detections:
-            if self._is_plausible_box(det, fw, fh):
-                x1, y1, x2, y2 = det.bbox
-                cx = max(0.0, min(1.0, ((x1 + x2) * 0.5) / fw))
-                cy = max(0.0, min(1.0, ((y1 + y2) * 0.5) / fh))
-                plausible.append((det, cx, cy))
-            else:
+            if not self._is_plausible_box(det, fw, fh):
                 self._size_rejected += 1
+                continue
+            x1, y1, x2, y2 = det.bbox
+            cx_px = (x1 + x2) * 0.5
+            cy_px = (y1 + y2) * 0.5
+            if (
+                player_boxes
+                and det.conf < overlap_conf_floor
+                and _is_player_head_overlap(cx_px, cy_px, player_boxes)
+            ):
+                self._overlap_rejected += 1
+                continue
+            cx = max(0.0, min(1.0, cx_px / fw))
+            cy = max(0.0, min(1.0, cy_px / fh))
+            plausible.append((det, cx, cy))
 
         if not plausible:
+            self._decay_velocity()
             return []
 
-        # Cold start or long gap -> pick highest-confidence plausible detection.
-        if self._cx is None or self._cy is None or self._last_ts is None:
-            det, cx, cy = max(plausible, key=lambda item: item[0].conf)
-            self._cx, self._cy, self._vx, self._vy, self._last_ts = cx, cy, 0.0, 0.0, timestamp_s
-            self._pending = None
-            self._accepted += 1
-            return [self._smooth_detection(det, cx, cy, fw, fh)]
-
         eff_max_gap = max(self._max_gap_s, 2.5 / max(0.25, self._sample_fps))
-        dt = max(1.0 / self._sample_fps, timestamp_s - self._last_ts)
-        if timestamp_s < self._last_ts or dt > eff_max_gap:
-            det, cx, cy = max(plausible, key=lambda item: item[0].conf)
-            self._cx, self._cy, self._vx, self._vy, self._last_ts = cx, cy, 0.0, 0.0, timestamp_s
+        prev_cx, prev_cy, last_ts = self._cx, self._cy, self._last_ts
+        if last_ts is not None and timestamp_s < last_ts:
             self._pending = None
-            self._accepted += 1
-            return [self._smooth_detection(det, cx, cy, fw, fh)]
+        is_cold = (
+            prev_cx is None
+            or prev_cy is None
+            or last_ts is None
+            or timestamp_s < last_ts
+            or max(1.0 / self._sample_fps, timestamp_s - last_ts) > eff_max_gap
+        )
 
-        pred_x = max(0.0, min(1.0, self._cx + self._vx * dt))
-        pred_y = max(0.0, min(1.0, self._cy + self._vy * dt))
-        max_jump = min(0.45, max(0.08, self._max_speed * dt))
+        # Cold start or long gap -> require cold_start_conf OR 2-frame spatial confirmation.
+        if is_cold:
+            det, cx, cy = max(plausible, key=lambda item: item[0].conf)
+            if det.conf >= self._cold_start_conf:
+                return self._accept_cold(det, cx, cy, timestamp_s, fw, fh)
+            confirmed = self._try_confirm_pending(cx, cy, timestamp_s, eff_max_gap)
+            if confirmed is not None:
+                return self._accept_cold(
+                    det, cx, cy, timestamp_s, fw, fh, vx=confirmed[0], vy=confirmed[1]
+                )
+            self._pending = (cx, cy, timestamp_s)
+            self._conf_rejected += 1
+            return []
+
+        if prev_cx is None or prev_cy is None or last_ts is None:
+            return []
+        dt = max(1.0 / self._sample_fps, timestamp_s - last_ts)
+        pred_x = max(0.0, min(1.0, prev_cx + self._vx * dt))
+        pred_y = max(0.0, min(1.0, prev_cy + self._vy * dt))
+        max_jump = min(0.30, max(0.06, self._max_speed * dt))
 
         best = min(
             plausible,
@@ -176,25 +286,13 @@ class BallTemporalFilter:
             self._accepted += 1
             return [self._smooth_detection(det, self._cx, self._cy, fw, fh)]
 
-        # 2-frame spatial re-acquisition for real fast passes / camera cuts.
-        if self._pending is not None:
-            px, py, p_ts = self._pending
-            p_dt = max(1.0 / self._sample_fps, timestamp_s - p_ts)
-            p_limit = min(0.35, max(0.08, self._max_speed * p_dt))
-            if (
-                timestamp_s >= p_ts
-                and p_dt <= eff_max_gap
-                and math.hypot(cx - px, cy - py) <= p_limit
-            ):
-                self._cx = cx
-                self._cy = cy
-                self._vx = max(-self._max_speed, min(self._max_speed, (cx - px) / p_dt))
-                self._vy = max(-self._max_speed, min(self._max_speed, (cy - py) / p_dt))
-                self._last_ts = timestamp_s
-                self._pending = None
-                self._accepted += 1
-                return [self._smooth_detection(det, cx, cy, fw, fh)]
+        confirmed = self._try_confirm_pending(cx, cy, timestamp_s, eff_max_gap)
+        if confirmed is not None:
+            return self._accept_cold(
+                det, cx, cy, timestamp_s, fw, fh, vx=confirmed[0], vy=confirmed[1]
+            )
 
+        self._decay_velocity()
         self._pending = (cx, cy, timestamp_s)
         self._outliers_rejected += 1
         return []

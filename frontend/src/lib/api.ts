@@ -17,6 +17,8 @@ import type {
   JobResultsResponse,
   KnowledgeSearchResponse,
   LeagueResponse,
+  LineupExtractResponse,
+  LineupOcrStatus,
   LiveHeatmapResponse,
   LiveSourcesResponse,
   LiveStatusResponse,
@@ -33,6 +35,8 @@ import type {
   PlayerSummaryResult,
   RagEntityType,
   ReportType,
+  SavedLineupResponse,
+  SaveLineupRequest,
   SourceMetadataResponse,
   StandingsResponse,
   StartLiveRequest,
@@ -261,6 +265,129 @@ export function checkForUpdates(signal?: AbortSignal): Promise<UpdateCheckRespon
   });
 }
 
+// --- v2.1.0: Optional CPU-Only Pre-Match Lineup OCR ---
+
+export function getLineupOcrStatus(signal?: AbortSignal): Promise<LineupOcrStatus> {
+  return requestJson<LineupOcrStatus>("/api/v1/lineups/status", { signal });
+}
+
+async function postFormDataJson<T>(
+  path: string,
+  formData: FormData,
+  fallbackNetworkError: string,
+  signal?: AbortSignal,
+  timeoutMs = 120_000,
+): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onParentAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
+    signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+      body: formData,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError(408, "Request timed out before completion.", err);
+    }
+    if (isAbortError(err)) throw err;
+    throw new ApiError(0, fallbackNetworkError, err);
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener("abort", onParentAbort);
+  }
+
+  let payload: unknown = null;
+  const rawCt = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const isJson = rawCt === "application/json" || rawCt.endsWith("+json");
+  if (isJson) {
+    try {
+      payload = await res.json();
+    } catch {
+      if (res.ok) throw new ApiError(502, "Malformed JSON response from local backend.");
+      payload = null;
+    }
+  } else if (res.ok) {
+    await res.text().catch(() => "");
+    throw new ApiError(502, "Unexpected non-JSON response from local backend.");
+  } else {
+    await res.text().catch(() => "");
+  }
+
+  if (!res.ok) {
+    throw new ApiError(res.status, extractErrorMessage(res.status, payload), payload);
+  }
+  return payload as T;
+}
+
+export async function extractLineupOcr(
+  input:
+    | { file: File }
+    | { fromLive: true }
+    | { videoId: string; timestampS?: number },
+  signal?: AbortSignal,
+): Promise<LineupExtractResponse> {
+  const formData = new FormData();
+  if ("file" in input) {
+    formData.append("image", input.file, input.file.name);
+  } else if ("fromLive" in input) {
+    formData.append("from_live", "true");
+  } else {
+    formData.append("video_id", input.videoId);
+    formData.append("timestamp_s", String(input.timestampS ?? 0));
+  }
+  return postFormDataJson<LineupExtractResponse>(
+    "/api/v1/lineups/extract",
+    formData,
+    "Backend unreachable during lineup OCR.",
+    signal,
+    60_000,
+  );
+}
+
+export function listSavedLineups(
+  params?: { video_id?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<SavedLineupResponse[]> {
+  return requestJson<SavedLineupResponse[]>(
+    `/api/v1/lineups${buildQuery({ video_id: params?.video_id, limit: params?.limit })}`,
+    { signal },
+  );
+}
+
+export function saveLineup(
+  body: SaveLineupRequest,
+  signal?: AbortSignal,
+): Promise<SavedLineupResponse> {
+  return requestJson<SavedLineupResponse>("/api/v1/lineups", {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+export function deleteSavedLineup(
+  lineupId: string,
+  signal?: AbortSignal,
+): Promise<{ deleted: boolean; id: string }> {
+  return requestJson<{ deleted: boolean; id: string }>(
+    `/api/v1/lineups/${encodeSeg(lineupId)}`,
+    { method: "DELETE", signal },
+  );
+}
+
 // --- Phase 2: Videos, Jobs, Results & Heatmaps ---
 
 export function uploadVideo(
@@ -349,6 +476,29 @@ export function listVideos(
 
 export function listCvModels(signal?: AbortSignal): Promise<CvModelsCatalogResponse> {
   return requestJson<CvModelsCatalogResponse>("/api/v1/videos/models", { signal });
+}
+
+export async function importCvModel(
+  file: File,
+  options: {
+    acknowledgePickleRisk: boolean;
+    profile?: "football_4class" | "futsal_4class" | "custom_local";
+    licenseNote?: string;
+    signal?: AbortSignal;
+  },
+): Promise<CvModelsCatalogResponse["models"][number]> {
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  formData.append("acknowledge_pickle_risk", options.acknowledgePickleRisk ? "true" : "false");
+  formData.append("profile", options.profile ?? "football_4class");
+  formData.append("license_note", options.licenseNote ?? "");
+  return postFormDataJson<CvModelsCatalogResponse["models"][number]>(
+    "/api/v1/models/import",
+    formData,
+    "Backend unreachable while importing model.",
+    options.signal,
+    UPLOAD_TIMEOUT_MS,
+  );
 }
 
 /**

@@ -189,12 +189,14 @@ export interface CvModelEntry {
   profile: string;
   classes: string[];
   license_note: string;
+  sha256?: string | null;
 }
 
 export interface CvModelsCatalogResponse {
   default_model: string;
   models: CvModelEntry[];
   security_notice: string;
+  guidance?: string;
 }
 
 export type PossessionEstimate =
@@ -1076,6 +1078,11 @@ export interface UpdateCheckResponse {
   repository: string;
   cached: boolean;
   message: string;
+  asset_name?: string | null;
+  asset_url?: string | null;
+  asset_size_bytes?: number | null;
+  checksums_url?: string | null;
+  can_auto_update?: boolean;
 }
 
 // --- v2.0.0 Phase A: StatsBomb Events & Outcome Probabilities ---
@@ -1208,3 +1215,54 @@ export type MatchProbabilitiesResult =
       poisson_model: null;
       elo_model: null;
     });
+
+// --- v2.1.0: Optional CPU-Only Pre-Match Lineup OCR ---
+
+export interface LineupOcrStatus {
+  available: boolean;
+  engine: string;
+  install_hint: string;
+}
+
+export interface LineupPlayer {
+  jersey_number: number | null;
+  name: string;
+  is_goalkeeper: boolean;
+  confidence?: number | null;
+}
+
+export interface LineupExtractResponse {
+  team_name: string;
+  formation: string | null;
+  head_coach: string | null;
+  players: LineupPlayer[];
+  raw_lines: string[];
+  warnings: string[];
+  source: "estimated";
+  ocr_engine: string;
+}
+
+export interface SaveLineupRequest {
+  video_id?: string | null;
+  match_id?: string | null;
+  team_name: string;
+  formation?: string | null;
+  head_coach?: string | null;
+  players: LineupPlayer[];
+  source: "estimated" | "user_verified";
+  notes?: string | null;
+}
+
+export interface SavedLineupResponse {
+  id: string;
+  video_id: string | null;
+  match_id: string | null;
+  team_name: string;
+  formation: string | null;
+  head_coach: string | null;
+  players: LineupPlayer[];
+  source: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}

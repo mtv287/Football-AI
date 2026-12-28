@@ -146,6 +146,21 @@ class RollingTeamClassifier:
             return ("unknown", round(conf, 3))
         return (label, round(conf, 3))
 
+    @property
+    def centers(self) -> tuple[np.ndarray, np.ndarray] | None:
+        return self._centers
+
+    @property
+    def separation(self) -> float:
+        return self._separation
+
+    def track_lab_median(self, track_id: int) -> tuple[float, float, float] | None:
+        samples = self._samples.get(track_id)
+        if not samples:
+            return None
+        arr = np.median(np.asarray(samples, dtype=np.float32), axis=0)
+        return (float(arr[0]), float(arr[1]), float(arr[2]))
+
 
 @dataclass(frozen=True)
 class _WindowFrame:

@@ -101,6 +101,42 @@ export function startOllama(): Promise<void> {
   return invoke<void>("start_ollama");
 }
 
+export interface ApplyUpdateRequest {
+  asset_url: string;
+  checksums_url: string;
+  target_version: string;
+}
+
+export type UpdateProgressStage =
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "restarting"
+  | "error"
+  | (string & {});
+
+export interface UpdateProgressEvent {
+  stage: UpdateProgressStage;
+  percent: number | null;
+  bytes_downloaded: number;
+  total_bytes: number | null;
+  message: string;
+  done: boolean;
+  ok: boolean | null;
+}
+
+export function applyAppUpdate(request: ApplyUpdateRequest): Promise<void> {
+  return invoke<void>("apply_app_update", { request });
+}
+
+export function listenUpdateProgress(
+  handler: (event: UpdateProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<UpdateProgressEvent>("update:progress", (ev) => {
+    handler(ev.payload);
+  });
+}
+
 export function listenRuntimeProgress(
   handler: (event: RuntimeProgressEvent) => void,
 ): Promise<UnlistenFn> {

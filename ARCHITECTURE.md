@@ -100,7 +100,8 @@ flowchart LR
 | `video/probe.py` | Hardened `ffprobe` metadata extraction + container/codec/4K/120fps/duration allowlists |
 | `video/sampler.py` | Sequential chunked OpenCV frame sampler (`grab()` skip + `retrieve()` sampled frames) |
 | `cv/roi.py`, `models_catalog.py` | Normalized 4-corner Pitch ROI polygon filtering (point-in-polygon) + local-only `models/` catalog (bare `.pt` only, no symlinks, zero auto-download, zero `torch` in FastAPI) |
-| `cv/ball_tracker.py`, `possession.py` | Timestamp-based alpha-beta ball smoother with box-size/aspect outlier gate & 2-frame jump re-acquisition + strictly quality-gated `estimated` possession % and pass count estimation |
+| `cv/ball_tracker.py`, `possession.py`, `officials.py` | Adaptive-conf alpha-beta ball smoother with area/aspect, head-overlap suppression, EMA box size & 2-frame jump re-acquisition + fallback COCO touchline/kit official heuristic + strictly quality-gated `estimated` possession % and passes |
+| `cv/lineup_ocr.py`, `api/lineups.py`, `storage/lineup_repo.py` | Optional CPU-only `rapidocr` v3 + `onnxruntime` pre-match lineup OCR (zero `torch`/VRAM, `ocr_limiter`), deterministic parser (`estimated`), and `pre_match_lineups` persistence (`SCHEMA_VERSION=4`) |
 | `cv/pipeline.py` | Lazy-loading YOLO11n or local 4-class football/futsal weights (`player`/`goalkeeper`/`referee`/`ball`) + per-class ByteTrack + ROI & ball filtering + atomic chunk persistence |
 | `cv/team.py` | Upper-torso HSV grass mask + CIELAB KMeans (`k=2`) with singleton-outlier fallback (`estimated`) |
 | `cv/heatmap.py` | Normalized `image_normalized` 2D density grid + atomic Unicode-safe OpenCV PNG renderer (`estimated`) |

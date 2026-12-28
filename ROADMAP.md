@@ -11,6 +11,7 @@
 | 6 | Live analysis: stream ingestion (`file_replay`, webcam, opt-in SSRF-hardened `stream_url`), isolated real-time sampled CV worker, bounded rolling analytics & heatmaps, `/live` SSE/JPEG studio | **Completed (2026-12-26)** |
 | 7 | Optimization & release: profiling, dependency/secret audits, `v1.0.0` manifests, manual GitHub Releases update check, NSIS installer packaging, university demo script | **Completed (2026-12-26)** |
 | 8 | **`v2.0.0`** Desktop polish, StatsBomb events & Poisson/Elo probabilities (`SCHEMA_VERSION=3`), Pitch ROI, 4-class local YOLO, ball smoother, gated possession/passes, deadline-paced + optional WGC capture | **Completed (2026-12-27)** |
+| 9 | **`v2.1.0`** Stable `FootballAI-win64x.zip`, pure-Rust staged self-updater, tightened ball filter + COCO official heuristic + local 4-class import, optional CPU-only RapidOCR v3 lineup extraction (`SCHEMA_VERSION=4`) | **Completed (2026-12-28)** |
 
 ## Phase 1 acceptance criteria
 - [x] CUDA works (`torch 2.16.0+cu132`, FP16 1024x1024 matmul 0.19–0.23 ms on RTX 3050)

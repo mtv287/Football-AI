@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
-import { ArrowRight, Film, Play, RefreshCw } from "lucide-react";
+import { ArrowRight, Film, Play, RefreshCw, ScanText } from "lucide-react";
 import { listJobs, listVideos } from "@/lib/api";
 import { formatBytes, formatDateTime, formatDuration, formatPercent } from "@/lib/format";
 import { jobHref } from "@/lib/routes";
 import { useI18n } from "@/lib/i18n";
 import type { VideoResponse } from "@/lib/types";
 import { usePolling } from "@/lib/use-polling";
+import { LineupOcrModal } from "@/components/cv/LineupOcrModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -19,6 +20,7 @@ import { VideoUploadDropzone } from "@/components/videos/VideoUploadDropzone";
 export default function VideosLabPage() {
   const { t } = useI18n();
   const [selectedVideo, setSelectedVideo] = useState<VideoResponse | null>(null);
+  const [ocrOpen, setOcrOpen] = useState(false);
 
   const loadLab = useCallback(async (signal: AbortSignal) => {
     const [videos, jobs] = await Promise.all([
@@ -54,16 +56,26 @@ export default function VideosLabPage() {
           </h1>
           <p className="mt-1 text-[13px] text-[#9ca8b8]">{t.videos.subtitle}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => void refresh(true)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 text-[#788496] ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
-          />
-          {t.common.refresh}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOcrOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]"
+          >
+            <ScanText className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            {t.cvUpgrades.ocrButton}
+          </button>
+          <button
+            type="button"
+            onClick={() => void refresh(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#101318] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#161b22]"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-[#788496] ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
+            />
+            {t.common.refresh}
+          </button>
+        </div>
       </section>
 
       <VideoUploadDropzone onUploaded={handleUploaded} />
@@ -227,6 +239,10 @@ export default function VideosLabPage() {
           onClose={() => setSelectedVideo(null)}
           onCreated={handleJobCreated}
         />
+      ) : null}
+
+      {ocrOpen ? (
+        <LineupOcrModal videos={data?.videos ?? []} onClose={() => setOcrOpen(false)} />
       ) : null}
     </div>
   );

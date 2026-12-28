@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   ChevronDown,
@@ -16,8 +16,10 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
+import { ModelsPanel } from "@/components/runtimes/ModelsPanel";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { getHealth } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import {
   isBackendOnline,
@@ -57,6 +59,23 @@ export default function RuntimesPage() {
 
   const logEndRef = useRef<HTMLPreElement | null>(null);
   const isMountedRef = useRef(true);
+  const [webBackendOnline, setWebBackendOnline] = useState(false);
+
+  const probeWebHealth = useCallback(async (signal?: AbortSignal) => {
+    try {
+      await getHealth(signal);
+      if (isMountedRef.current && !signal?.aborted) setWebBackendOnline(true);
+    } catch {
+      if (isMountedRef.current && !signal?.aborted) setWebBackendOnline(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (desktopMode !== false) return;
+    const ctrl = new AbortController();
+    void probeWebHealth(ctrl.signal);
+    return () => ctrl.abort();
+  }, [desktopMode, probeWebHealth]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -208,6 +227,8 @@ export default function RuntimesPage() {
             <ArrowRight className="h-3.5 w-3.5 text-[#788496]" aria-hidden="true" />
           </Link>
         </section>
+
+        <ModelsPanel backendOnline={webBackendOnline} />
       </div>
     );
   }
@@ -407,6 +428,8 @@ export default function RuntimesPage() {
           </div>
         ) : null}
       </section>
+
+      <ModelsPanel backendOnline={backendOnline} />
     </div>
   );
 }

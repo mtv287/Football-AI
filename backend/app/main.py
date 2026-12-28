@@ -20,9 +20,11 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import chat, football, health, intelligence, live, system, videos
+from app.api import chat, football, health, intelligence, lineups, live, system, videos
 from app.config import Settings, get_settings
 from app.cv.jobs import JobManager, SubprocessCVRunner
+from app.cv.lineup_ocr import MAX_LINEUP_IMAGE_BYTES
+from app.cv.models_catalog import MODEL_MAX_IMPORT_BYTES
 from app.cv.protocols import CVRunner
 from app.football.collectors.base import FootballCollector
 from app.football.sync import FootballSyncManager, build_default_collectors
@@ -40,12 +42,15 @@ from app.services.update_checker import UpdateChecker
 from app.storage.db import init_db
 from app.storage.football_repo import SQLiteFootballDataRepository
 from app.storage.intelligence_repo import SQLiteIntelligenceRepository, SQLiteKnowledgeIndex
+from app.storage.lineup_repo import SQLiteLineupRepository
 from app.storage.repository import SQLiteAnalysisRepository
 from app.video.probe import FFprobeProber, VideoProber
 
 logger = logging.getLogger(__name__)
 
 UPLOAD_PATH = "/api/v1/videos"
+MODEL_IMPORT_PATH = "/api/v1/models/import"
+LINEUP_EXTRACT_PATH = "/api/v1/lineups/extract"
 UPLOAD_ENVELOPE_OVERHEAD = 64 * 1024  # multipart headers slack
 
 SECURITY_HEADERS = {
@@ -72,11 +77,18 @@ class _StreamingBodyLimitMiddleware:
 
         method = str(scope.get("method", "GET")).upper()
         path = str(scope.get("path", ""))
-        limit = (
-            self._settings.video_max_upload_bytes + UPLOAD_ENVELOPE_OVERHEAD
-            if method == "POST" and path == UPLOAD_PATH
-            else self._settings.max_body_bytes
-        )
+        is_multipart_upload = False
+        if method == "POST" and path == UPLOAD_PATH:
+            limit = self._settings.video_max_upload_bytes + UPLOAD_ENVELOPE_OVERHEAD
+            is_multipart_upload = True
+        elif method == "POST" and path == MODEL_IMPORT_PATH:
+            limit = MODEL_MAX_IMPORT_BYTES + UPLOAD_ENVELOPE_OVERHEAD
+            is_multipart_upload = True
+        elif method == "POST" and path == LINEUP_EXTRACT_PATH:
+            limit = MAX_LINEUP_IMAGE_BYTES + UPLOAD_ENVELOPE_OVERHEAD
+            is_multipart_upload = True
+        else:
+            limit = self._settings.max_body_bytes
 
         # Reject invalid/oversized Content-Length or dual Content-Length + Transfer-Encoding.
         headers = scope.get("headers") or []
@@ -100,8 +112,39 @@ class _StreamingBodyLimitMiddleware:
                 await resp(scope, receive, send)
                 return
 
-        is_upload = method == "POST" and path == UPLOAD_PATH
-        if is_upload or method in ("GET", "HEAD", "OPTIONS"):
+        if is_multipart_upload:
+            received = 0
+            limit_exceeded = False
+
+            async def _counting_receive() -> dict[str, Any]:
+                nonlocal received, limit_exceeded
+                msg = await receive()
+                if msg.get("type") == "http.request":
+                    body = msg.get("body") or b""
+                    if body:
+                        received += len(body)
+                        if received > limit:
+                            limit_exceeded = True
+                            raise _StreamLimitExceeded
+                return msg
+
+            async def _guarded_send(message: dict[str, Any]) -> None:
+                if limit_exceeded:
+                    return
+                await send(message)
+
+            try:
+                await self._app(scope, _counting_receive, _guarded_send)
+            except _StreamLimitExceeded:
+                resp = JSONResponse(
+                    {"detail": "request body too large"},
+                    status_code=413,
+                    headers=SECURITY_HEADERS,
+                )
+                await resp(scope, receive, send)
+            return
+
+        if method in ("GET", "HEAD", "OPTIONS"):
             await self._app(scope, receive, send)
             return
 
@@ -138,6 +181,10 @@ class _StreamingBodyLimitMiddleware:
             return await receive()
 
         await self._app(scope, _replay_receive, send)
+
+
+class _StreamLimitExceeded(Exception):
+    pass
 
 
 def _build_ollama_client(settings: Settings) -> OllamaClient:
@@ -251,6 +298,8 @@ def create_app(
                 settings.football_sync_max_waiting,
             )
             app.state.rag_index_limiter = ConcurrencyLimiter("rag_index", 1, 1)
+            app.state.ocr_limiter = ConcurrencyLimiter("ocr", 1, 2)
+            app.state.model_import_limiter = ConcurrencyLimiter("model_import", 1, 1)
 
             db_path = settings.resolved_db_path
             await asyncio.to_thread(init_db, db_path)
@@ -272,6 +321,7 @@ def create_app(
 
             app.state.repo = repo
             app.state.football_repo = football_repo
+            app.state.lineup_repo = SQLiteLineupRepository(db_path)
             intelligence_repo = SQLiteIntelligenceRepository(db_path)
             knowledge_index = SQLiteKnowledgeIndex(db_path)
             embedder = build_embedding_provider(settings)
@@ -401,6 +451,7 @@ def create_app(
     app.include_router(system.router)
     app.include_router(chat.router)
     app.include_router(videos.router)
+    app.include_router(lineups.router)
     app.include_router(live.router)
     app.include_router(football.router)
     app.include_router(intelligence.router)

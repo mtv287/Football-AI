@@ -48,6 +48,10 @@ Target ≥ 80 %. Run: `.\.venv\Scripts\python.exe -m pytest --cov=app --cov-repo
   - `test_storage.py` (v2→v3 atomic migration with `match_team_stats`, `match_events`, and 4-class `tracks`/`detections` CHECK rebuild), `test_statsbomb_events.py`, `test_intelligence_probabilities.py` (leakage-safe Dixon-Coles Poisson + Elo, exact 100.0% rounding, `insufficient_data` gating).
   - `test_cv_roi.py`, `test_cv_ball_tracker.py`, `test_cv_possession.py`, `test_cv_models_catalog.py`, expanded `test_cv_pipeline.py` (4-class + ROI + referee exclusion), `scripts/bench_screen_capture.py` (WGC vs buffer-reused `PrintWindow` vs `ImageGrab`), and expanded `test_intelligence_eval.py` (StatsBomb/probability queries + quality-gated CV possession/passes).
   - Frontend `RuntimesPage.test.tsx` (persistent context), `AppShell.test.tsx` (clickable `VersionUpdateCard` popover), `MatchIntel.test.tsx` (`MatchProbabilitiesCard`, `MatchEventsPanel`), `PitchRoiEditor.test.tsx`, and `LabAndSync.test.tsx` (model selector + ROI).
+- **`v2.1.0` Self-Updater, Ball/Official Hardening, 4-Class Import & CPU Lineup OCR:**
+  - Rust `updater::tests` (5 tests: strict GitHub asset/redirect allowlist, `SHA256SUMS.txt` parsing, protected-dir & forbidden-ext/reserved-name rejection, full staged swap preserving `data/`/`uploads/`/`models/`/`backend/.env`/`backend/.venv/`, tampered & unlisted-file rejection), `cargo fmt --check`, `cargo test --lib` (`25/25`), `cargo clippy --all-targets -- -D warnings`.
+  - Backend `test_update_checker.py` (`45/45`), `test_cv_ball_tracker.py`, `test_cv_officials.py`, `test_cv_models_catalog.py`, `test_lineup_ocr.py` (including live CPU `rapidocr` v3 smoke test with zero `torch` import), `test_storage.py` (v0/v2/v3→v4 migration): `350 passed, 8 skipped`, `ruff` clean, `verify_env.py` CUDA OK.
+  - Frontend `V210Features.test.tsx` (`VersionUpdateCard` **Update & Restart**, `ModelsPanel` pickle/AGPL notice, `LineupOcrModal` unavailable hint): `62/62` Vitest tests, `tsc --noEmit` & `eslint .` clean.
 
 ## Results log
 | Date | Suite | Result |
