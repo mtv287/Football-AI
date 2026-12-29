@@ -108,6 +108,7 @@ class CreateJobRequest(BaseModel):
     ball_conf: float | None = Field(default=None, gt=0.0, lt=1.0, allow_inf_nan=False)
     roi_polygon: list[list[float]] | None = None
     pitch_calibration: dict[str, Any] | None = None
+    ball_tiled_pass: bool = False
     unload_ollama: bool | None = None
 
     @field_validator("imgsz")
@@ -633,6 +634,7 @@ async def create_analysis_job(
         grid_h=s.cv_heatmap_grid_h,
         roi_polygon=roi_tuple,
         pitch_calibration=req.pitch_calibration,
+        ball_tiled_pass=req.ball_tiled_pass,
     )
     unload = (
         req.unload_ollama if req.unload_ollama is not None else s.cv_unload_ollama_default

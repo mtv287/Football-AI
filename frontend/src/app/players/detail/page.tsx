@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bot } from "lucide-react";
+import { Bot } from "lucide-react";
 import { getPlayerStats, getPlayerSummary, isAbortError } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import { readDetailId, teamHref } from "@/lib/routes";
 import type { PlayerStatsResponse, PlayerSummaryResult } from "@/lib/types";
+import { BackButton } from "@/components/ui/BackButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 
@@ -98,12 +99,7 @@ function PlayerDetailContent({ playerId }: { playerId: string | null }) {
   return (
     <div className="space-y-6">
       <section className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] pb-4">
-        <Link
-          href="/players"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9ca8b8] transition-colors hover:text-slate-100"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Players
-        </Link>
+        <BackButton fallbackHref="/players" label="Back to Players" />
         {player ? (
           <Link
             href={`/chat?player_id=${encodeURIComponent(player.id)}`}

@@ -41,6 +41,7 @@ class LiveConfig:
     team_1_match_side: Literal["home", "away"] | None = None
     match_duration_min: float = 90.0
     pitch_calibration: dict[str, Any] | None = None
+    ball_tiled_pass: bool = False
 
     def to_public_dict(self, *, redacted_source: str | None = None) -> dict[str, Any]:
         return {
@@ -72,6 +73,7 @@ class LiveConfig:
             "team_1_match_side": self.team_1_match_side,
             "match_duration_min": self.match_duration_min,
             "pitch_calibration": self.pitch_calibration,
+            "ball_tiled_pass": self.ball_tiled_pass,
         }
 
 

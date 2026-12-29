@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bot, FileText, RefreshCw } from "lucide-react";
+import { Bot, FileText, RefreshCw } from "lucide-react";
 import {
   ApiError,
   createReport,
@@ -21,6 +21,7 @@ import type {
   JobResultsResponse,
   MatchLinkResponse,
 } from "@/lib/types";
+import { BackButton } from "@/components/ui/BackButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { PaginationControls } from "@/components/ui/PaginationControls";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -179,12 +180,7 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
     <div className="space-y-6">
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
         <div>
-          <Link
-            href="/videos"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9ca8b8] transition-colors hover:text-slate-100"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to Video &amp; CV Lab
-          </Link>
+          <BackButton fallbackHref="/videos" label="Back to Video & CV Lab" />
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-100">
               {summary?.video_name ?? (jobId ? `CV Job ${jobId.slice(0, 8)}` : "CV Job")}

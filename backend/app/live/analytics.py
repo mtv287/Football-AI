@@ -7,6 +7,7 @@ and mirrors Phase 2/4 honesty tags: ``measured`` vs ``estimated`` (``image_norma
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections import OrderedDict, deque
 from dataclasses import dataclass
@@ -16,7 +17,11 @@ import numpy as np
 
 from app.cv.heatmap import build_density_grid
 from app.cv.models import RawDetection, TeamId
-from app.cv.possession import PossessionFrame, estimate_possession_and_passes
+from app.cv.possession import (
+    PossessionFrame,
+    compute_pitch_ball_coverage,
+    estimate_possession_and_passes,
+)
 from app.cv.team import (
     MIN_ASSIGNMENT_CONFIDENCE,
     MIN_CLUSTER_SEPARATION,
@@ -426,6 +431,8 @@ class RollingLiveAnalytics:
         ball_det_count: int,
         has_ball_data: bool,
         possession_estimated: bool = False,
+        possession_confidence_tier: str | None = None,
+        possession_sample_count: int = 0,
         passes_estimated: bool = False,
     ) -> dict[str, Any]:
         warnings = [
@@ -436,6 +443,13 @@ class RollingLiveAnalytics:
             warnings.append(
                 f"Low ball sample coverage ({win_ball_ratio:.1%}, {ball_det_count} dets); "
                 "ball spatial & proximity analytics are withheld as insufficient_data."
+            )
+        if possession_confidence_tier == "low_coverage":
+            warnings.append(
+                f"Estimated possession uses low-coverage directional tier "
+                f"(n={possession_sample_count} controlled ball frames, "
+                f"coverage={win_ball_ratio:.1%}); try 960px/1280px, 2x2 tiled ball pass, "
+                "or 4-class weights for higher recall."
             )
         if win_p_dets > 0 and unknown_ratio > TEAM_RELIABLE_MAX_UNKNOWN_RATIO:
             warnings.append(
@@ -516,8 +530,22 @@ class RollingLiveAnalytics:
         session_ball_ratio = (
             self._total_frames_with_ball / self._total_frames if self._total_frames else 0.0
         )
+        cut_spike_seqs: set[int] = set()
+        if len(agg.counts) >= 2:
+            med_c = float(np.median(agg.counts))
+            spike_thresh = max(4.0, 0.5 * med_c)
+            win_list = list(self._window)
+            for idx, (a, b) in enumerate(itertools.pairwise(agg.counts)):
+                if abs(b - a) >= spike_thresh and idx + 1 < len(win_list):
+                    cut_spike_seqs.add(win_list[idx + 1].seq)
+        ball_cov = compute_pitch_ball_coverage(
+            [(f.seq, len(f.players), bool(f.balls)) for f in self._window],
+            total_frames=agg.win_len,
+            cut_spike_frames=cut_spike_seqs,
+        )
+        effective_win_ball_ratio = ball_cov.effective_ball_ratio
         has_ball_data = (
-            win_ball_ratio >= self._ball_min_ratio
+            effective_win_ball_ratio >= self._ball_min_ratio
             and len(agg.ball_pts) >= MIN_BALL_DETECTIONS_FOR_ANALYTICS
         )
         base_ts = self._window[0].monotonic_ts if self._window else 0.0
@@ -534,6 +562,7 @@ class RollingLiveAnalytics:
         possession_est, pass_est = estimate_possession_and_passes(
             poss_frames,
             ball_detection_ratio=win_ball_ratio,
+            pitch_ball_detection_ratio=ball_cov.pitch_ball_detection_ratio,
             unknown_team_ratio=unknown_ratio,
             sample_fps=self._sample_fps,
             ball_min_ratio=self._ball_min_ratio,
@@ -567,6 +596,10 @@ class RollingLiveAnalytics:
             "ball_detections_window": len(agg.ball_pts),
             "frames_with_ball_window": agg.win_ball_frames,
             "ball_detection_ratio": round(win_ball_ratio, 4),
+            "pitch_frames_count": ball_cov.pitch_frames_count,
+            "pitch_frames_with_ball": ball_cov.pitch_frames_with_ball,
+            "non_pitch_frames_excluded": ball_cov.non_pitch_frames_excluded,
+            "pitch_ball_detection_ratio": ball_cov.pitch_ball_detection_ratio,
             "session_ball_detection_ratio": round(session_ball_ratio, 4),
             "roi_filtered_out_count": roi_filtered_out_count,
         }
@@ -613,7 +646,7 @@ class RollingLiveAnalytics:
                         round(sum(agg.sep_dx) / len(agg.sep_dx), 4) if agg.sep_dx else None
                     ),
                 },
-                "ball_analytics": self._compute_ball_block(win_ball_ratio, has_ball_data),
+                "ball_analytics": self._compute_ball_block(effective_win_ball_ratio, has_ball_data),
                 "possession_estimate": possession_est,
                 "pass_estimate": pass_est,
             },
@@ -622,10 +655,12 @@ class RollingLiveAnalytics:
                 win_p_dets=win_p_dets,
                 avg_players=avg_players,
                 unknown_ratio=unknown_ratio,
-                win_ball_ratio=win_ball_ratio,
+                win_ball_ratio=effective_win_ball_ratio,
                 ball_det_count=len(agg.ball_pts),
                 has_ball_data=has_ball_data,
                 possession_estimated=possession_est.get("status") == "estimated",
+                possession_confidence_tier=possession_est.get("confidence_tier"),
+                possession_sample_count=int(possession_est.get("controlled_frames", 0) or 0),
                 passes_estimated=pass_est.get("status") == "estimated",
             ),
         }

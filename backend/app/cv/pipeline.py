@@ -12,8 +12,9 @@ never dropped by ByteTrack's IoU confirmation gate, and player/ball track IDs ne
 from __future__ import annotations
 
 import logging
+import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,7 +40,74 @@ logger = logging.getLogger(__name__)
 COCO_PERSON = 0
 COCO_BALL = 32
 DEFAULT_MAX_SAMPLED_FRAMES = 15_000
+TILED_BALL_SKIP_CONF = 0.35
+TILED_BALL_OVERLAP = 0.10
 ProgressCallback = Callable[[float, str, int], None]
+
+
+def build_2x2_tile_boxes(
+    width: int, height: int, *, overlap: float = TILED_BALL_OVERLAP
+) -> tuple[tuple[int, int, int, int], ...]:
+    """Return 4 overlapping (x1, y1, x2, y2) crop boxes for small-object ball recall."""
+    if width < 64 or height < 64:
+        return ()
+    ov = max(0.0, min(0.25, overlap)) * 0.5
+    mid_x_hi = min(width, max(1, round(width * (0.5 + ov))))
+    mid_x_lo = max(0, min(width - 1, round(width * (0.5 - ov))))
+    mid_y_hi = min(height, max(1, round(height * (0.5 + ov))))
+    mid_y_lo = max(0, min(height - 1, round(height * (0.5 - ov))))
+    return (
+        (0, 0, mid_x_hi, mid_y_hi),
+        (mid_x_lo, 0, width, mid_y_hi),
+        (0, mid_y_lo, mid_x_hi, height),
+        (mid_x_lo, mid_y_lo, width, height),
+    )
+
+
+def _box_iou(
+    a: tuple[float, float, float, float], b: tuple[float, float, float, float]
+) -> float:
+    ix1 = max(a[0], b[0])
+    iy1 = max(a[1], b[1])
+    ix2 = min(a[2], b[2])
+    iy2 = min(a[3], b[3])
+    iw = max(0.0, ix2 - ix1)
+    ih = max(0.0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def merge_ball_detections_nms(
+    detections: Sequence[RawDetection], *, iou_threshold: float = 0.40
+) -> list[RawDetection]:
+    """Deduplicate overlapping ball detections from full-frame + 2x2 tiled passes."""
+    if len(detections) <= 1:
+        return list(detections)
+    ordered = sorted(detections, key=lambda d: d.conf, reverse=True)
+    kept: list[RawDetection] = []
+    for cand in ordered:
+        cx = (cand.bbox[0] + cand.bbox[2]) * 0.5
+        cy = (cand.bbox[1] + cand.bbox[3]) * 0.5
+        c_dim = max(cand.bbox[2] - cand.bbox[0], cand.bbox[3] - cand.bbox[1])
+        duplicate = False
+        for prev in kept:
+            if _box_iou(cand.bbox, prev.bbox) >= iou_threshold:
+                duplicate = True
+                break
+            px = (prev.bbox[0] + prev.bbox[2]) * 0.5
+            py = (prev.bbox[1] + prev.bbox[3]) * 0.5
+            p_dim = max(prev.bbox[2] - prev.bbox[0], prev.bbox[3] - prev.bbox[1])
+            if math.hypot(cx - px, cy - py) <= 0.5 * max(c_dim, p_dim):
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(cand)
+    return kept
 
 _CLASS_TRACK_ID_OFFSETS: dict[ObjectClass, int] = {
     "player": 0,
@@ -218,6 +286,7 @@ class YoloByteTrackAnalyzer:
         # 2) Keep raw ball detections directly so fast-moving balls aren't dropped by ByteTrack.
         ball_ids = [cid for cid, mapped in self._class_map.items() if mapped == "ball"]
         if ball_ids:
+            ball_out: list[RawDetection] = []
             ball_match = cls_tensor == ball_ids[0]
             for extra_id in ball_ids[1:]:
                 ball_match = ball_match | (cls_tensor == extra_id)
@@ -233,7 +302,44 @@ class YoloByteTrackAnalyzer:
                         round(float(xyxy[2]), 2),
                         round(float(xyxy[3]), 2),
                     )
-                    out.append(RawDetection("ball", bbox, round(float(conf), 4), None))
+                    ball_out.append(RawDetection("ball", bbox, round(float(conf), 4), None))
+
+            # Optional 2x2 overlapping tiled pass when full-frame ball recall is absent or weak.
+            skip_floor = max(TILED_BALL_SKIP_CONF, self._config.ball_conf)
+            if self._config.ball_tiled_pass and not any(d.conf >= skip_floor for d in ball_out):
+                fh, fw = image.shape[:2]
+                tile_boxes = build_2x2_tile_boxes(fw, fh)
+                if tile_boxes:
+                    tile_images = [image[y1:y2, x1:x2] for x1, y1, x2, y2 in tile_boxes]
+                    tile_kwargs: dict[str, Any] = {
+                        "classes": ball_ids,
+                        "imgsz": min(640, self._config.imgsz),
+                        "conf": self._config.ball_conf,
+                        "device": self._device,
+                        "verbose": False,
+                    }
+                    if self._use_fp16:
+                        tile_kwargs["quantize"] = 16
+                    tile_results = model.predict(tile_images, **tile_kwargs)
+                    for (ox, oy, _, _), tres in zip(tile_boxes, tile_results, strict=False):
+                        if tres is None or tres.boxes is None or len(tres.boxes) == 0:
+                            continue
+                        for xyxy, conf in zip(
+                            tres.boxes.xyxy.cpu().tolist(),
+                            tres.boxes.conf.cpu().tolist(),
+                            strict=True,
+                        ):
+                            remapped = (
+                                round(max(0.0, min(float(fw), float(xyxy[0]) + ox)), 2),
+                                round(max(0.0, min(float(fh), float(xyxy[1]) + oy)), 2),
+                                round(max(0.0, min(float(fw), float(xyxy[2]) + ox)), 2),
+                                round(max(0.0, min(float(fh), float(xyxy[3]) + oy)), 2),
+                            )
+                            ball_out.append(
+                                RawDetection("ball", remapped, round(float(conf), 4), None)
+                            )
+                    ball_out = merge_ball_detections_nms(ball_out)
+            out.extend(ball_out)
 
         return out
 
@@ -380,7 +486,7 @@ def run_analysis_pipeline(
     )
 
     roi_poly = validate_roi_polygon(config.roi_polygon)
-    ball_filter = BallTemporalFilter(sample_fps=config.sample_fps)
+    ball_filter = BallTemporalFilter(sample_fps=config.sample_fps, roi_polygon=roi_poly)
     team_clf = JerseyTeamClassifier()
     tracks: dict[int, _TrackAccumulator] = {}
     player_pts: dict[int | None, list[tuple[float, float]]] = {}
@@ -562,7 +668,12 @@ def run_analysis_pipeline(
         "player_conf": config.player_conf,
         "ball_conf": config.ball_conf,
         "tracker": "bytetrack_per_class",
-        "ball_method": "alpha_beta_smoothed_yolo",
+        "ball_method": (
+            "kalman_smoothed_yolo_tiled"
+            if config.ball_tiled_pass
+            else "kalman_smoothed_yolo"
+        ),
+        "ball_tiled_pass": config.ball_tiled_pass,
         "team_method": "hsv_grass_mask_cielab_kmeans_k2",
         "coordinate_space": "image_normalized",
         "roi_enabled": roi_poly is not None,

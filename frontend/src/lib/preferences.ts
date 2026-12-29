@@ -40,6 +40,7 @@ export interface CvJobPreferences {
   player_conf?: number;
   ball_conf?: number;
   unload_ollama?: boolean;
+  ball_tiled_pass?: boolean;
   roi_polygon?: RoiPolygon | null;
   homography_preset?: HomographyPresetOption;
 }
@@ -51,6 +52,7 @@ export interface LiveStudioPreferences {
   window_s?: number;
   overlay?: boolean;
   unload_ollama?: boolean;
+  ball_tiled_pass?: boolean;
   scoreboard_preset?: ScoreboardPresetOption;
   match_duration_min?: 40 | 90;
   homography_preset?: HomographyPresetOption;
@@ -140,6 +142,7 @@ export function loadCvJobPrefs(): CvJobPreferences {
     out.ball_conf = raw.ball_conf;
   }
   if (typeof raw.unload_ollama === "boolean") out.unload_ollama = raw.unload_ollama;
+  if (typeof raw.ball_tiled_pass === "boolean") out.ball_tiled_pass = raw.ball_tiled_pass;
   if (raw.roi_polygon === null || isValidRoiPolygon(raw.roi_polygon)) {
     out.roi_polygon = raw.roi_polygon;
   }
@@ -170,6 +173,7 @@ export function loadLivePrefs(): LiveStudioPreferences {
   }
   if (typeof raw.overlay === "boolean") out.overlay = raw.overlay;
   if (typeof raw.unload_ollama === "boolean") out.unload_ollama = raw.unload_ollama;
+  if (typeof raw.ball_tiled_pass === "boolean") out.ball_tiled_pass = raw.ball_tiled_pass;
   if (
     typeof raw.scoreboard_preset === "string" &&
     VALID_SCOREBOARD_PRESETS.has(raw.scoreboard_preset)

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bot, Swords } from "lucide-react";
+import { Bot, Swords } from "lucide-react";
 import {
   getHeadToHead,
   getTeamAnalytics,
@@ -20,6 +20,7 @@ import type {
   TeamDetailResponse,
   TeamResponse,
 } from "@/lib/types";
+import { BackButton } from "@/components/ui/BackButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { FormPills } from "@/components/ui/FormPills";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
@@ -146,12 +147,7 @@ function TeamDetailContent({ teamId }: { teamId: string | null }) {
   return (
     <div className="space-y-6">
       <section className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232b36] pb-4">
-        <Link
-          href="/football"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9ca8b8] transition-colors hover:text-slate-100"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Football Data Hub
-        </Link>
+        <BackButton fallbackHref="/football" label="Back to Football Data Hub" />
         {detail ? (
           <Link
             href={`/chat?team_id=${encodeURIComponent(detail.id)}`}

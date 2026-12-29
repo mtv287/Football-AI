@@ -390,9 +390,14 @@ class MatchReportService:
             if poss_est.get("status") == "estimated" or pass_est.get("status") == "estimated":
                 parts: list[str] = []
                 if poss_est.get("status") == "estimated":
+                    tier_note = (
+                        f" (low coverage, n={poss_est['controlled_frames']})"
+                        if poss_est.get("confidence_tier") == "low_coverage"
+                        else ""
+                    )
                     parts.append(
                         f"possession {t0_lbl} {poss_est['team_0_pct']}% / "
-                        f"{t1_lbl} {poss_est['team_1_pct']}%"
+                        f"{t1_lbl} {poss_est['team_1_pct']}%{tier_note}"
                     )
                 if pass_est.get("status") == "estimated":
                     parts.append(

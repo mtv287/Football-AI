@@ -612,6 +612,14 @@ const MESSAGES = {
       possessionTitle: "Estimated Possession %",
       passesTitle: "Estimated Passes",
       passesWord: "passes",
+      lowCoverageBadge: "Low coverage",
+      pitchFramesRecall: "Pitch frames",
+      controlledFramesUnit: "controlled frames",
+      broadcastImgszHint:
+        "Tip: 960px or 1280px is recommended for full-match broadcast videos to improve small-ball recall.",
+      tiledBallLabel: "2×2 Tiled Small-Ball Pass",
+      tiledBallHint:
+        "Re-scans missed broadcast frames in 4 overlapping quadrants to boost distant ball recall (adds GPU time).",
       captureBackendLabel: "Capture",
       roiFilteredLabel: "ROI Filtered",
       insufficientData: "Insufficient data",
@@ -1336,6 +1344,14 @@ const MESSAGES = {
       possessionTitle: "Kiểm soát bóng Ước lượng %",
       passesTitle: "Số đường chuyền Ước lượng",
       passesWord: "đường chuyền",
+      lowCoverageBadge: "Độ phủ thấp",
+      pitchFramesRecall: "Khung sân",
+      controlledFramesUnit: "khung kiểm soát",
+      broadcastImgszHint:
+        "Gợi ý: Nên chọn 960px hoặc 1280px cho video phát sóng toàn trận để tăng khả năng bắt bóng nhỏ.",
+      tiledBallLabel: "Quét bóng nhỏ 2×2 ô (Tiled Pass)",
+      tiledBallHint:
+        "Quét lại các khung hình bị mất bóng theo 4 góc chồng lấn để bắt bóng ở xa tốt hơn (tăng thời gian GPU).",
       captureBackendLabel: "Bộ bắt hình",
       roiFilteredLabel: "Đã lọc ROI",
       insufficientData: "Chưa đủ dữ liệu",
@@ -2060,6 +2076,14 @@ const MESSAGES = {
       possessionTitle: "推定ボール支配率 %",
       passesTitle: "推定パス本数",
       passesWord: "本",
+      lowCoverageBadge: "低カバレッジ",
+      pitchFramesRecall: "ピッチフレーム",
+      controlledFramesUnit: "保持フレーム",
+      broadcastImgszHint:
+        "ヒント: フル試合の中継映像では小型ボール検出率向上のため 960px または 1280px を推奨します。",
+      tiledBallLabel: "2×2 タイル小型ボール検出パス",
+      tiledBallHint:
+        "ボール未検出フレームを4分割オーバーラップ再検出して遠距離ボール検出率を向上（GPU負荷増）。",
       captureBackendLabel: "キャプチャ",
       roiFilteredLabel: "ROI除外",
       insufficientData: "データ不足",

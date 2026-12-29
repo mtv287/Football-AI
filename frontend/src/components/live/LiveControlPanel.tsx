@@ -96,6 +96,9 @@ export function LiveControlPanel({
     initialPrefs.homography_preset ?? "off",
   );
   const [overlay, setOverlay] = useState<boolean>(initialPrefs.overlay ?? true);
+  const [ballTiledPass, setBallTiledPass] = useState<boolean>(
+    initialPrefs.ball_tiled_pass ?? false,
+  );
   const [unloadOllama, setUnloadOllama] = useState<boolean>(initialPrefs.unload_ollama ?? true);
   const [matches, setMatches] = useState<MatchResponse[]>([]);
   const [matchSetup, setMatchSetup] = useState<PreAnalysisMatchValue>({
@@ -151,6 +154,7 @@ export function LiveControlPanel({
       imgsz,
       window_s: windowS,
       overlay,
+      ball_tiled_pass: ballTiledPass,
       unload_ollama: unloadOllama,
       scoreboard_preset: scoreboardPreset,
       match_duration_min: matchDurationMin,
@@ -162,6 +166,7 @@ export function LiveControlPanel({
     imgsz,
     windowS,
     overlay,
+    ballTiledPass,
     unloadOllama,
     scoreboardPreset,
     matchDurationMin,
@@ -230,6 +235,7 @@ export function LiveControlPanel({
         : {}),
       match_duration_min: matchDurationMin,
       ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
+      ...(ballTiledPass ? { ball_tiled_pass: true } : {}),
       overlay,
       unload_ollama: unloadOllama,
     };
@@ -560,6 +566,9 @@ export function LiveControlPanel({
           </select>
         </label>
       </div>
+      <p className="-mt-1 text-[10.5px] leading-snug text-[#70869e]">
+        {t.cvUpgrades.broadcastImgszHint}
+      </p>
 
       {sources?.models && sources.models.length > 0 ? (
         <label className="block space-y-1.5 border-t border-[#1e2e40] pt-3.5 text-xs">
@@ -636,6 +645,21 @@ export function LiveControlPanel({
       </div>
 
       <div className="space-y-2 border-t border-[#1e2e40] pt-3.5 text-xs text-slate-200">
+        <label className="flex items-start gap-2.5">
+          <input
+            type="checkbox"
+            disabled={controlsDisabled}
+            checked={ballTiledPass}
+            onChange={(e) => setBallTiledPass(e.target.checked)}
+            className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+          />
+          <span>
+            <span className="block">{t.cvUpgrades.tiledBallLabel}</span>
+            <span className="block text-[10.5px] leading-snug text-[#70869e]">
+              {t.cvUpgrades.tiledBallHint}
+            </span>
+          </span>
+        </label>
         <label className="flex items-center gap-2.5">
           <input
             type="checkbox"

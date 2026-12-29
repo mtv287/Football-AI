@@ -1,4 +1,4 @@
-"""Ball temporal smoothing, adaptive confidence, overlap & outlier jump filter (batch & live CV)."""
+"""Ball temporal smoothing, Kalman short-gap prediction, ROI & jump gating (batch & live CV)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,13 @@ import math
 from dataclasses import dataclass
 
 from app.cv.models import RawDetection
+from app.cv.roi import RoiPolygon, point_in_polygon
+
+_INIT_POS_VAR = 0.0025
+_INIT_VEL_VAR = 0.25
+_PROCESS_POS_VAR = 1e-4
+_PROCESS_VEL_VAR = 0.05
+_BASE_MEAS_VAR = 0.0004
 
 
 @dataclass(frozen=True)
@@ -16,6 +23,8 @@ class BallFilterStats:
     ball_size_rejected: int
     ball_conf_rejected: int = 0
     ball_overlap_rejected: int = 0
+    ball_roi_rejected: int = 0
+    ball_predicted_detections: int = 0
 
     def to_dict(self) -> dict[str, int]:
         return {
@@ -25,6 +34,8 @@ class BallFilterStats:
             "ball_size_rejected": self.ball_size_rejected,
             "ball_conf_rejected": self.ball_conf_rejected,
             "ball_overlap_rejected": self.ball_overlap_rejected,
+            "ball_roi_rejected": self.ball_roi_rejected,
+            "ball_predicted_detections": self.ball_predicted_detections,
         }
 
 
@@ -43,8 +54,53 @@ def _is_player_head_overlap(
     return False
 
 
+def _kalman_predict_axis(
+    pos: float,
+    vel: float,
+    p_pos: float,
+    p_pv: float,
+    p_vel: float,
+    dt: float,
+    *,
+    decay: float,
+    max_speed: float,
+) -> tuple[float, float, float, float, float]:
+    """Advance a 1D constant-velocity Kalman state with velocity decay."""
+    pred_pos = pos + vel * dt
+    pred_vel = max(-max_speed, min(max_speed, vel * decay))
+    dt2 = dt * dt
+    np_pos = p_pos + 2.0 * dt * p_pv + dt2 * p_vel + _PROCESS_POS_VAR * dt
+    np_pv = decay * (p_pv + dt * p_vel)
+    np_vel = decay * decay * p_vel + _PROCESS_VEL_VAR * dt
+    return (pred_pos, pred_vel, max(1e-7, np_pos), np_pv, max(1e-6, np_vel))
+
+
+def _kalman_update_axis(
+    meas: float,
+    pred_pos: float,
+    pred_vel: float,
+    p_pos: float,
+    p_pv: float,
+    p_vel: float,
+    r_meas: float,
+    *,
+    max_speed: float,
+) -> tuple[float, float, float, float, float]:
+    """Perform 1D scalar measurement update on constant-velocity Kalman state."""
+    innov = meas - pred_pos
+    s = p_pos + r_meas
+    k_pos = p_pos / s
+    k_vel = p_pv / s
+    new_pos = max(0.0, min(1.0, pred_pos + k_pos * innov))
+    new_vel = max(-max_speed, min(max_speed, pred_vel + k_vel * innov))
+    np_pos = max(1e-7, (1.0 - k_pos) * p_pos)
+    np_pv = (1.0 - k_pos) * p_pv
+    np_vel = max(1e-6, p_vel - k_vel * p_pv)
+    return (new_pos, new_vel, np_pos, np_pv, np_vel)
+
+
 class BallTemporalFilter:
-    """Alpha-beta smoother with adaptive conf, head-overlap suppression, and jump re-acquisition."""
+    """2D constant-velocity Kalman ball tracker with velocity decay, pitch ROI & jump gating."""
 
     def __init__(
         self,
@@ -61,6 +117,9 @@ class BallTemporalFilter:
         size_alpha: float = 0.50,
         velocity_decay: float = 0.80,
         max_gap_s: float = 1.5,
+        roi_polygon: RoiPolygon | None = None,
+        max_predict_gap_frames: int = 4,
+        emit_predictions: bool = False,
     ) -> None:
         self._sample_fps = max(0.5, sample_fps)
         self._min_area_ratio = min_area_ratio
@@ -69,22 +128,35 @@ class BallTemporalFilter:
         self._max_aspect = max_aspect
         self._max_speed = max_speed_norm_per_s
         self._cold_start_conf = cold_start_conf
+        # Retained for API backward compatibility; Kalman gain handles smoothing adaptively.
         self._alpha = alpha
         self._beta = beta
         self._size_alpha = size_alpha
-        self._velocity_decay = velocity_decay
+        self._velocity_decay = max(0.1, min(1.0, velocity_decay))
         self._max_gap_s = max_gap_s
+        self._roi_polygon = roi_polygon
+        self._max_predict_gap_frames = max(0, min(5, int(max_predict_gap_frames)))
+        self._emit_predictions = emit_predictions
         self.reset()
 
     def reset(self) -> None:
-        """Reset filter state and counters (e.g. on replay loop wrap)."""
+        """Reset Kalman filter state and counters (e.g. on replay loop wrap)."""
         self._cx: float | None = None
         self._cy: float | None = None
         self._bw: float | None = None
         self._bh: float | None = None
         self._vx: float = 0.0
         self._vy: float = 0.0
+        self._px_pos: float = _INIT_POS_VAR
+        self._px_pv: float = 0.0
+        self._px_vel: float = _INIT_VEL_VAR
+        self._py_pos: float = _INIT_POS_VAR
+        self._py_pv: float = 0.0
+        self._py_vel: float = _INIT_VEL_VAR
         self._last_ts: float | None = None
+        self._last_conf: float = 0.0
+        self._missed_frames: int = 0
+        self._confirmed_hits: int = 0
         self._pending: tuple[float, float, float] | None = None
         self._raw = 0
         self._accepted = 0
@@ -92,6 +164,26 @@ class BallTemporalFilter:
         self._size_rejected = 0
         self._conf_rejected = 0
         self._overlap_rejected = 0
+        self._roi_rejected = 0
+        self._predicted = 0
+
+    def _reset_track(self) -> None:
+        self._cx = None
+        self._cy = None
+        self._bw = None
+        self._bh = None
+        self._vx = 0.0
+        self._vy = 0.0
+        self._px_pos = _INIT_POS_VAR
+        self._px_pv = 0.0
+        self._px_vel = _INIT_VEL_VAR
+        self._py_pos = _INIT_POS_VAR
+        self._py_pv = 0.0
+        self._py_vel = _INIT_VEL_VAR
+        self._last_ts = None
+        self._last_conf = 0.0
+        self._missed_frames = 0
+        self._confirmed_hits = 0
 
     def stats(self) -> BallFilterStats:
         return BallFilterStats(
@@ -101,6 +193,8 @@ class BallTemporalFilter:
             ball_size_rejected=self._size_rejected,
             ball_conf_rejected=self._conf_rejected,
             ball_overlap_rejected=self._overlap_rejected,
+            ball_roi_rejected=self._roi_rejected,
+            ball_predicted_detections=self._predicted,
         )
 
     def _is_plausible_box(self, det: RawDetection, width: int, height: int) -> bool:
@@ -116,10 +210,86 @@ class BallTemporalFilter:
             and self._min_aspect <= aspect <= self._max_aspect
         )
 
+    def _in_roi(self, cx: float, cy: float) -> bool:
+        if self._roi_polygon is None:
+            return True
+        return point_in_polygon(cx, cy, self._roi_polygon)
+
     def _decay_velocity(self) -> None:
         if self._last_ts is not None:
             self._vx *= self._velocity_decay
             self._vy *= self._velocity_decay
+
+    def _predict_state(
+        self, dt: float
+    ) -> tuple[float, float, float, float, float, float, float, float, float, float]:
+        decay = self._velocity_decay ** max(1.0, dt * self._sample_fps)
+        px, vx, p_xpos, p_xpv, p_xvel = _kalman_predict_axis(
+            self._cx or 0.0,
+            self._vx,
+            self._px_pos,
+            self._px_pv,
+            self._px_vel,
+            dt,
+            decay=decay,
+            max_speed=self._max_speed,
+        )
+        py, vy, p_ypos, p_ypv, p_yvel = _kalman_predict_axis(
+            self._cy or 0.0,
+            self._vy,
+            self._py_pos,
+            self._py_pv,
+            self._py_vel,
+            dt,
+            decay=decay,
+            max_speed=self._max_speed,
+        )
+        return (px, vx, p_xpos, p_xpv, p_xvel, py, vy, p_ypos, p_ypv, p_yvel)
+
+    def _handle_missed_frame(
+        self, *, timestamp_s: float, width: int, height: int
+    ) -> list[RawDetection]:
+        if self._cx is None or self._cy is None or self._last_ts is None:
+            return []
+        if timestamp_s < self._last_ts:
+            self._reset_track()
+            return []
+
+        dt = max(1.0 / self._sample_fps, timestamp_s - self._last_ts)
+        self._missed_frames += 1
+        if self._missed_frames > self._max_predict_gap_frames or dt > max(
+            self._max_gap_s, 2.5 / max(0.25, self._sample_fps)
+        ):
+            self._reset_track()
+            return []
+
+        px, vx, p_xpos, p_xpv, p_xvel, py, vy, p_ypos, p_ypv, p_yvel = self._predict_state(dt)
+        if not (0.0 <= px <= 1.0 and 0.0 <= py <= 1.0) or not self._in_roi(px, py):
+            self._reset_track()
+            return []
+
+        self._cx, self._cy = px, py
+        self._vx, self._vy = vx, vy
+        self._px_pos, self._px_pv, self._px_vel = p_xpos, p_xpv, p_xvel
+        self._py_pos, self._py_pv, self._py_vel = p_ypos, p_ypv, p_yvel
+        self._last_ts = timestamp_s
+
+        if (
+            self._emit_predictions
+            and self._confirmed_hits >= 2
+            and self._bw is not None
+            and self._bh is not None
+        ):
+            self._predicted += 1
+            decayed_conf = round(max(0.05, self._last_conf * (0.85**self._missed_frames)), 4)
+            dummy = RawDetection(
+                object_class="ball",
+                bbox=(0.0, 0.0, self._bw, self._bh),
+                conf=decayed_conf,
+                track_id=None,
+            )
+            return [self._smooth_detection(dummy, px, py, width, height)]
+        return []
 
     def _smooth_detection(
         self, det: RawDetection, cx: float, cy: float, width: int, height: int
@@ -163,7 +333,12 @@ class BallTemporalFilter:
         self._cx, self._cy = cx, cy
         self._bw, self._bh = None, None
         self._vx, self._vy = vx, vy
+        self._px_pos, self._px_pv, self._px_vel = _INIT_POS_VAR, 0.0, _INIT_VEL_VAR
+        self._py_pos, self._py_pv, self._py_vel = _INIT_POS_VAR, 0.0, _INIT_VEL_VAR
         self._last_ts = timestamp_s
+        self._last_conf = det.conf
+        self._missed_frames = 0
+        self._confirmed_hits = 1
         self._pending = None
         self._accepted += 1
         return [self._smooth_detection(det, cx, cy, fw, fh)]
@@ -196,13 +371,12 @@ class BallTemporalFilter:
         player_boxes: list[tuple[float, float, float, float]] | None = None,
     ) -> list[RawDetection]:
         """Select at most one plausible, temporally consistent ball detection for a frame."""
-        if not ball_detections:
-            self._decay_velocity()
-            return []
-
-        self._raw += len(ball_detections)
         fw = max(1, width)
         fh = max(1, height)
+        if not ball_detections:
+            return self._handle_missed_frame(timestamp_s=timestamp_s, width=fw, height=fh)
+
+        self._raw += len(ball_detections)
         overlap_conf_floor = max(self._cold_start_conf, 0.30)
 
         plausible: list[tuple[RawDetection, float, float]] = []
@@ -222,11 +396,13 @@ class BallTemporalFilter:
                 continue
             cx = max(0.0, min(1.0, cx_px / fw))
             cy = max(0.0, min(1.0, cy_px / fh))
+            if not self._in_roi(cx, cy):
+                self._roi_rejected += 1
+                continue
             plausible.append((det, cx, cy))
 
         if not plausible:
-            self._decay_velocity()
-            return []
+            return self._handle_missed_frame(timestamp_s=timestamp_s, width=fw, height=fh)
 
         eff_max_gap = max(self._max_gap_s, 2.5 / max(0.25, self._sample_fps))
         prev_cx, prev_cy, last_ts = self._cx, self._cy, self._last_ts
@@ -257,8 +433,20 @@ class BallTemporalFilter:
         if prev_cx is None or prev_cy is None or last_ts is None:
             return []
         dt = max(1.0 / self._sample_fps, timestamp_s - last_ts)
-        pred_x = max(0.0, min(1.0, prev_cx + self._vx * dt))
-        pred_y = max(0.0, min(1.0, prev_cy + self._vy * dt))
+        (
+            raw_pred_x,
+            pred_vx,
+            p_xpos,
+            p_xpv,
+            p_xvel,
+            raw_pred_y,
+            pred_vy,
+            p_ypos,
+            p_ypv,
+            p_yvel,
+        ) = self._predict_state(dt)
+        pred_x = max(0.0, min(1.0, raw_pred_x))
+        pred_y = max(0.0, min(1.0, raw_pred_y))
         max_jump = min(0.30, max(0.06, self._max_speed * dt))
 
         best = min(
@@ -269,22 +457,24 @@ class BallTemporalFilter:
         dist = math.hypot(cx - pred_x, cy - pred_y)
 
         if dist <= max_jump:
-            rx = cx - pred_x
-            ry = cy - pred_y
-            self._cx = max(0.0, min(1.0, pred_x + self._alpha * rx))
-            self._cy = max(0.0, min(1.0, pred_y + self._alpha * ry))
-            self._vx = max(
-                -self._max_speed,
-                min(self._max_speed, self._vx + (self._beta / dt) * rx),
+            r_meas = _BASE_MEAS_VAR / max(0.15, det.conf)
+            nx, nvx, npx, np_xpv, np_xvel = _kalman_update_axis(
+                cx, pred_x, pred_vx, p_xpos, p_xpv, p_xvel, r_meas, max_speed=self._max_speed
             )
-            self._vy = max(
-                -self._max_speed,
-                min(self._max_speed, self._vy + (self._beta / dt) * ry),
+            ny, nvy, npy, np_ypv, np_yvel = _kalman_update_axis(
+                cy, pred_y, pred_vy, p_ypos, p_ypv, p_yvel, r_meas, max_speed=self._max_speed
             )
+            self._cx, self._cy = nx, ny
+            self._vx, self._vy = nvx, nvy
+            self._px_pos, self._px_pv, self._px_vel = npx, np_xpv, np_xvel
+            self._py_pos, self._py_pv, self._py_vel = npy, np_ypv, np_yvel
             self._last_ts = timestamp_s
+            self._last_conf = det.conf
+            self._missed_frames = 0
+            self._confirmed_hits += 1
             self._pending = None
             self._accepted += 1
-            return [self._smooth_detection(det, self._cx, self._cy, fw, fh)]
+            return [self._smooth_detection(det, nx, ny, fw, fh)]
 
         confirmed = self._try_confirm_pending(cx, cy, timestamp_s, eff_max_gap)
         if confirmed is not None:

@@ -236,6 +236,17 @@ export function LiveMetricsPanel({
                 {measured.ball_detections_window} {t.live.detsWord} /{" "}
                 {measured.frames_with_ball_window} {t.home.framesWord}
               </p>
+              {measured.pitch_ball_detection_ratio != null &&
+              (measured.non_pitch_frames_excluded ?? 0) > 0 ? (
+                <p
+                  data-testid="live-pitch-ball-recall"
+                  className="mt-0.5 font-mono text-[10.5px] text-emerald-300/90"
+                >
+                  {t.cvUpgrades.pitchFramesRecall}:{" "}
+                  {formatPercent(measured.pitch_ball_detection_ratio)} (
+                  {measured.pitch_frames_with_ball}/{measured.pitch_frames_count})
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -384,12 +395,34 @@ export function LiveMetricsPanel({
               </div>
               {possEst ? (
                 <div className="tpr-inset p-3.5">
-                  <span className="tpr-kicker block">{t.cvUpgrades.possessionTitle}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="tpr-kicker">{t.cvUpgrades.possessionTitle}</span>
+                    {possEst.status === "estimated" &&
+                    possEst.confidence_tier === "low_coverage" ? (
+                      <span
+                        data-testid="live-possession-low-coverage-badge"
+                        className="rounded-md border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200"
+                      >
+                        {t.cvUpgrades.lowCoverageBadge} · n={possEst.controlled_frames}
+                      </span>
+                    ) : null}
+                  </div>
                   {possEst.status === "estimated" ? (
-                    <p className="mt-1 font-mono text-sm font-semibold text-slate-100">
-                      {team0Name} {possEst.team_0_pct.toFixed(1)}% · {team1Name}{" "}
-                      {possEst.team_1_pct.toFixed(1)}%
-                    </p>
+                    <div className="mt-1 space-y-1">
+                      <p className="font-mono text-sm font-semibold text-slate-100">
+                        {team0Name} {possEst.team_0_pct.toFixed(1)}% · {team1Name}{" "}
+                        {possEst.team_1_pct.toFixed(1)}%
+                      </p>
+                      {possEst.confidence_tier === "low_coverage" && possEst.caveat ? (
+                        <p className="text-[10.5px] leading-snug text-amber-300/90">
+                          {possEst.caveat}
+                        </p>
+                      ) : (
+                        <p className="font-mono text-[10px] text-[#9ca8b8]">
+                          n={possEst.controlled_frames} {t.cvUpgrades.controlledFramesUnit}
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">{possEst.reason}</p>
                   )}

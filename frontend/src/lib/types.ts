@@ -209,11 +209,16 @@ export type PossessionEstimate =
     }
   | {
       status: "estimated";
+      confidence_tier?: "reliable" | "low_coverage";
       team_0_pct: number;
       team_1_pct: number;
       team_0_frames: number;
       team_1_frames: number;
       controlled_frames: number;
+      sample_count?: number;
+      coverage_ratio?: number;
+      raw_ball_detection_ratio?: number;
+      caveat?: string;
       note: string;
     };
 
@@ -224,6 +229,7 @@ export type PassEstimate =
     }
   | {
       status: "estimated";
+      confidence_tier?: "reliable";
       team_0_passes: number;
       team_1_passes: number;
       total_passes: number;
@@ -398,6 +404,7 @@ export interface CreateJobRequest {
   ball_conf?: number;
   roi_polygon?: RoiPolygon | null;
   pitch_calibration?: PitchCalibrationConfig | null;
+  ball_tiled_pass?: boolean;
   unload_ollama?: boolean;
 }
 
@@ -823,6 +830,10 @@ export interface CVTacticalSummary {
     ball_detections: number;
     frames_with_ball: number;
     ball_detection_ratio: number;
+    pitch_frames_count?: number;
+    pitch_frames_with_ball?: number;
+    non_pitch_frames_excluded?: number;
+    pitch_ball_detection_ratio?: number | null;
     unique_track_ids_raw: number;
     players_per_frame: {
       min: number;
@@ -1093,6 +1104,7 @@ export interface StartLiveRequest {
   team_1_match_side?: MatchSide | null;
   match_duration_min?: number;
   pitch_calibration?: PitchCalibrationConfig | null;
+  ball_tiled_pass?: boolean;
   overlay?: boolean;
   unload_ollama?: boolean;
 }
@@ -1130,6 +1142,10 @@ export interface LiveMeasuredTelemetry {
   ball_detections_window: number;
   frames_with_ball_window: number;
   ball_detection_ratio: number;
+  pitch_frames_count?: number;
+  pitch_frames_with_ball?: number;
+  non_pitch_frames_excluded?: number;
+  pitch_ball_detection_ratio?: number | null;
   session_ball_detection_ratio: number;
   roi_filtered_out_count?: number;
   capture_backend?: string;
@@ -1137,6 +1153,8 @@ export interface LiveMeasuredTelemetry {
   ball_accepted_detections?: number;
   ball_outliers_rejected?: number;
   ball_size_rejected?: number;
+  ball_roi_rejected?: number;
+  ball_predicted_detections?: number;
 }
 
 export interface LiveEstimatedTelemetry {

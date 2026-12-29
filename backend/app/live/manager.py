@@ -231,6 +231,7 @@ class SubprocessLiveRunner:
                 ),
                 "scoreboard_ocr_interval_s": config.scoreboard_ocr_interval_s,
                 "pitch_calibration": config.pitch_calibration,
+                "ball_tiled_pass": config.ball_tiled_pass,
                 "team_labels": (
                     dict(team_labels)
                     if team_labels is not None

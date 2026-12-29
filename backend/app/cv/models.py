@@ -22,6 +22,7 @@ class JobConfig:
     grid_h: int
     roi_polygon: tuple[tuple[float, float], ...] | None = None
     pitch_calibration: dict[str, Any] | None = None
+    ball_tiled_pass: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -45,6 +46,7 @@ class JobConfig:
             grid_h=int(data["grid_h"]),
             roi_polygon=roi,
             pitch_calibration=pitch_cal,
+            ball_tiled_pass=bool(data.get("ball_tiled_pass", False)),
         )
 
 

@@ -2,6 +2,24 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [2.5.5] - 2026-12-29 (Full-Match Possession Fix, Kalman Ball Tracker, 2×2 Tiled Pass & Shell/Nav Polish)
+### Fixed
+- **Withheld `possession %` on real full-match videos (`possession.py`, `cv_analytics.py`, `live/analytics.py`, `reports.py`, UI):**
+  - Added pitch-frame denominator filtering (`pitch_ball_detection_ratio` excluding `players_in_frame < 4` and cut-spike frames) while keeping raw `ball_detection_ratio` visible.
+  - Added transparent `confidence_tier: "low_coverage"` estimated possession tier when `unknown_team_ratio <= 0.40` and `controlled_frames >= 50` (displaying exact `n=...` and amber caveat instead of hiding everything as `Withheld`). Strict `>= 15%` / `>= 25%` gates remain for `reliable` possession and passes.
+- **`updateLiveScoreboard` double-stringify bug (`frontend/src/lib/api.ts`):** Passed raw object `payload` to `requestJson` instead of pre-stringifying.
+### Added
+- **Optional 2×2 Tiled Small-Object Ball Pass (`pipeline.py`, `api/videos.py`, `api/live.py`, `CreateJobModal`, `LiveControlPanel`):**
+  - Re-scans frames where full-frame ball detection is absent or weak (`< 0.35`) in 4 overlapping quadrants with NMS deduplication; persisted in `localStorage` alongside `960px`/`1280px` broadcast guidance (EN/VI/JA).
+- **2D Constant-Velocity Kalman Ball Tracker & Post-COCO Docs (`ball_tracker.py`, `models/README.md`):**
+  - Upgraded from fixed alpha-beta to decoupled constant-velocity Kalman filtering with velocity decay, short-gap coasting (2–5 missed frames, `emit_predictions=False` by default to keep `measured` DB rows honest), and pitch-ROI outlier rejection.
+  - Documented `YOLO11s/m/l`, Apache-2.0 `RT-DETR`, and `TrackNet/TrackNetV3` upgrade paths in `models/README.md`.
+- **One-step Back Navigation (`BackButton.tsx`):** Detail pages (`/videos/job`, `/matches/detail`, `/teams/detail`, `/players/detail`) now call `router.back()` when history exists and fall back to their parent list route only when opened directly.
+### Changed
+- **Scrollbar below frameless header (`AppShell.tsx`):** Shell uses `h-screen overflow-hidden flex flex-col` with `min-h-0 flex-1 overflow-y-auto` on `<main>` so the scrollbar stays cleanly between the frameless header and bottom bar.
+- **Smooth sliding active pill & `:focus-visible` rings (`AppShell.tsx`, `LanguageSwitcher.tsx`, `globals.css`):** Pure-CSS `transform`/`width` (`200ms`, zero extra deps, `prefers-reduced-motion` compliant) animated pills with green focus outlines restricted to `:focus-visible`.
+- Bumped version to **`2.5.5`** across all 5 manifests + lockfiles + `scripts/build_release.ps1` (`dist\release-v2.5.5\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [2.5.4] - 2026-12-28 (UX Polish, Frameless Header, OCR Unlock Fix, In-App API Keys & Mapped Team Names)
 ### Added
 - **In-App Masked API Key Configuration (`backend/app/services/env_store.py`, `api/system.py`, `ApiKeysCard.tsx`):**

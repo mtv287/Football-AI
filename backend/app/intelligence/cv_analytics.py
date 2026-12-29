@@ -16,7 +16,11 @@ from typing import Any
 import numpy as np
 
 from app.cv.homography import PitchHomography, validate_pitch_calibration
-from app.cv.possession import PossessionFrame, estimate_possession_and_passes
+from app.cv.possession import (
+    PossessionFrame,
+    compute_pitch_ball_coverage,
+    estimate_possession_and_passes,
+)
 from app.cv.shots_xg import LiveShotXgEstimator
 from app.storage.football_models import MatchWithTeams
 from app.storage.intelligence_models import VideoMatchLinkRecord
@@ -87,10 +91,16 @@ def format_cv_summary_text(summary: CVTacticalSummary) -> str:
     poss = est.get("possession_estimate") or {}
     passes = est.get("pass_estimate") or {}
     if poss.get("status") == "estimated":
-        poss_note = (
-            f"estimated_possession={t0_lbl}:{poss['team_0_pct']}%/"
-            f"{t1_lbl}:{poss['team_1_pct']}%"
-        )
+        if poss.get("confidence_tier") == "low_coverage":
+            poss_note = (
+                f"estimated_possession(low_coverage,n={poss['controlled_frames']})="
+                f"{t0_lbl}:{poss['team_0_pct']}%/{t1_lbl}:{poss['team_1_pct']}%"
+            )
+        else:
+            poss_note = (
+                f"estimated_possession={t0_lbl}:{poss['team_0_pct']}%/"
+                f"{t1_lbl}:{poss['team_1_pct']}%"
+            )
     else:
         poss_note = "possession=insufficient_data"
     if passes.get("status") == "estimated":
@@ -228,12 +238,13 @@ def _compute_separation(
     }
 
 
-def _count_cut_spikes(
+def _detect_cut_spike_frames(
+    ordered_frames: list[int],
     observed_frame_counts: list[int],
     tracks: list[TrackRecord],
-) -> int:
+) -> tuple[int, set[int]]:
     if len(observed_frame_counts) < 2:
-        return 0
+        return (0, set())
     med = float(np.median(observed_frame_counts))
     thresh = max(4.0, 0.5 * med)
     births_by_frame: dict[int, int] = {}
@@ -241,13 +252,27 @@ def _count_cut_spikes(
         if t.object_class == "player":
             births_by_frame[t.first_frame] = births_by_frame.get(t.first_frame, 0) + 1
     first_frame_idx = min(births_by_frame) if births_by_frame else -1
-    count_spikes = sum(
-        1 for a, b in itertools.pairwise(observed_frame_counts) if abs(b - a) >= thresh
+    count_spike_frames: set[int] = set()
+    for idx, (a, b) in enumerate(itertools.pairwise(observed_frame_counts)):
+        if abs(b - a) >= thresh and idx + 1 < len(ordered_frames):
+            count_spike_frames.add(ordered_frames[idx + 1])
+    birth_spike_frames = {
+        fidx for fidx, n in births_by_frame.items() if fidx != first_frame_idx and n >= 4
+    }
+    return (
+        max(len(count_spike_frames), len(birth_spike_frames)),
+        count_spike_frames | birth_spike_frames,
     )
-    birth_spikes = sum(
-        1 for fidx, n in births_by_frame.items() if fidx != first_frame_idx and n >= 4
+
+
+def _count_cut_spikes(
+    observed_frame_counts: list[int],
+    tracks: list[TrackRecord],
+) -> int:
+    count, _ = _detect_cut_spike_frames(
+        list(range(len(observed_frame_counts))), observed_frame_counts, tracks
     )
-    return max(count_spikes, birth_spikes)
+    return count
 
 
 def _compute_ball_analytics(
@@ -326,6 +351,8 @@ def _build_quality(
     team_0_label: str = "team_0",
     team_1_label: str = "team_1",
     possession_estimated: bool = False,
+    possession_confidence_tier: str | None = None,
+    possession_sample_count: int = 0,
     passes_estimated: bool = False,
     xg_estimated: bool = False,
 ) -> dict[str, Any]:
@@ -338,6 +365,12 @@ def _build_quality(
         warnings.append(
             f"Low ball detection ratio ({ball_ratio:.1%}); ball spatial & proximity metrics "
             "are withheld as insufficient_data."
+        )
+    if possession_confidence_tier == "low_coverage":
+        warnings.append(
+            f"Estimated possession uses low-coverage directional tier "
+            f"(n={possession_sample_count} controlled ball frames, coverage={ball_ratio:.1%}); "
+            "try 960px/1280px, 2x2 tiled ball pass, or 4-class weights for higher recall."
         )
     if total_player_dets > 0 and unknown_ratio > 0.2:
         warnings.append(
@@ -497,6 +530,19 @@ def compute_cv_tactical_summary(
     mean_p_conf = round(player_conf_sum / total_p_dets, 4) if total_p_dets else None
     mean_b_conf = round(ball_conf_sum / len(ball_dets), 4) if ball_dets else None
 
+    cut_spike_count, cut_spike_frames = _detect_cut_spike_frames(
+        ordered_frames, observed_counts, player_tracks
+    )
+    ball_cov = compute_pitch_ball_coverage(
+        [
+            (fidx, players_by_frame.get(fidx, 0), fidx in ball_frames)
+            for fidx in ordered_frames
+        ],
+        total_frames=frames_processed,
+        cut_spike_frames=cut_spike_frames,
+    )
+    effective_ball_ratio = ball_cov.effective_ball_ratio
+
     measured: dict[str, Any] = {
         "source": "measured",
         "frames_processed": frames_processed,
@@ -507,6 +553,10 @@ def compute_cv_tactical_summary(
         "ball_detections": len(ball_dets),
         "frames_with_ball": len(ball_frames),
         "ball_detection_ratio": round(ball_ratio, 4),
+        "pitch_frames_count": ball_cov.pitch_frames_count,
+        "pitch_frames_with_ball": ball_cov.pitch_frames_with_ball,
+        "non_pitch_frames_excluded": ball_cov.non_pitch_frames_excluded,
+        "pitch_ball_detection_ratio": ball_cov.pitch_ball_detection_ratio,
         "unique_track_ids_raw": len(player_tracks),
         "players_per_frame": {
             "min": int(arr_counts.min()) if arr_counts is not None else 0,
@@ -539,6 +589,7 @@ def compute_cv_tactical_summary(
     possession_est, pass_est = estimate_possession_and_passes(
         poss_frames,
         ball_detection_ratio=ball_ratio,
+        pitch_ball_detection_ratio=ball_cov.pitch_ball_detection_ratio,
         unknown_team_ratio=unknown_ratio,
         sample_fps=float(resolved_job.config.get("sample_fps") or 5.0),
         ball_min_ratio=ball_min_ratio,
@@ -571,7 +622,7 @@ def compute_cv_tactical_summary(
                 ball_norm=pf.ball_xy,
                 controlling_team=ctrl_team,
             )
-    shots_xg = shots_estimator.snapshot(ball_detection_ratio=ball_ratio)
+    shots_xg = shots_estimator.snapshot(ball_detection_ratio=effective_ball_ratio)
     estimated: dict[str, Any] = {
         "source": "estimated",
         "coordinate_space": "image_normalized",
@@ -598,11 +649,11 @@ def compute_cv_tactical_summary(
             ),
         },
         "inter_team_separation": _compute_separation(frame_team_pts),
-        "cut_spike_count": _count_cut_spikes(observed_counts, player_tracks),
+        "cut_spike_count": cut_spike_count,
         "ball_analytics": _compute_ball_analytics(
             ball_dets,
             frame_players,
-            ball_ratio=ball_ratio,
+            ball_ratio=effective_ball_ratio,
             ball_min_ratio=ball_min_ratio,
             aspect_ratio=aspect_ratio,
         ),
@@ -614,7 +665,7 @@ def compute_cv_tactical_summary(
         frames_processed=frames_processed,
         total_player_dets=total_p_dets,
         avg_players=avg_players,
-        ball_ratio=ball_ratio,
+        ball_ratio=effective_ball_ratio,
         ball_min_ratio=ball_min_ratio,
         unknown_ratio=unknown_ratio,
         short_track_ratio=short_ratio,
@@ -622,6 +673,8 @@ def compute_cv_tactical_summary(
         team_0_label=t0_name or "team_0",
         team_1_label=t1_name or "team_1",
         possession_estimated=possession_est.get("status") == "estimated",
+        possession_confidence_tier=possession_est.get("confidence_tier"),
+        possession_sample_count=int(possession_est.get("controlled_frames", 0) or 0),
         passes_estimated=pass_est.get("status") == "estimated",
         xg_estimated=shots_xg.get("status") == "estimated",
     )

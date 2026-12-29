@@ -484,6 +484,7 @@ def run_worker_session(
         grid_w=grid_w,
         grid_h=grid_h,
         roi_polygon=roi_poly,
+        ball_tiled_pass=bool(cfg.get("ball_tiled_pass", False)),
     )
     cap = open_capture(
         resolved,
@@ -509,7 +510,7 @@ def run_worker_session(
     capture_thread.start()
 
     analyzer = YoloByteTrackAnalyzer(weights_path=weights_path, config=job_cfg)
-    ball_filter = BallTemporalFilter(sample_fps=sample_fps)
+    ball_filter = BallTemporalFilter(sample_fps=sample_fps, roi_polygon=roi_poly)
     team_clf = RollingTeamClassifier()
     official_tracker = OnlineOfficialTracker(roi_polygon=roi_poly)
     roi_filtered_out = 0
@@ -742,10 +743,14 @@ def run_worker_session(
                 ball_norm=ball_norm,
                 controlling_team=ctrl_team,
             )
-            win_ball_ratio = float(
-                (telemetry.get("measured") or {}).get("ball_detection_ratio", 0.0) or 0.0
+            measured_tel = telemetry.get("measured") or {}
+            pitch_ratio = measured_tel.get("pitch_ball_detection_ratio")
+            eff_ball_ratio = float(
+                pitch_ratio
+                if pitch_ratio is not None
+                else (measured_tel.get("ball_detection_ratio", 0.0) or 0.0)
             )
-            telemetry["shots_xg"] = shots_estimator.snapshot(ball_detection_ratio=win_ball_ratio)
+            telemetry["shots_xg"] = shots_estimator.snapshot(ball_detection_ratio=eff_ball_ratio)
             jpeg_bytes = render_preview_jpeg(
                 item.image,
                 detections=dets,

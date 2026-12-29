@@ -136,6 +136,17 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
               <p className="mt-1 font-mono text-[11px] text-[#9ca8b8]">
                 {measured.ball_detections} detections in {measured.frames_with_ball} frames
               </p>
+              {measured.pitch_ball_detection_ratio != null &&
+              (measured.non_pitch_frames_excluded ?? 0) > 0 ? (
+                <p
+                  data-testid="pitch-ball-recall"
+                  className="mt-0.5 font-mono text-[10.5px] text-emerald-300/90"
+                >
+                  {t.cvUpgrades.pitchFramesRecall}:{" "}
+                  {formatPercent(measured.pitch_ball_detection_ratio)} (
+                  {measured.pitch_frames_with_ball}/{measured.pitch_frames_count})
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
@@ -211,10 +222,19 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
             <div className="grid gap-3.5 text-xs tabular-nums sm:grid-cols-2">
               {possEst ? (
                 <div className="tpr-inset p-4">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="tpr-kicker">{t.cvUpgrades.possessionTitle}</span>
                     {possEst.status === "estimated" ? (
-                      <ProvenanceBadge tag="estimated" compact />
+                      possEst.confidence_tier === "low_coverage" ? (
+                        <span
+                          data-testid="possession-low-coverage-badge"
+                          className="rounded-md border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200"
+                        >
+                          {t.cvUpgrades.lowCoverageBadge} · n={possEst.controlled_frames}
+                        </span>
+                      ) : (
+                        <ProvenanceBadge tag="estimated" compact />
+                      )
                     ) : null}
                   </div>
                   {possEst.status === "estimated" ? (
@@ -227,6 +247,15 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                         <div className="h-full bg-emerald-500" style={{ width: `${possEst.team_0_pct}%` }} />
                         <div className="h-full bg-sky-400" style={{ width: `${possEst.team_1_pct}%` }} />
                       </div>
+                      {possEst.confidence_tier === "low_coverage" && possEst.caveat ? (
+                        <p className="text-[11px] leading-snug text-amber-300/90">
+                          {possEst.caveat}
+                        </p>
+                      ) : (
+                        <p className="font-mono text-[10.5px] text-[#9ca8b8]">
+                          n={possEst.controlled_frames} {t.cvUpgrades.controlledFramesUnit}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">

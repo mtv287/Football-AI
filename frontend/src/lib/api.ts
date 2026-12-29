@@ -1123,7 +1123,7 @@ export function updateLiveScoreboard(
 ): Promise<LiveStatusResponse> {
   return requestJson<LiveStatusResponse>("/api/v1/live/scoreboard", {
     method: "PUT",
-    body: JSON.stringify(payload),
+    body: payload,
     signal,
   });
 }

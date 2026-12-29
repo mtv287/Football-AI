@@ -60,6 +60,7 @@ class StartLiveRequest(BaseModel):
     team_1_match_side: Literal["home", "away"] | None = None
     match_duration_min: float = Field(default=90.0, ge=10.0, le=150.0, allow_inf_nan=False)
     pitch_calibration: dict[str, Any] | None = None
+    ball_tiled_pass: bool = False
     overlay: bool = True
     unload_ollama: bool | None = None
 
@@ -239,6 +240,7 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         team_1_match_side=body.team_1_match_side,
         match_duration_min=body.match_duration_min,
         pitch_calibration=body.pitch_calibration,
+        ball_tiled_pass=body.ball_tiled_pass,
     )
 
     try:

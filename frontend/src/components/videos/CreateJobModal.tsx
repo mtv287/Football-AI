@@ -72,6 +72,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
     initialPrefs.homography_preset ?? "off",
   );
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
+  const [ballTiledPass, setBallTiledPass] = useState(initialPrefs.ball_tiled_pass ?? false);
   const [unloadOllama, setUnloadOllama] = useState(initialPrefs.unload_ollama ?? true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,11 +129,22 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       imgsz,
       player_conf: playerConf,
       ball_conf: ballConf,
+      ball_tiled_pass: ballTiledPass,
       unload_ollama: unloadOllama,
       roi_polygon: roiPolygon,
       homography_preset: homographyPreset,
     });
-  }, [modelName, sampleFps, imgsz, playerConf, ballConf, unloadOllama, roiPolygon, homographyPreset]);
+  }, [
+    modelName,
+    sampleFps,
+    imgsz,
+    playerConf,
+    ballConf,
+    ballTiledPass,
+    unloadOllama,
+    roiPolygon,
+    homographyPreset,
+  ]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -169,6 +181,7 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
         ball_conf: ballConf,
         roi_polygon: roiPolygon,
         ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
+        ...(ballTiledPass ? { ball_tiled_pass: true } : {}),
         unload_ollama: unloadOllama,
       });
       if (matchSetup.matchId) {
@@ -283,13 +296,16 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
                   <option key={sz} value={sz}>
                     {sz}px{" "}
                     {sz === 640
-                      ? "(fast default)"
+                      ? "(fast)"
                       : sz === 1280
-                        ? "(higher ball recall)"
-                        : "(balanced)"}
+                        ? "(best small-ball recall)"
+                        : "(recommended for full matches)"}
                   </option>
                 ))}
               </select>
+              <span className="block text-[11px] text-[#788496]">
+                {t.cvUpgrades.broadcastImgszHint}
+              </span>
             </label>
 
             <label className="block space-y-1.5">
@@ -346,6 +362,21 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
               ))}
             </select>
           </div>
+
+          <label className="tpr-inset flex items-start gap-3 p-3.5">
+            <input
+              type="checkbox"
+              checked={ballTiledPass}
+              onChange={(e) => setBallTiledPass(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded accent-emerald-500"
+            />
+            <span>
+              <span className="font-medium text-slate-100">{t.cvUpgrades.tiledBallLabel}</span>
+              <span className="mt-0.5 block text-[11px] text-[#9ca8b8]">
+                {t.cvUpgrades.tiledBallHint}
+              </span>
+            </span>
+          </label>
 
           <label className="tpr-inset flex items-start gap-3 p-3.5">
             <input

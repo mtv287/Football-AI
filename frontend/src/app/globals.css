@@ -206,7 +206,11 @@ details > summary::-webkit-details-marker {
   }
 }
 
-/* Accessible keyboard focus ring */
+/* Accessible keyboard focus ring (never stuck after mouse click) */
+*:focus:not(:focus-visible) {
+  outline: none;
+}
+
 *:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;

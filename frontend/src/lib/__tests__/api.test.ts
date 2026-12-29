@@ -46,6 +46,7 @@ import {
   startLiveSession,
   stopLiveSession,
   triggerSync,
+  updateLiveScoreboard,
   uploadVideo,
   upsertMatchLink,
 } from "../api";
@@ -345,5 +346,25 @@ describe("API client", () => {
     expect(urls).toContain("/api/v1/live/start");
     expect(urls).toContain("/api/v1/live/stop");
     expect(urls).toContain("/api/v1/live/heatmaps/all_players");
+  });
+
+  it("updateLiveScoreboard sends single-encoded JSON body (no double-stringify)", async () => {
+    fetchMock.mockResolvedValueOnce(mockJsonResponse({ state: "running" }));
+    await updateLiveScoreboard({
+      home_score: 1,
+      away_score: 2,
+      minute: 55,
+      manual_lock: true,
+    });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe("/api/v1/live/scoreboard");
+    expect(init?.method).toBe("PUT");
+    const parsed = JSON.parse(String(init?.body));
+    expect(parsed).toEqual({
+      home_score: 1,
+      away_score: 2,
+      minute: 55,
+      manual_lock: true,
+    });
   });
 });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowUpRight,
@@ -51,7 +51,15 @@ function AppShellInner({ children }: AppShellProps) {
   const [desktopWindowMode, setDesktopWindowMode] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const quickMenuRef = useRef<HTMLDivElement | null>(null);
-  const { t } = useI18n();
+  const navRef = useRef<HTMLElement | null>(null);
+  const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
+  const [navPill, setNavPill] = useState<{
+    left: number;
+    width: number;
+    ready: boolean;
+    animate: boolean;
+  }>({ left: 0, width: 0, ready: false, animate: false });
+  const { locale, t } = useI18n();
   const updateCtx = useOptionalUpdateContext();
   const { report } = useRuntimes();
   const appVersion = process.env.NEXT_PUBLIC_APP_VERSION;
@@ -147,12 +155,52 @@ function AppShellInner({ children }: AppShellProps) {
     { href: "/system", label: t.nav.system, icon: Activity },
   ] as const;
 
+  const activeHref =
+    navItems.find((item) => isActive(item.href, item.exact))?.href ?? null;
+
+  useLayoutEffect(() => {
+    const container = navRef.current;
+    if (!container || !activeHref) {
+      setNavPill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+
+    const measure = () => {
+      const el = itemRefs.current[activeHref];
+      if (!el || el.offsetWidth <= 0) {
+        setNavPill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+        return;
+      }
+      const nextLeft = el.offsetLeft;
+      const nextWidth = el.offsetWidth;
+      setNavPill((prev) => {
+        if (prev.ready && prev.left === nextLeft && prev.width === nextWidth) {
+          return prev;
+        }
+        return {
+          left: nextLeft,
+          width: nextWidth,
+          ready: true,
+          animate: prev.ready,
+        };
+      });
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    const activeEl = itemRefs.current[activeHref];
+    if (activeEl) observer.observe(activeEl);
+    return () => observer.disconnect();
+  }, [activeHref, locale, systemBadgeCount]);
+
   return (
-    <div className="flex min-h-screen flex-col">
+    <div data-testid="app-shell-root" className="flex h-screen flex-col overflow-hidden">
       {/* Unified Frameless Night-Stadium Header & Navigation Bar */}
       <header
         data-tauri-drag-region
-        className="ns-header-band sticky top-0 z-30 select-none px-4 py-2.5 sm:px-5 lg:px-6"
+        className="ns-header-band z-30 shrink-0 select-none px-4 py-2.5 sm:px-5 lg:px-6"
       >
         <div
           data-tauri-drag-region
@@ -181,20 +229,39 @@ function AppShellInner({ children }: AppShellProps) {
 
           {/* Center: Compact Floating Pill Nav Dock */}
           <nav
+            ref={navRef}
             aria-label="Primary"
-            className="ns-pill-dock hidden items-center gap-0.5 p-1 lg:flex"
+            className="ns-pill-dock relative hidden items-center gap-0.5 p-1 lg:flex"
           >
+            {navPill.ready ? (
+              <span
+                aria-hidden="true"
+                data-testid="nav-active-pill"
+                className={`pointer-events-none absolute bottom-1 top-1 left-0 rounded-full bg-[#f1f5f9] ${
+                  navPill.animate
+                    ? "transition-[transform,width] duration-200 ease-out motion-reduce:transition-none"
+                    : ""
+                }`}
+                style={{
+                  transform: `translateX(${navPill.left}px)`,
+                  width: `${navPill.width}px`,
+                }}
+              />
+            ) : null}
             {navItems.map((item) => {
               const active = isActive(item.href, item.exact);
               const isSystem = item.href === "/system";
               return (
                 <Link
                   key={item.href}
+                  ref={(el) => {
+                    itemRefs.current[item.href] = el;
+                  }}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                  className={`relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-150 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 motion-reduce:transition-none ${
                     active
-                      ? "bg-[#f1f5f9] font-semibold text-[#081018]"
+                      ? `${navPill.ready ? "" : "bg-[#f1f5f9]"} font-semibold text-[#081018]`
                       : "text-[#d1dce8] hover:bg-white/[0.08] hover:text-white"
                   }`}
                 >
@@ -329,14 +396,16 @@ function AppShellInner({ children }: AppShellProps) {
         </div>
       ) : null}
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pb-10 pt-5 sm:px-6 lg:px-8">
-        <TopUpdateBanner />
-        {children}
+      {/* Main Content (scrolls cleanly between frameless header and bottom bar) */}
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[1380px] px-4 pb-10 pt-5 sm:px-6 lg:px-8">
+          <TopUpdateBanner />
+          {children}
+        </div>
       </main>
 
       {/* Persistent Bottom Launcher Bar */}
-      <footer className="sticky bottom-0 z-30 border-t border-[#1e2e40] bg-[#070e15]/95 px-4 py-2.5 sm:px-6 lg:px-8">
+      <footer className="relative z-30 shrink-0 border-t border-[#1e2e40] bg-[#070e15]/95 px-4 py-2.5 sm:px-6 lg:px-8">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
           {/* Bottom-left: Dynamic App Version & Update Pill */}
           <div className="shrink-0">
