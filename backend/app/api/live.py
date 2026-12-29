@@ -61,6 +61,7 @@ class StartLiveRequest(BaseModel):
     match_duration_min: float = Field(default=90.0, ge=10.0, le=150.0, allow_inf_nan=False)
     pitch_calibration: dict[str, Any] | None = None
     ball_tiled_pass: bool = False
+    start_s: float | None = Field(default=None, ge=0.0, le=86400.0, allow_inf_nan=False)
     overlay: bool = True
     unload_ollama: bool | None = None
 
@@ -111,6 +112,25 @@ class StartLiveRequest(BaseModel):
         if value is not None and value % 32 != 0:
             raise ValueError("imgsz must be a multiple of 32")
         return value
+
+
+class ReplayControlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["pause", "resume", "seek"]
+    position_s: float | None = Field(default=None, ge=0.0, le=86400.0, allow_inf_nan=False)
+    delta_s: float | None = Field(default=None, ge=-86400.0, le=86400.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_seek_args(self) -> ReplayControlRequest:
+        has_pos = self.position_s is not None
+        has_delta = self.delta_s is not None
+        if self.action == "seek":
+            if has_pos == has_delta:
+                raise ValueError("seek requires exactly one of position_s or delta_s")
+        elif has_pos or has_delta:
+            raise ValueError("position_s and delta_s are only valid when action='seek'")
+        return self
 
 
 class UpdateScoreboardRequest(BaseModel):
@@ -241,6 +261,11 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         match_duration_min=body.match_duration_min,
         pitch_calibration=body.pitch_calibration,
         ball_tiled_pass=body.ball_tiled_pass,
+        start_s=(
+            float(body.start_s)
+            if body.source_type == "file_replay" and body.start_s is not None
+            else 0.0
+        ),
     )
 
     try:
@@ -262,6 +287,23 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
 async def stop_live_session(request: Request) -> dict[str, Any]:
     """Idempotently stop the active live session and release worker/GPU resources."""
     return await _manager(request).stop()
+
+
+@router.post("/replay/control")
+async def control_live_replay(body: ReplayControlRequest, request: Request) -> dict[str, Any]:
+    """Pause, resume, or seek the active file_replay session (rejected for live sources)."""
+    try:
+        return await _manager(request).control_replay(
+            action=body.action,
+            position_s=body.position_s,
+            delta_s=body.delta_s,
+        )
+    except LiveSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except LiveSessionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.put("/scoreboard")

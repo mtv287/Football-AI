@@ -87,7 +87,13 @@ def run_worker_job(
         weights_path = safe_resolve_under(models_dir, safe_model_name)
         est_total = min(
             max_sampled_frames,
-            estimate_sampled_frames(video.frame_count, video.fps, config.sample_fps),
+            estimate_sampled_frames(
+                video.frame_count,
+                video.fps,
+                config.sample_fps,
+                start_s=config.start_s,
+                end_s=config.end_s,
+            ),
         )
 
         if not repo.mark_job_running(job_id, started_at=_now_iso(), frames_total=est_total):

@@ -58,44 +58,93 @@ class RollingTeamClassifier:
         self._max_samples = max_samples_per_track
         self._refit_every = max(1, refit_every)
         self._samples: OrderedDict[int, deque[tuple[float, float, float]]] = OrderedDict()
+        self._pitch_samples: OrderedDict[int, deque[tuple[float, float, float]]] = OrderedDict()
         self._centers: tuple[np.ndarray, np.ndarray] | None = None
         self._separation: float = 0.0
         self._frames_since_refit = 0
+        self._pitch_locked = False
+        self._non_pitch_frames_without_centers = 0
 
     def reset_tracks(self, *, keep_centers: bool = True) -> None:
-        """Clear track history on replay loop wrap while optionally retaining stable team colors."""
+        """Clear track history on replay loop wrap/seek while optionally retaining team colors."""
         self._samples.clear()
+        self._pitch_samples.clear()
         if not keep_centers:
             self._centers = None
             self._separation = 0.0
+            self._pitch_locked = False
+            self._non_pitch_frames_without_centers = 0
         self._frames_since_refit = 0
 
+    def _push_lru(
+        self,
+        store: OrderedDict[int, deque[tuple[float, float, float]]],
+        track_id: int,
+        lab: tuple[float, float, float],
+    ) -> None:
+        bucket = store.get(track_id)
+        if bucket is None:
+            bucket = deque(maxlen=self._max_samples)
+            store[track_id] = bucket
+        else:
+            store.move_to_end(track_id)
+        bucket.append(lab)
+        while len(store) > self._max_tracks:
+            store.popitem(last=False)
+
     def add_sample(
-        self, track_id: int, frame_bgr: np.ndarray, bbox: tuple[float, float, float, float]
+        self,
+        track_id: int,
+        frame_bgr: np.ndarray,
+        bbox: tuple[float, float, float, float],
+        *,
+        is_pitch_play: bool = True,
     ) -> None:
         lab = extract_jersey_lab(frame_bgr, bbox)
         if lab is None:
             return
-        bucket = self._samples.get(track_id)
-        if bucket is None:
-            bucket = deque(maxlen=self._max_samples)
-            self._samples[track_id] = bucket
-        else:
-            self._samples.move_to_end(track_id)
-        bucket.append(lab)
-        while len(self._samples) > self._max_tracks:
-            self._samples.popitem(last=False)
+        self._push_lru(self._samples, track_id, lab)
+        if is_pitch_play:
+            self._push_lru(self._pitch_samples, track_id, lab)
 
-    def maybe_refit(self, *, force: bool = False) -> bool:
-        """Periodically refit the two team centroids from bounded track Lab medians."""
+    def maybe_refit(
+        self,
+        *,
+        force: bool = False,
+        frame_is_pitch_play: bool = True,
+        players_in_frame: int | None = None,
+    ) -> bool:
+        """Refit team centroids from active wide-angle pitch samples (with small-clip fallback)."""
         self._frames_since_refit += 1
-        if not force and self._centers is not None and self._frames_since_refit < self._refit_every:
-            return False
-        if len(self._samples) < 4:
+        upgrade_to_pitch = (
+            not self._pitch_locked and frame_is_pitch_play and len(self._pitch_samples) >= 4
+        )
+        if not force:
+            if not frame_is_pitch_play:
+                if self._pitch_locked or self._centers is not None:
+                    return False
+                self._non_pitch_frames_without_centers += 1
+                if self._non_pitch_frames_without_centers < 15 or (
+                    players_in_frame is not None and players_in_frame < 4
+                ):
+                    return False
+            elif (
+                not upgrade_to_pitch
+                and self._centers is not None
+                and self._frames_since_refit < self._refit_every
+            ):
+                return False
+
+        use_pitch_pool = len(self._pitch_samples) >= 4
+        if use_pitch_pool:
+            pool = self._pitch_samples
+        elif not self._pitch_locked and len(self._samples) >= 4:
+            pool = self._samples
+        else:
             return False
 
         medians: list[tuple[float, float, float]] = []
-        for samples in self._samples.values():
+        for samples in pool.values():
             if samples:
                 arr = np.median(np.asarray(samples, dtype=np.float32), axis=0)
                 medians.append((float(arr[0]), float(arr[1]), float(arr[2])))
@@ -128,14 +177,19 @@ class RollingTeamClassifier:
             self._centers = (c0, c1) if same_cost <= swap_cost else (c1, c0)
 
         self._separation = separation
+        if use_pitch_pool:
+            self._pitch_locked = True
         self._frames_since_refit = 0
         return True
+
+    def _track_samples(self, track_id: int) -> deque[tuple[float, float, float]] | None:
+        return self._pitch_samples.get(track_id) or self._samples.get(track_id)
 
     def classify_track(self, track_id: int | None) -> tuple[TeamId, float]:
         """Classify a single track against current centroids without mutating history."""
         if track_id is None or self._centers is None:
             return ("unknown", 0.0)
-        samples = self._samples.get(track_id)
+        samples = self._track_samples(track_id)
         if not samples:
             return ("unknown", 0.0)
 
@@ -159,8 +213,12 @@ class RollingTeamClassifier:
     def separation(self) -> float:
         return self._separation
 
+    @property
+    def pitch_locked(self) -> bool:
+        return self._pitch_locked
+
     def track_lab_median(self, track_id: int) -> tuple[float, float, float] | None:
-        samples = self._samples.get(track_id)
+        samples = self._track_samples(track_id)
         if not samples:
             return None
         arr = np.median(np.asarray(samples, dtype=np.float32), axis=0)

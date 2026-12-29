@@ -405,6 +405,8 @@ export interface CreateJobRequest {
   roi_polygon?: RoiPolygon | null;
   pitch_calibration?: PitchCalibrationConfig | null;
   ball_tiled_pass?: boolean;
+  start_s?: number | null;
+  end_s?: number | null;
   unload_ollama?: boolean;
 }
 
@@ -1092,6 +1094,7 @@ export interface StartLiveRequest {
   window_hwnd?: number | null;
   stream_url?: string | null;
   loop?: boolean;
+  start_s?: number | null;
   sample_fps?: number;
   imgsz?: number;
   window_s?: number;
@@ -1213,6 +1216,18 @@ export interface LiveHeatmapResponse {
   grid: number[][];
 }
 
+export interface LiveReplayState {
+  position_s: number;
+  duration_s: number;
+  paused: boolean;
+}
+
+export interface ReplayControlRequest {
+  action: "pause" | "resume" | "seek";
+  position_s?: number;
+  delta_s?: number;
+}
+
 export interface LiveStatusResponse {
   session_id: string | null;
   state: LiveSessionState;
@@ -1232,6 +1247,7 @@ export interface LiveStatusResponse {
     window_hwnd?: number | null;
     source_label: string | null;
     loop: boolean;
+    start_s?: number;
     sample_fps: number;
     imgsz: number;
     window_s: number;
@@ -1247,6 +1263,7 @@ export interface LiveStatusResponse {
   has_frame: boolean;
   last_captured_at: string | null;
   telemetry: LiveTelemetry | null;
+  replay?: LiveReplayState | null;
   scoreboard?: LiveScoreboardState | null;
   live_probabilities?: LivePoissonProbabilities | null;
   linked_match?: {

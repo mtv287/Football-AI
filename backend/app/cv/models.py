@@ -23,6 +23,8 @@ class JobConfig:
     roi_polygon: tuple[tuple[float, float], ...] | None = None
     pitch_calibration: dict[str, Any] | None = None
     ball_tiled_pass: bool = False
+    start_s: float | None = None
+    end_s: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -35,6 +37,8 @@ class JobConfig:
             roi = tuple((float(p[0]), float(p[1])) for p in raw_roi)
         raw_cal = data.get("pitch_calibration")
         pitch_cal = raw_cal if isinstance(raw_cal, dict) else None
+        raw_start = data.get("start_s")
+        raw_end = data.get("end_s")
         return cls(
             model_name=str(data["model_name"]),
             imgsz=int(data["imgsz"]),
@@ -47,6 +51,8 @@ class JobConfig:
             roi_polygon=roi,
             pitch_calibration=pitch_cal,
             ball_tiled_pass=bool(data.get("ball_tiled_pass", False)),
+            start_s=float(raw_start) if raw_start is not None else None,
+            end_s=float(raw_end) if raw_end is not None else None,
         )
 
 

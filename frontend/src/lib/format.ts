@@ -101,6 +101,76 @@ export function formatDateTime(iso: string | null | undefined): string {
   );
 }
 
+export function formatLocalDateTime(iso: string | null | undefined): string {
+  if (!iso || !iso.trim()) return "—";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+/**
+ * Parse a user-entered time offset (``, `90`, `12.5`, `MM:SS`, or `HH:MM:SS`) into seconds.
+ * Returns `null` when empty, a non-negative finite number when valid, or `NaN` when invalid.
+ */
+export function parseTimeInputToSeconds(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const val = Number(trimmed);
+    return Number.isFinite(val) && val >= 0 ? val : Number.NaN;
+  }
+  const parts = trimmed.split(":");
+  if (parts.length === 2) {
+    const [mStr, sStr] = parts;
+    if (!mStr || !sStr || !/^\d+$/.test(mStr) || !/^\d+(?:\.\d+)?$/.test(sStr)) {
+      return Number.NaN;
+    }
+    const mins = Number(mStr);
+    const secs = Number(sStr);
+    if (!Number.isFinite(mins) || !Number.isFinite(secs) || secs >= 60 || mins < 0 || secs < 0) {
+      return Number.NaN;
+    }
+    return mins * 60 + secs;
+  }
+  if (parts.length === 3) {
+    const [hStr, mStr, sStr] = parts;
+    if (
+      !hStr ||
+      !mStr ||
+      !sStr ||
+      !/^\d+$/.test(hStr) ||
+      !/^\d+$/.test(mStr) ||
+      !/^\d+(?:\.\d+)?$/.test(sStr)
+    ) {
+      return Number.NaN;
+    }
+    const hrs = Number(hStr);
+    const mins = Number(mStr);
+    const secs = Number(sStr);
+    if (
+      !Number.isFinite(hrs) ||
+      !Number.isFinite(mins) ||
+      !Number.isFinite(secs) ||
+      mins >= 60 ||
+      secs >= 60 ||
+      hrs < 0 ||
+      mins < 0 ||
+      secs < 0
+    ) {
+      return Number.NaN;
+    }
+    return hrs * 3600 + mins * 60 + secs;
+  }
+  return Number.NaN;
+}
+
 export function formatShortDate(iso: string | null | undefined): string {
   if (!iso || !iso.trim()) return "TBD";
   const trimmed = iso.trim();

@@ -147,7 +147,13 @@ class JobManager:
 
         est_total = min(
             self._settings.cv_max_sampled_frames,
-            estimate_sampled_frames(video.frame_count, video.fps, config.sample_fps),
+            estimate_sampled_frames(
+                video.frame_count,
+                video.fps,
+                config.sample_fps,
+                start_s=config.start_s,
+                end_s=config.end_s,
+            ),
         )
         job = JobRecord(
             id=str(uuid.uuid4()),

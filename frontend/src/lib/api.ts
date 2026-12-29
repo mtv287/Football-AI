@@ -37,6 +37,7 @@ import type {
   PlayerStatsResponse,
   PlayerSummaryResult,
   RagEntityType,
+  ReplayControlRequest,
   ReportType,
   SavedLineupResponse,
   SaveLineupRequest,
@@ -1113,6 +1114,17 @@ export function startLiveSession(
 export function stopLiveSession(signal?: AbortSignal): Promise<LiveStatusResponse> {
   return requestJson<LiveStatusResponse>("/api/v1/live/stop", {
     method: "POST",
+    signal,
+  });
+}
+
+export function controlLiveReplay(
+  body: ReplayControlRequest,
+  signal?: AbortSignal,
+): Promise<LiveStatusResponse> {
+  return requestJson<LiveStatusResponse>("/api/v1/live/replay/control", {
+    method: "POST",
+    body,
     signal,
   });
 }

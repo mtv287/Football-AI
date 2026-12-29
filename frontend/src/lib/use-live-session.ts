@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  controlLiveReplay,
   fetchLiveFrameBlobUrl,
   getLiveEventsUrl,
   getLiveHeatmapJson,
@@ -17,6 +18,7 @@ import type {
   LiveSessionState,
   LiveSourcesResponse,
   LiveStatusResponse,
+  ReplayControlRequest,
   StartLiveRequest,
 } from "./types";
 
@@ -50,6 +52,7 @@ export function useLiveSession(heatmapScope: HeatmapScope) {
   const [transport, setTransport] = useState<LiveTransportMode>("idle");
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<"starting" | "stopping" | null>(null);
+  const [replayBusy, setReplayBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [visible, setVisible] = useState<boolean>(
     typeof document === "undefined" ? true : document.visibilityState === "visible",
@@ -431,6 +434,25 @@ export function useLiveSession(heatmapScope: HeatmapScope) {
     }
   }, []);
 
+  const controlReplay = useCallback(async (req: ReplayControlRequest) => {
+    setReplayBusy(true);
+    setError(null);
+    try {
+      const next = await controlLiveReplay(req);
+      if (mountedRef.current) {
+        setStatus(next);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : "Failed to control replay");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setReplayBusy(false);
+      }
+    }
+  }, []);
+
   return {
     sources,
     status,
@@ -440,9 +462,11 @@ export function useLiveSession(heatmapScope: HeatmapScope) {
     transport,
     loading,
     busyAction,
+    replayBusy,
     error,
     start,
     stop,
+    controlReplay,
     refreshSources,
     refreshStatus,
   };

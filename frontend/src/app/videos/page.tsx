@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Clock,
   Film,
   FolderOpen,
   Link2,
@@ -14,7 +15,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { deleteVideo, listJobs, listVideos } from "@/lib/api";
-import { formatBytes, formatDateTime, formatDuration, formatPercent } from "@/lib/format";
+import {
+  formatBytes,
+  formatDateTime,
+  formatDuration,
+  formatLocalDateTime,
+  formatPercent,
+} from "@/lib/format";
 import { jobHref } from "@/lib/routes";
 import { useI18n } from "@/lib/i18n";
 import { isTauriDesktop, pickAndLinkVideo, pickAndRelinkVideo } from "@/lib/tauri";
@@ -323,11 +330,21 @@ export default function VideosLabPage() {
           <p className="px-5 py-5 text-xs text-[#9ca8b8]">{t.videos.noJobs}</p>
         ) : (
           <div className="divide-y divide-[#232b36]/70">
-            {data.jobs.map((job) => {
+            {data.jobs.map((job, idx) => {
               const videoName =
                 videoNamesById.get(job.video_id) ?? `Video ${job.video_id.slice(0, 8)}`;
               const pct = Math.round(job.progress * 100);
               const detailHref = jobHref(job.id);
+              const tsRaw = job.finished_at ?? job.started_at ?? job.created_at;
+              const tsLabel = job.finished_at ? t.videos.jobFinishedAt : t.videos.jobCreatedAt;
+              const cfgStart =
+                typeof job.config.start_s === "number" ? job.config.start_s : null;
+              const cfgEnd =
+                typeof job.config.end_s === "number" ? job.config.end_s : null;
+              const rangeLabel =
+                cfgStart !== null || cfgEnd !== null
+                  ? `${formatDuration(cfgStart ?? 0)}–${cfgEnd !== null ? formatDuration(cfgEnd) : "end"}`
+                  : null;
               return (
                 <div
                   key={job.id}
@@ -336,6 +353,9 @@ export default function VideosLabPage() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center rounded border border-[#232b36] bg-[#0d1015] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300 tabular-nums">
+                          #{idx + 1}
+                        </span>
                         <Link
                           href={detailHref}
                           className="text-sm font-semibold text-slate-100 transition-colors hover:text-emerald-400"
@@ -347,10 +367,20 @@ export default function VideosLabPage() {
                           {job.id.slice(0, 8)}
                         </span>
                       </div>
-                      <p className="mt-1 font-mono text-[11.5px] text-[#9ca8b8] tabular-nums">
-                        {job.stage} · {job.frames_processed}/{job.frames_total || "?"} frames ·{" "}
-                        {String(job.config.imgsz ?? "—")}px · {String(job.config.sample_fps ?? "—")}{" "}
-                        fps
+                      <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11.5px] text-[#9ca8b8] tabular-nums">
+                        <span>
+                          {job.stage} · {job.frames_processed}/{job.frames_total || "?"} frames ·{" "}
+                          {String(job.config.imgsz ?? "—")}px ·{" "}
+                          {String(job.config.sample_fps ?? "—")} fps
+                          {rangeLabel ? ` · ${rangeLabel}` : ""}
+                        </span>
+                        <span
+                          title={tsRaw}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#788496]"
+                        >
+                          <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          {tsLabel}: {formatLocalDateTime(tsRaw)}
+                        </span>
                       </p>
                       {job.error_message ? (
                         <p className="mt-1 text-xs text-rose-300">

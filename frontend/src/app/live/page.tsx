@@ -39,9 +39,11 @@ export default function LiveStudioPage() {
     heatmapPending,
     transport,
     busyAction,
+    replayBusy,
     error,
     start,
     stop,
+    controlReplay,
     refreshSources,
     refreshStatus,
   } = useLiveSession(heatmapScope);
@@ -112,6 +114,8 @@ export default function LiveStudioPage() {
             transport={transport}
             roiPolygon={roiPolygon}
             onRoiChange={handleRoiChange}
+            onControlReplay={controlReplay}
+            replayBusy={replayBusy}
           />
         </div>
       </div>

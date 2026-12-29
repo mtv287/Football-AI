@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Camera, Film, Globe, Lock, Monitor, Play, RefreshCw, Square } from "lucide-react";
 import { listMatches } from "@/lib/api";
+import { parseTimeInputToSeconds } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import {
   loadLivePrefs,
@@ -82,6 +83,8 @@ export function LiveControlPanel({
   const [windowHwnd, setWindowHwnd] = useState<number>(0);
   const [streamUrl, setStreamUrl] = useState<string>("");
   const [loop, setLoop] = useState<boolean>(true);
+  const [startTimeText, setStartTimeText] = useState<string>("");
+  const [startTimeError, setStartTimeError] = useState<string | null>(null);
   const [sampleFps, setSampleFps] = useState<number>(initialPrefs.sample_fps ?? 5);
   const [imgsz, setImgsz] = useState<number>(initialPrefs.imgsz ?? 640);
   const [windowS, setWindowS] = useState<number>(initialPrefs.window_s ?? 60);
@@ -240,8 +243,17 @@ export function LiveControlPanel({
       unload_ollama: unloadOllama,
     };
     if (sourceType === "file_replay") {
+      const parsedStart = parseTimeInputToSeconds(startTimeText);
+      if (parsedStart !== null && Number.isNaN(parsedStart)) {
+        setStartTimeError(t.videos.timeRangeInvalid);
+        return;
+      }
+      setStartTimeError(null);
       payload.video_id = selectedVideoId || null;
       payload.loop = loop;
+      if (parsedStart !== null && parsedStart > 0) {
+        payload.start_s = parsedStart;
+      }
     } else if (sourceType === "webcam") {
       payload.device_index = deviceIndex;
     } else if (sourceType === "screen") {
@@ -365,6 +377,25 @@ export function LiveControlPanel({
                 </Link>
               </div>
             ) : null}
+            <label className="block space-y-1 text-xs">
+              <span className="tpr-kicker block">{t.live.startTimeLabel}</span>
+              <input
+                type="text"
+                inputMode="text"
+                disabled={controlsDisabled}
+                value={startTimeText}
+                onChange={(e) => {
+                  setStartTimeText(e.target.value);
+                  setStartTimeError(null);
+                }}
+                placeholder={t.videos.timePlaceholder}
+                className="tpr-input w-full rounded-xl px-3 py-1.5 font-mono text-xs disabled:opacity-50"
+              />
+              <span className="block text-[10.5px] text-[#70869e]">{t.live.startTimeHint}</span>
+              {startTimeError ? (
+                <span className="block text-[11px] text-rose-300">{startTimeError}</span>
+              ) : null}
+            </label>
             <label className="flex items-center gap-2.5 text-xs text-slate-200">
               <input
                 type="checkbox"

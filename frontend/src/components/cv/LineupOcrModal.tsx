@@ -55,6 +55,7 @@ export function LineupOcrModal({ onClose, videos = [], liveActive = false }: Lin
   const nextRidRef = useRef(1);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const backdropMouseDownRef = useRef(false);
   const onCloseRef = useRef(onClose);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
@@ -266,7 +267,14 @@ export function LineupOcrModal({ onClose, videos = [], liveActive = false }: Lin
       aria-modal="true"
       aria-label={t.cvUpgrades.ocrTitle}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busyRef.current) onCloseRef.current();
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget && !busyRef.current) {
+          onCloseRef.current();
+        }
       }}
     >
       <div

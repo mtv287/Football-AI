@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -36,6 +37,7 @@ from app.cv.officials import OnlineOfficialTracker
 from app.cv.pipeline import YoloByteTrackAnalyzer
 from app.cv.roi import RoiPolygon, is_detection_in_roi, validate_roi_polygon
 from app.cv.shots_xg import LiveShotXgEstimator
+from app.cv.team import is_wide_pitch_play_frame
 from app.live.analytics import RollingLiveAnalytics, RollingTeamClassifier
 from app.live.ipc import (
     MAX_JPEG_BYTES,
@@ -63,6 +65,8 @@ from app.video.storage import safe_resolve_under
 
 logger = logging.getLogger(__name__)
 MAX_CONFIG_LINE_BYTES = 16 * 1024
+MAX_STDIN_CMD_BYTES = 256
+REPLAY_FAR_SEEK_RESET_S = 15.0
 MAX_CONSECUTIVE_READ_FAILURES = 30
 MAX_ROLLING_WINDOW_FRAMES = 600
 _TEAM_COLORS_BGR: dict[str, tuple[int, int, int]] = {
@@ -80,6 +84,94 @@ class CapturedFrame:
     capture_seq: int
     loop_epoch: int
     image: np.ndarray
+    seek_seq: int = 0
+    seek_jump_s: float = 0.0
+    replay_position_s: float | None = None
+    replay_duration_s: float | None = None
+
+
+class ReplayControl:
+    """Thread-safe pause/resume/seek controller used strictly for ``file_replay`` sources."""
+
+    def __init__(self, *, initial_position_s: float = 0.0, duration_s: float = 0.0) -> None:
+        self._lock = threading.Lock()
+        self._paused = False
+        self._pending_seek_s: float | None = None
+        self._position_s = max(0.0, float(initial_position_s))
+        self._duration_s = max(0.0, float(duration_s))
+        self._dirty = False
+        self._wake = threading.Event()
+
+    def pause(self) -> None:
+        with self._lock:
+            self._paused = True
+            self._dirty = True
+            self._wake.set()
+
+    def resume(self) -> None:
+        with self._lock:
+            self._paused = False
+            self._dirty = True
+            self._wake.set()
+
+    def request_seek(self, position_s: float) -> None:
+        if not math.isfinite(position_s):
+            return
+        with self._lock:
+            target = max(0.0, float(position_s))
+            if self._duration_s > 0.0:
+                target = min(target, self._duration_s)
+            self._pending_seek_s = target
+            self._dirty = True
+            self._wake.set()
+
+    def consume_pending_seek(self) -> float | None:
+        with self._lock:
+            val = self._pending_seek_s
+            self._pending_seek_s = None
+            return val
+
+    def is_paused(self) -> bool:
+        with self._lock:
+            return self._paused
+
+    def set_duration(self, duration_s: float) -> None:
+        if math.isfinite(duration_s) and duration_s >= 0.0:
+            with self._lock:
+                self._duration_s = float(duration_s)
+
+    def update_position(self, position_s: float) -> None:
+        if math.isfinite(position_s) and position_s >= 0.0:
+            with self._lock:
+                self._position_s = float(position_s)
+
+    @property
+    def position_s(self) -> float:
+        with self._lock:
+            return self._position_s
+
+    def take_state_dirty(self) -> bool:
+        with self._lock:
+            dirty = self._dirty
+            self._dirty = False
+            return dirty
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "position_s": round(self._position_s, 2),
+                "duration_s": round(self._duration_s, 2),
+                "paused": self._paused,
+            }
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def wait_wake(self, timeout_s: float, stop_event: threading.Event) -> None:
+        if stop_event.is_set():
+            return
+        self._wake.wait(timeout=max(0.0, timeout_s))
+        self._wake.clear()
 
 
 class LatestFrameMailbox:
@@ -94,7 +186,16 @@ class LatestFrameMailbox:
         self._ended = False
         self._error: tuple[str, str] | None = None
 
-    def put(self, image: np.ndarray, *, loop_epoch: int) -> None:
+    def put(
+        self,
+        image: np.ndarray,
+        *,
+        loop_epoch: int,
+        seek_seq: int = 0,
+        seek_jump_s: float = 0.0,
+        replay_position_s: float | None = None,
+        replay_duration_s: float | None = None,
+    ) -> None:
         with self._lock:
             if self._frame is not None and self._frame.capture_seq > self._consumed_seq:
                 self._dropped += 1
@@ -103,6 +204,10 @@ class LatestFrameMailbox:
                 capture_seq=self._latest_seq,
                 loop_epoch=loop_epoch,
                 image=image,
+                seek_seq=seek_seq,
+                seek_jump_s=seek_jump_s,
+                replay_position_s=replay_position_s,
+                replay_duration_s=replay_duration_s,
             )
 
     def take_latest(self) -> tuple[CapturedFrame | None, int]:
@@ -125,26 +230,61 @@ class LatestFrameMailbox:
             return self._ended, self._error, self._dropped
 
 
-def _spawn_stdin_stop_watcher(
-    stdin_fd: int, leftover: bytes, stop_event: threading.Event
+def _handle_stdin_line(raw_line: bytes, replay_control: ReplayControl | None) -> bool:
+    """Process one stdin control line. Returns True if the worker should stop."""
+    stripped = raw_line.strip()
+    if not stripped:
+        return False
+    if stripped.lower() in (b"stop", b"shutdown"):
+        return True
+    if replay_control is None or not stripped.startswith(b"{"):
+        return False
+    try:
+        msg = json.loads(stripped.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(msg, dict):
+        return False
+    cmd = str(msg.get("cmd", "")).strip().lower()
+    if cmd == "pause":
+        replay_control.pause()
+    elif cmd == "resume":
+        replay_control.resume()
+    elif cmd == "seek":
+        pos = msg.get("position_s")
+        if (
+            isinstance(pos, (int, float))
+            and not isinstance(pos, bool)
+            and math.isfinite(float(pos))
+            and float(pos) >= 0.0
+        ):
+            replay_control.request_seek(float(pos))
+    return False
+
+
+def _spawn_stdin_command_watcher(
+    stdin_fd: int,
+    leftover: bytes,
+    stop_event: threading.Event,
+    replay_control: ReplayControl | None = None,
 ) -> None:
-    def _watch_stop() -> None:
+    def _watch_stdin() -> None:
         line = bytearray()
         overlong = False
         pending = leftover
         try:
             while not stop_event.is_set():
-                chunk = pending if pending else read_fd_chunk(stdin_fd, 64)
+                chunk = pending if pending else read_fd_chunk(stdin_fd, 128)
                 pending = b""
                 if not chunk:
                     break
                 for byte in chunk:
                     if byte == 0x0A:
-                        if not overlong and bytes(line).strip().lower() in (b"stop", b"shutdown"):
+                        if not overlong and _handle_stdin_line(bytes(line), replay_control):
                             return
                         line.clear()
                         overlong = False
-                    elif len(line) < 64:
+                    elif len(line) < MAX_STDIN_CMD_BYTES:
                         line.append(byte)
                     else:
                         overlong = True
@@ -156,14 +296,16 @@ def _spawn_stdin_stop_watcher(
             except OSError:
                 pass
             stop_event.set()
+            if replay_control is not None:
+                replay_control.wake()
 
-    threading.Thread(target=_watch_stop, name="fai-live-stdin-watcher", daemon=True).start()
+    threading.Thread(target=_watch_stdin, name="fai-live-stdin-watcher", daemon=True).start()
 
 
 def _read_startup_config_and_watch(
     stdin_fd: int | None, stop_event: threading.Event
-) -> dict[str, Any]:
-    """Read one bounded JSON config line from ``stdin_fd``, then spawn stop/EOF watcher."""
+) -> tuple[dict[str, Any], ReplayControl | None]:
+    """Read one bounded JSON config line from ``stdin_fd``, then spawn command/EOF watcher."""
     if stdin_fd is None:
         raise ValueError("stdin fd unavailable for live worker config")
 
@@ -192,9 +334,22 @@ def _read_startup_config_and_watch(
         if not isinstance(payload, dict):
             raise ValueError("live worker startup config must be a JSON object")
 
-        _spawn_stdin_stop_watcher(stdin_fd, bytes(leftover), stop_event)
+        replay_control: ReplayControl | None = None
+        if str(payload.get("source_type", "")) == "file_replay":
+            raw_start = payload.get("start_s", 0.0)
+            init_s = (
+                float(raw_start)
+                if isinstance(raw_start, (int, float))
+                and not isinstance(raw_start, bool)
+                and math.isfinite(float(raw_start))
+                and float(raw_start) > 0.0
+                else 0.0
+            )
+            replay_control = ReplayControl(initial_position_s=init_s)
+
+        _spawn_stdin_command_watcher(stdin_fd, bytes(leftover), stop_event, replay_control)
         handed_off = True
-        return payload
+        return payload, replay_control
     finally:
         if not handed_off:
             try:
@@ -232,6 +387,16 @@ def _encode_scoreboard_crop(
     return None
 
 
+def _read_cap_position_s(cap: Any, src_fps: float, fallback_s: float = 0.0) -> float:
+    pos_ms = float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0.0)
+    if math.isfinite(pos_ms) and pos_ms > 0.0:
+        return pos_ms / 1000.0
+    pos_frames = float(cap.get(cv2.CAP_PROP_POS_FRAMES) or 0.0)
+    if math.isfinite(pos_frames) and pos_frames > 0.0 and src_fps > 0.0:
+        return pos_frames / src_fps
+    return max(0.0, fallback_s)
+
+
 def _capture_loop(
     cap: Any,
     *,
@@ -240,19 +405,83 @@ def _capture_loop(
     mailbox: LatestFrameMailbox,
     stop_event: threading.Event,
     raw_target: str | None = None,
+    replay_control: ReplayControl | None = None,
+    start_s: float = 0.0,
 ) -> None:
     """Capture frames continuously (real-time paced for file replay) into a 1-slot mailbox."""
     raw_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
     src_fps = raw_fps if 1.0 <= raw_fps <= 120.0 else 30.0
     frame_interval = 1.0 / src_fps
+    duration_s = 0.0
+    if source_type == "file_replay":
+        frame_count = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+        if math.isfinite(frame_count) and frame_count > 0.0:
+            duration_s = frame_count / src_fps
+        if replay_control is not None:
+            replay_control.set_duration(duration_s)
+        if start_s > 0.0:
+            init_s = min(start_s, max(0.0, duration_s - 0.05)) if duration_s > 0.0 else start_s
+            cap.set(cv2.CAP_PROP_POS_MSEC, init_s * 1000.0)
+            if replay_control is not None:
+                replay_control.update_position(init_s)
+
     epoch = 0
+    seek_seq = 0
     frame_in_epoch = 0
     epoch_start = time.monotonic()
     screen_next_deadline = epoch_start
     consecutive_failures = 0
+    was_paused = False
 
     try:
         while not stop_event.is_set():
+            if source_type == "file_replay" and replay_control is not None:
+                pending_seek = replay_control.consume_pending_seek()
+                if pending_seek is not None:
+                    prev_pos = replay_control.position_s
+                    target_s = (
+                        max(0.0, min(pending_seek, max(0.0, duration_s - 0.05)))
+                        if duration_s > 0.0
+                        else max(0.0, pending_seek)
+                    )
+                    cap.set(cv2.CAP_PROP_POS_MSEC, target_s * 1000.0)
+                    ok, seek_frame = cap.read()
+                    if ok and seek_frame is not None:
+                        fh, fw = seek_frame.shape[:2]
+                        if fw > MAX_FRAME_DIM or fh > MAX_FRAME_DIM:
+                            mailbox.mark_ended(
+                                (
+                                    "frame_too_large",
+                                    f"Frame exceeds safe maximum ({MAX_FRAME_DIM}px)",
+                                )
+                            )
+                            return
+                        actual_pos = _read_cap_position_s(cap, src_fps, fallback_s=target_s)
+                        jump_s = abs(actual_pos - prev_pos)
+                        seek_seq += 1
+                        replay_control.update_position(actual_pos)
+                        mailbox.put(
+                            seek_frame,
+                            loop_epoch=epoch,
+                            seek_seq=seek_seq,
+                            seek_jump_s=jump_s,
+                            replay_position_s=actual_pos,
+                            replay_duration_s=duration_s,
+                        )
+                        frame_in_epoch = 0
+                        epoch_start = time.monotonic()
+                        consecutive_failures = 0
+                    continue
+
+                if replay_control.is_paused():
+                    was_paused = True
+                    replay_control.wait_wake(0.05, stop_event)
+                    continue
+                if was_paused:
+                    was_paused = False
+                    frame_in_epoch = 0
+                    epoch_start = time.monotonic()
+
             ok, frame = cap.read()
             if not ok or frame is None:
                 if source_type == "file_replay" and loop_file:
@@ -288,14 +517,29 @@ def _capture_loop(
                 )
                 return
 
-            mailbox.put(frame, loop_epoch=epoch)
+            replay_pos: float | None = None
+            if source_type == "file_replay":
+                replay_pos = _read_cap_position_s(cap, src_fps)
+                if replay_control is not None:
+                    replay_control.update_position(replay_pos)
+
+            mailbox.put(
+                frame,
+                loop_epoch=epoch,
+                seek_seq=seek_seq,
+                replay_position_s=replay_pos,
+                replay_duration_s=duration_s if source_type == "file_replay" else None,
+            )
             frame_in_epoch += 1
 
             if source_type == "file_replay":
                 target_t = epoch_start + frame_in_epoch * frame_interval
                 sleep_s = target_t - time.monotonic()
                 if sleep_s > 0:
-                    stop_event.wait(min(sleep_s, 0.25))
+                    if replay_control is not None:
+                        replay_control.wait_wake(min(sleep_s, 0.25), stop_event)
+                    else:
+                        stop_event.wait(min(sleep_s, 0.25))
             elif source_type == "screen":
                 # Monotonic deadline pacing (matches file_replay) so capture time doesn't add
                 # on top of a fixed sleep interval.
@@ -453,7 +697,10 @@ def _read_current_vram_mb(analyzer: YoloByteTrackAnalyzer) -> float | None:
 
 
 def run_worker_session(
-    cfg: dict[str, Any], ipc_stream: BinaryIO, stop_event: threading.Event
+    cfg: dict[str, Any],
+    ipc_stream: BinaryIO,
+    stop_event: threading.Event,
+    replay_control: ReplayControl | None = None,
 ) -> int:
     """Run the isolated live CV pipeline until ``stop_event`` or source termination."""
     models_dir = Path(str(cfg["models_dir"]))
@@ -493,6 +740,14 @@ def run_worker_session(
     )
     capture_backend: str | None = getattr(cap, "backend_name", None)
 
+    start_s = (
+        float(cfg.get("start_s", 0.0) or 0.0)
+        if resolved.source_type == "file_replay"
+        else 0.0
+    )
+    if resolved.source_type == "file_replay" and replay_control is None:
+        replay_control = ReplayControl(initial_position_s=start_s)
+
     mailbox = LatestFrameMailbox()
     capture_thread = threading.Thread(
         target=_capture_loop,
@@ -503,6 +758,8 @@ def run_worker_session(
             "mailbox": mailbox,
             "stop_event": stop_event,
             "raw_target": raw_target,
+            "replay_control": replay_control,
+            "start_s": start_s,
         },
         name="fai-live-capture",
         daemon=True,
@@ -565,6 +822,10 @@ def run_worker_session(
     tick_interval = 1.0 / max(0.5, sample_fps)
     next_tick = time.monotonic()
     last_epoch = 0
+    last_seek_seq = 0
+    prev_outfield_count: int | None = None
+    last_telemetry_payload: dict[str, Any] | None = None
+    last_heatmaps_payload: dict[str, Any] = {}
     out_seq = 0
     raw_sb_roi = cfg.get("scoreboard_roi")
     scoreboard_roi: ScoreboardRoi | None = (
@@ -589,6 +850,23 @@ def run_worker_session(
 
             item, dropped = mailbox.take_latest()
             if item is None:
+                if (
+                    replay_control is not None
+                    and replay_control.take_state_dirty()
+                    and last_telemetry_payload is not None
+                ):
+                    write_json_packet(
+                        ipc_stream,
+                        PACKET_TELEMETRY,
+                        out_seq,
+                        {
+                            "frame_seq": out_seq,
+                            "captured_at": datetime.now(UTC).isoformat(),
+                            "telemetry": last_telemetry_payload,
+                            "heatmaps": last_heatmaps_payload,
+                            "replay": replay_control.snapshot(),
+                        },
+                    )
                 ended, cap_err, _ = mailbox.status()
                 if ended:
                     if cap_err is not None:
@@ -610,7 +888,19 @@ def run_worker_session(
                 team_clf.reset_tracks(keep_centers=True)
                 official_tracker.reset()
                 shots_estimator.reset()
+                prev_outfield_count = None
                 last_epoch = item.loop_epoch
+            if item.seek_seq != last_seek_seq:
+                analyzer.reset_tracker()
+                ball_filter.reset()
+                shots_estimator.reset()
+                prev_outfield_count = None
+                if item.seek_jump_s >= REPLAY_FAR_SEEK_RESET_S:
+                    team_clf.reset_tracks(keep_centers=False)
+                    official_tracker.reset()
+                else:
+                    team_clf.reset_tracks(keep_centers=True)
+                last_seek_seq = item.seek_seq
 
             t0 = time.perf_counter()
             raw_dets = analyzer.analyze_frame(item.image, frame_idx=out_seq)
@@ -640,6 +930,16 @@ def run_worker_session(
             )
             dets = [*non_ball, *smooth_balls]
 
+            outfield_count = sum(1 for d in dets if d.object_class == "player")
+            is_cut_spike = prev_outfield_count is not None and abs(
+                outfield_count - prev_outfield_count
+            ) >= max(4, int(0.5 * prev_outfield_count))
+            prev_outfield_count = outfield_count
+            frame_pitch_play = is_wide_pitch_play_frame(
+                item.image,
+                players_in_frame=outfield_count,
+                is_cut_spike=is_cut_spike,
+            )
             flagged_official_ids: set[int] = set()
             for det in dets:
                 if det.object_class == "player" and det.track_id is not None:
@@ -650,8 +950,16 @@ def run_worker_session(
                             max(0.0, min(1.0, ((x1 + x2) * 0.5) / max(1, fw))),
                             max(0.0, min(1.0, y2 / max(1, fh))),
                         )
-                    team_clf.add_sample(det.track_id, item.image, det.bbox)
-            team_clf.maybe_refit()
+                    team_clf.add_sample(
+                        det.track_id,
+                        item.image,
+                        det.bbox,
+                        is_pitch_play=frame_pitch_play,
+                    )
+            team_clf.maybe_refit(
+                frame_is_pitch_play=frame_pitch_play,
+                players_in_frame=outfield_count,
+            )
 
             team_by_track: dict[int, tuple[TeamId, float]] = {}
             for det in dets:
@@ -767,17 +1075,18 @@ def run_worker_session(
                 if crop_bytes:
                     write_bytes_packet(ipc_stream, PACKET_SCOREBOARD_CROP, out_seq, crop_bytes)
                     last_sb_emit = time.monotonic()
-            write_json_packet(
-                ipc_stream,
-                PACKET_TELEMETRY,
-                out_seq,
-                {
-                    "frame_seq": out_seq,
-                    "captured_at": datetime.now(UTC).isoformat(),
-                    "telemetry": telemetry,
-                    "heatmaps": heatmaps,
-                },
-            )
+            last_telemetry_payload = telemetry
+            last_heatmaps_payload = heatmaps
+            telemetry_packet: dict[str, Any] = {
+                "frame_seq": out_seq,
+                "captured_at": datetime.now(UTC).isoformat(),
+                "telemetry": telemetry,
+                "heatmaps": heatmaps,
+            }
+            if replay_control is not None:
+                replay_control.take_state_dirty()
+                telemetry_packet["replay"] = replay_control.snapshot()
+            write_json_packet(ipc_stream, PACKET_TELEMETRY, out_seq, telemetry_packet)
     except (BrokenPipeError, ConnectionResetError, OSError):
         logger.info("Live worker IPC pipe closed by parent; stopping")
         return 0
@@ -801,10 +1110,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         stdin_fd = duplicate_stdin_fd()
-        cfg = _read_startup_config_and_watch(stdin_fd, stop_event)
+        cfg, replay_control = _read_startup_config_and_watch(stdin_fd, stop_event)
         if cfg.get("source_type") == "stream_url" and isinstance(cfg.get("target"), str):
             raw_target = cfg["target"]
-        return run_worker_session(cfg, ipc_stream, stop_event)
+        return run_worker_session(cfg, ipc_stream, stop_event, replay_control=replay_control)
     except LiveSourceError as exc:
         logger.warning("Live worker source error: %s", scrub_log_secrets(str(exc), raw_target))
         try:

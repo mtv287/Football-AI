@@ -9,6 +9,7 @@ import {
   listMatches,
   upsertMatchLink,
 } from "@/lib/api";
+import { formatDuration, parseTimeInputToSeconds } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import {
   loadCvJobPrefs,
@@ -51,12 +52,15 @@ const IMGSZ_OPTIONS = [640, 960, 1280] as const;
 export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const backdropMouseDownRef = useRef(false);
   const initialPrefs = useRef(loadCvJobPrefs()).current;
 
   const [sampleFps, setSampleFps] = useState(initialPrefs.sample_fps ?? 5);
   const [imgsz, setImgsz] = useState<number>(initialPrefs.imgsz ?? 640);
   const [playerConf, setPlayerConf] = useState(initialPrefs.player_conf ?? 0.25);
   const [ballConf, setBallConf] = useState(initialPrefs.ball_conf ?? 0.15);
+  const [startTimeText, setStartTimeText] = useState("");
+  const [endTimeText, setEndTimeText] = useState("");
   const [modelName, setModelName] = useState<string>(initialPrefs.model_name ?? "");
   const [models, setModels] = useState<CvModelEntry[]>([]);
   const [matches, setMatches] = useState<MatchResponse[]>([]);
@@ -163,6 +167,16 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedStart = parseTimeInputToSeconds(startTimeText);
+    const parsedEnd = parseTimeInputToSeconds(endTimeText);
+    if (
+      (parsedStart !== null && Number.isNaN(parsedStart)) ||
+      (parsedEnd !== null && Number.isNaN(parsedEnd)) ||
+      (parsedStart !== null && parsedEnd !== null && parsedEnd <= parsedStart)
+    ) {
+      setError(t.videos.timeRangeInvalid);
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -182,6 +196,8 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
         roi_polygon: roiPolygon,
         ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
         ...(ballTiledPass ? { ball_tiled_pass: true } : {}),
+        ...(parsedStart !== null ? { start_s: parsedStart } : {}),
+        ...(parsedEnd !== null ? { end_s: parsedEnd } : {}),
         unload_ollama: unloadOllama,
       });
       if (matchSetup.matchId) {
@@ -209,8 +225,13 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       role="dialog"
       aria-modal="true"
       aria-label="Configure CV Analysis Job"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget && !submitting) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
     >
@@ -333,6 +354,71 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
                 className="tpr-input w-full rounded-md px-3 py-2 font-mono"
               />
             </label>
+          </div>
+
+          <div className="tpr-inset space-y-2.5 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="tpr-kicker">{t.videos.timeRangeLabel}</span>
+              {video.duration_s >= 2700 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartTimeText("");
+                      setEndTimeText("");
+                    }}
+                    className="cursor-pointer rounded border border-[#232b36] bg-[#101318] px-2 py-0.5 text-[10.5px] text-slate-200 hover:border-[#303b4a]"
+                  >
+                    {t.videos.presetFull}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartTimeText("0:00");
+                      setEndTimeText(formatDuration(Math.min(video.duration_s, 47 * 60)));
+                    }}
+                    className="cursor-pointer rounded border border-[#232b36] bg-[#101318] px-2 py-0.5 text-[10.5px] text-slate-200 hover:border-[#303b4a]"
+                  >
+                    {t.videos.presetFirstHalf}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const halfStart = Math.max(0, Math.min(video.duration_s - 60, 60 * 60));
+                      setStartTimeText(formatDuration(halfStart));
+                      setEndTimeText(formatDuration(video.duration_s));
+                    }}
+                    className="cursor-pointer rounded border border-[#232b36] bg-[#101318] px-2 py-0.5 text-[10.5px] text-slate-200 hover:border-[#303b4a]"
+                  >
+                    {t.videos.presetSecondHalf}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[#9ca8b8]">{t.videos.startTimeLabel}</span>
+                <input
+                  type="text"
+                  inputMode="text"
+                  value={startTimeText}
+                  onChange={(e) => setStartTimeText(e.target.value)}
+                  placeholder={t.videos.timePlaceholder}
+                  className="tpr-input w-full rounded-md px-3 py-1.5 font-mono text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[#9ca8b8]">{t.videos.endTimeLabel}</span>
+                <input
+                  type="text"
+                  inputMode="text"
+                  value={endTimeText}
+                  onChange={(e) => setEndTimeText(e.target.value)}
+                  placeholder={t.videos.timePlaceholder}
+                  className="tpr-input w-full rounded-md px-3 py-1.5 font-mono text-xs"
+                />
+              </label>
+            </div>
           </div>
 
           <PitchRoiEditor

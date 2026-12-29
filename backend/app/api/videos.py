@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.cv.homography import validate_pitch_calibration
 from app.cv.models import HeatmapScope, JobConfig
@@ -109,7 +109,15 @@ class CreateJobRequest(BaseModel):
     roi_polygon: list[list[float]] | None = None
     pitch_calibration: dict[str, Any] | None = None
     ball_tiled_pass: bool = False
+    start_s: float | None = Field(default=None, ge=0.0, le=86400.0, allow_inf_nan=False)
+    end_s: float | None = Field(default=None, gt=0.0, le=86400.0, allow_inf_nan=False)
     unload_ollama: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_time_range(self) -> CreateJobRequest:
+        if self.start_s is not None and self.end_s is not None and self.end_s <= self.start_s:
+            raise ValueError("end_s must be strictly greater than start_s")
+        return self
 
     @field_validator("imgsz")
     @classmethod
@@ -623,6 +631,11 @@ async def create_analysis_job(
         if req.roi_polygon is not None
         else None
     )
+    if req.start_s is not None and video.duration_s > 0 and req.start_s >= video.duration_s:
+        raise HTTPException(
+            status_code=422,
+            detail="start_s must be less than video duration",
+        )
     config = JobConfig(
         model_name=selected_model,
         imgsz=req.imgsz if req.imgsz is not None else s.cv_default_imgsz,
@@ -635,6 +648,8 @@ async def create_analysis_job(
         roi_polygon=roi_tuple,
         pitch_calibration=req.pitch_calibration,
         ball_tiled_pass=req.ball_tiled_pass,
+        start_s=req.start_s,
+        end_s=req.end_s,
     )
     unload = (
         req.unload_ollama if req.unload_ollama is not None else s.cv_unload_ollama_default

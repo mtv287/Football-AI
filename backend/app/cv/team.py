@@ -19,6 +19,43 @@ MAX_SAMPLES_PER_TRACK = 25
 MIN_CLUSTER_SEPARATION = 12.0
 MIN_ASSIGNMENT_CONFIDENCE = 0.12
 LIGHTNESS_WEIGHT = 0.7  # down-weight L slightly vs chromatic a/b while keeping white vs black
+PITCH_GATE_MIN_PLAYERS = 10
+PITCH_GATE_MIN_GREEN_FRACTION = 0.25
+PITCH_GATE_FALLBACK_MIN_TRACKS = 4
+
+
+def compute_pitch_green_fraction(frame_bgr: np.ndarray) -> float:
+    """Fast strided-HSV estimate of green pitch coverage in a frame (0.0..1.0)."""
+    if frame_bgr is None or frame_bgr.size == 0 or frame_bgr.ndim < 3:
+        return 0.0
+    h, w = frame_bgr.shape[:2]
+    if h == 0 or w == 0:
+        return 0.0
+    step_y = max(1, h // 90)
+    step_x = max(1, w // 160)
+    small = frame_bgr[::step_y, ::step_x]
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    grass = (
+        (hsv[:, :, 0] >= 30)
+        & (hsv[:, :, 0] <= 90)
+        & (hsv[:, :, 1] >= 40)
+        & (hsv[:, :, 2] >= 40)
+    )
+    return float(grass.mean()) if grass.size else 0.0
+
+
+def is_wide_pitch_play_frame(
+    frame_bgr: np.ndarray,
+    *,
+    players_in_frame: int,
+    is_cut_spike: bool = False,
+    min_players: int = PITCH_GATE_MIN_PLAYERS,
+    min_green_fraction: float = PITCH_GATE_MIN_GREEN_FRACTION,
+) -> bool:
+    """Return True only for active wide-angle pitch frames safe for jersey centroid fitting."""
+    if is_cut_spike or players_in_frame < min_players:
+        return False
+    return compute_pitch_green_fraction(frame_bgr) >= min_green_fraction
 
 
 def extract_jersey_lab(
@@ -81,23 +118,41 @@ class JerseyTeamClassifier:
     def __init__(self, *, max_samples_per_track: int = MAX_SAMPLES_PER_TRACK) -> None:
         self._max_samples = max_samples_per_track
         self._samples: dict[int, list[tuple[float, float, float]]] = {}
+        self._pitch_samples: dict[int, list[tuple[float, float, float]]] = {}
         self.last_centers: tuple[np.ndarray, np.ndarray] | None = None
         self.last_separation: float = 0.0
         self.last_medians: dict[int, tuple[float, float, float]] = {}
+        self.used_pitch_gate: bool = False
+        self.pitch_gated_tracks: int = 0
 
     def add_sample(
-        self, track_id: int, frame_bgr: np.ndarray, bbox: tuple[float, float, float, float]
+        self,
+        track_id: int,
+        frame_bgr: np.ndarray,
+        bbox: tuple[float, float, float, float],
+        *,
+        is_pitch_play: bool = True,
     ) -> None:
         bucket = self._samples.setdefault(track_id, [])
-        if len(bucket) >= self._max_samples:
+        pitch_bucket = self._pitch_samples.setdefault(track_id, []) if is_pitch_play else None
+        need_general = len(bucket) < self._max_samples
+        need_pitch = pitch_bucket is not None and len(pitch_bucket) < self._max_samples
+        if not need_general and not need_pitch:
             return
         lab = extract_jersey_lab(frame_bgr, bbox)
-        if lab is not None:
+        if lab is None:
+            return
+        if need_general:
             bucket.append(lab)
+        if need_pitch and pitch_bucket is not None:
+            pitch_bucket.append(lab)
 
-    def _compute_medians(self) -> dict[int, tuple[float, float, float]]:
+    @staticmethod
+    def _compute_medians(
+        source: dict[int, list[tuple[float, float, float]]],
+    ) -> dict[int, tuple[float, float, float]]:
         medians: dict[int, tuple[float, float, float]] = {}
-        for tid, samples in self._samples.items():
+        for tid, samples in source.items():
             if not samples:
                 continue
             arr = np.median(np.array(samples, dtype=np.float32), axis=0)
@@ -109,56 +164,68 @@ class JerseyTeamClassifier:
         return medians
 
     def classify_tracks(self) -> dict[int, TeamAssignment]:
-        medians = self._compute_medians()
-        self.last_medians = medians
+        all_medians = self._compute_medians(self._samples)
+        pitch_medians = self._compute_medians(self._pitch_samples)
+        merged_medians: dict[int, tuple[float, float, float]] = {
+            tid: pitch_medians.get(tid, lab) for tid, lab in all_medians.items()
+        }
+        self.last_medians = merged_medians
         self.last_centers = None
         self.last_separation = 0.0
-        if not medians:
-            return {}
-        if len(medians) < 2:
-            return {tid: TeamAssignment("unknown", 0.0, lab) for tid, lab in medians.items()}
+        self.pitch_gated_tracks = len(pitch_medians)
+        if len(pitch_medians) >= PITCH_GATE_FALLBACK_MIN_TRACKS:
+            fit_medians = pitch_medians
+            self.used_pitch_gate = True
+        else:
+            fit_medians = merged_medians
+            self.used_pitch_gate = False
 
-        track_ids = sorted(medians)
-        features = np.stack([_weighted(medians[tid]) for tid in track_ids])
+        if not merged_medians:
+            return {}
+        if len(fit_medians) < 2:
+            return {
+                tid: TeamAssignment("unknown", 0.0, lab) for tid, lab in merged_medians.items()
+            }
+
+        fit_track_ids = sorted(fit_medians)
+        features = np.stack([_weighted(fit_medians[tid]) for tid in fit_track_ids])
         labels, centers = _kmeans_two(features)
 
-        # If a single outlier (e.g. referee/GK) formed a 1-track cluster, mark it unknown
+        # If a single outlier (e.g. referee/GK) formed a 1-track cluster, exclude it
         # and re-cluster the remaining tracks once into the two outfield teams.
-        result: dict[int, TeamAssignment] = {}
         counts = [int((labels == 0).sum()), int((labels == 1).sum())]
-        if len(track_ids) >= 4 and min(counts) == 1:
+        if len(fit_track_ids) >= 4 and min(counts) == 1:
             singleton_cluster = 0 if counts[0] == 1 else 1
             keep_mask = labels != singleton_cluster
-            for i, tid in enumerate(track_ids):
-                if not keep_mask[i]:
-                    result[tid] = TeamAssignment("unknown", 0.0, medians[tid])
-            track_ids = [tid for i, tid in enumerate(track_ids) if keep_mask[i]]
-            features = features[keep_mask]
-            labels, centers = _kmeans_two(features)
+            if int(keep_mask.sum()) >= 2:
+                features = features[keep_mask]
+                _, centers = _kmeans_two(features)
 
         separation = float(np.linalg.norm(centers[0] - centers[1]))
         if not math.isfinite(separation) or separation < MIN_CLUSTER_SEPARATION:
-            for tid in track_ids:
-                result[tid] = TeamAssignment("unknown", 0.0, medians[tid])
-            return result
+            return {
+                tid: TeamAssignment("unknown", 0.0, lab) for tid, lab in merged_medians.items()
+            }
 
         first_idx, second_idx = _canonical_order(centers)
-        self.last_centers = (centers[first_idx].copy(), centers[second_idx].copy())
+        c0 = centers[first_idx].copy()
+        c1 = centers[second_idx].copy()
+        self.last_centers = (c0, c1)
         self.last_separation = separation
-        cluster_to_team: dict[int, TeamId] = {first_idx: "team_0", second_idx: "team_1"}
         outlier_dist = max(35.0, 1.8 * separation)
 
-        for i, tid in enumerate(track_ids):
-            vec = features[i]
-            cluster = int(labels[i])
-            other = 1 - cluster
-            d_own = float(np.linalg.norm(vec - centers[cluster]))
-            d_other = float(np.linalg.norm(vec - centers[other]))
+        result: dict[int, TeamAssignment] = {}
+        for tid in sorted(merged_medians):
+            lab = merged_medians[tid]
+            vec = _weighted(lab)
+            d0 = float(np.linalg.norm(vec - c0))
+            d1 = float(np.linalg.norm(vec - c1))
+            d_own, d_other, candidate = (d0, d1, "team_0") if d0 <= d1 else (d1, d0, "team_1")
             conf = max(0.0, min(1.0, (d_other - d_own) / (d_other + d_own + 1e-6)))
             team_id: TeamId = (
                 "unknown"
                 if (conf < MIN_ASSIGNMENT_CONFIDENCE or d_own > outlier_dist)
-                else cluster_to_team[cluster]
+                else candidate
             )
-            result[tid] = TeamAssignment(team_id, round(conf, 3), medians[tid])
+            result[tid] = TeamAssignment(team_id, round(conf, 3), lab)
         return result

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { HelpCircle, X } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 
@@ -24,12 +24,55 @@ interface SectionHelpProps {
 export function SectionHelp({ section, compact = false }: SectionHelpProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const [alignRight, setAlignRight] = useState(false);
+  const [openAbove, setOpenAbove] = useState(false);
+  const containerRef = useRef<HTMLSpanElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const panelId = useId();
   const content = t.help[section];
 
+  const updatePlacement = useCallback(() => {
+    const btn = buttonRef.current;
+    if (!btn || typeof window === "undefined") return;
+    const rect = btn.getBoundingClientRect();
+    const popoverWidth = 320;
+    const popoverHeight = 200;
+    setAlignRight(rect.left + popoverWidth > window.innerWidth - 16 && rect.right > popoverWidth);
+    setOpenAbove(rect.bottom + popoverHeight > window.innerHeight - 16 && rect.top > popoverHeight);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    updatePlacement();
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
+    const handleResize = () => updatePlacement();
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("resize", handleResize);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("resize", handleResize);
+    };
+  }, [open, updatePlacement]);
+
   return (
-    <span className={compact ? "inline-flex flex-col items-start gap-1.5" : "inline-flex flex-col items-start gap-2"}>
+    <span ref={containerRef} className="relative inline-flex items-center">
       <button
+        ref={buttonRef}
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
@@ -54,7 +97,10 @@ export function SectionHelp({ section, compact = false }: SectionHelpProps) {
           id={panelId}
           role="region"
           aria-label={content.title}
-          className="w-full min-w-[240px] max-w-md rounded-xl border border-[#1e2e40] bg-[#0a121b] p-3 text-left text-xs text-[#d1dce8] shadow-lg shadow-black/40"
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute z-40 w-72 max-w-[calc(100vw-2rem)] sm:w-80 rounded-xl border border-[#2c435c] bg-[#0a121b] p-3 text-left text-xs text-[#d1dce8] shadow-2xl shadow-black/60 ${
+            alignRight ? "right-0" : "left-0"
+          } ${openAbove ? "bottom-full mb-2" : "top-full mt-2"}`}
         >
           <div className="flex items-start justify-between gap-2">
             <p className="font-semibold text-white">{content.title}</p>

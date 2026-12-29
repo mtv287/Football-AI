@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from app.config import Settings
 from app.cv.jobs import UnloadableLLM
@@ -44,7 +44,7 @@ from app.live.models import (
     TelemetryCallback,
 )
 from app.live.scoreboard_ocr import ScoreboardTracker, read_scoreboard_image_bytes
-from app.live.sources import resolve_live_source, scrub_log_secrets
+from app.live.sources import LiveSourceError, resolve_live_source, scrub_log_secrets
 from app.services.limiter import ConcurrencyLimiter, QueueFullError, QueueTimeoutError
 from app.storage.football_models import FootballDataRepository
 from app.storage.repository import AnalysisRepository
@@ -101,7 +101,17 @@ class _SubprocessLiveHandle:
         self._stderr_task = stderr_task
         self._raw_target = raw_target
         self._stop_lock = asyncio.Lock()
+        self._stdin_lock = asyncio.Lock()
         self._stopped = False
+
+    async def send_command(self, payload: dict[str, Any]) -> None:
+        """Send one bounded JSON control line (pause/resume/seek) over worker stdin."""
+        async with self._stdin_lock:
+            if self._stopped or self._proc.returncode is not None or self._proc.stdin is None:
+                raise RuntimeError("Live worker is not accepting commands")
+            line = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            self._proc.stdin.write(line + b"\n")
+            await asyncio.wait_for(self._proc.stdin.drain(), timeout=0.5)
 
     async def stop(self, *, timeout_s: float = 1.0) -> None:
         """Stop worker serially so concurrent callers wait until exit and CUDA reclamation."""
@@ -109,15 +119,16 @@ class _SubprocessLiveHandle:
             if self._stopped:
                 return
             try:
-                if self._proc.returncode is None and self._proc.stdin is not None:
-                    try:
-                        self._proc.stdin.write(b"stop\n")
-                        await asyncio.wait_for(self._proc.stdin.drain(), timeout=0.4)
-                    except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
-                        pass
-                    finally:
-                        with suppress(OSError):
-                            self._proc.stdin.close()
+                async with self._stdin_lock:
+                    if self._proc.returncode is None and self._proc.stdin is not None:
+                        try:
+                            self._proc.stdin.write(b"stop\n")
+                            await asyncio.wait_for(self._proc.stdin.drain(), timeout=0.4)
+                        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                            pass
+                        finally:
+                            with suppress(OSError):
+                                self._proc.stdin.close()
 
                 if self._proc.returncode is None:
                     try:
@@ -232,6 +243,7 @@ class SubprocessLiveRunner:
                 "scoreboard_ocr_interval_s": config.scoreboard_ocr_interval_s,
                 "pitch_calibration": config.pitch_calibration,
                 "ball_tiled_pass": config.ball_tiled_pass,
+                "start_s": config.start_s if resolved.source_type == "file_replay" else 0.0,
                 "team_labels": (
                     dict(team_labels)
                     if team_labels is not None
@@ -375,6 +387,7 @@ class LiveSessionManager:
         self._live_probabilities: dict[str, Any] | None = None
         self._linked_match: dict[str, str] | None = None
         self._team_labels: dict[str, str | None] = {"team_0": None, "team_1": None}
+        self._replay_state: dict[str, Any] | None = None
         self._ocr_task: asyncio.Task[None] | None = None
 
         self._handle: LiveWorkerHandle | None = None
@@ -531,6 +544,14 @@ class LiveSessionManager:
         self._history.clear()
         self._error = None
         self._stop_requested = False
+        if resolved is not None and resolved.source_type == "file_replay" and config is not None:
+            self._replay_state = {
+                "position_s": round(max(0.0, float(config.start_s or 0.0)), 2),
+                "duration_s": round(max(0.0, float(resolved.duration_s or 0.0)), 2),
+                "paused": False,
+            }
+        else:
+            self._replay_state = None
         if config is not None:
             lh, la, pmode, hshort, ashort, hfull, afull = self._load_match_priors(config.match_id)
             self._prior_lambda_home = lh
@@ -698,6 +719,24 @@ class LiveSessionManager:
                 )
             if isinstance(heatmaps, dict):
                 self._heatmaps = heatmaps
+            raw_replay = payload.get("replay")
+            if (
+                self._resolved is not None
+                and self._resolved.source_type == "file_replay"
+                and isinstance(raw_replay, dict)
+            ):
+                pos = raw_replay.get("position_s")
+                dur = raw_replay.get("duration_s")
+                paused = raw_replay.get("paused")
+                default_state = {"position_s": 0.0, "duration_s": 0.0, "paused": False}
+                current = dict(self._replay_state or default_state)
+                if isinstance(pos, (int, float)) and not isinstance(pos, bool):
+                    current["position_s"] = round(max(0.0, float(pos)), 2)
+                if isinstance(dur, (int, float)) and not isinstance(dur, bool):
+                    current["duration_s"] = round(max(0.0, float(dur)), 2)
+                if isinstance(paused, bool):
+                    current["paused"] = paused
+                self._replay_state = current
             self._broadcast_status()
 
         async def _on_error(code: str, message: str) -> None:
@@ -796,6 +835,58 @@ class LiveSessionManager:
             if not ready_event.is_set():
                 ready_event.set()
 
+    async def control_replay(
+        self,
+        *,
+        action: Literal["pause", "resume", "seek"],
+        position_s: float | None = None,
+        delta_s: float | None = None,
+    ) -> dict[str, Any]:
+        """Pause, resume, or seek the active ``file_replay`` worker session."""
+        if self._state != "running" or self._handle is None:
+            raise LiveSessionConflictError("No active live session is running.")
+        if self._resolved is None or self._resolved.source_type != "file_replay":
+            raise LiveSourceError(
+                "Replay controls are only available for file_replay sessions.",
+                status_code=400,
+                code="replay_controls_unavailable",
+            )
+
+        state = dict(self._replay_state or {"position_s": 0.0, "duration_s": 0.0, "paused": False})
+        dur = float(state.get("duration_s", 0.0) or 0.0)
+        cur_pos = float(state.get("position_s", 0.0) or 0.0)
+
+        if action == "pause":
+            cmd_payload: dict[str, Any] = {"cmd": "pause"}
+            state["paused"] = True
+        elif action == "resume":
+            cmd_payload = {"cmd": "resume"}
+            state["paused"] = False
+        else:
+            if position_s is not None:
+                target = float(position_s)
+            elif delta_s is not None:
+                target = cur_pos + float(delta_s)
+            else:
+                raise LiveSourceError(
+                    "seek requires either position_s or delta_s",
+                    status_code=422,
+                    code="invalid_seek",
+                )
+            target = max(0.0, target)
+            if dur > 0.0:
+                target = min(target, dur)
+            cmd_payload = {"cmd": "seek", "position_s": round(target, 3)}
+            state["position_s"] = round(target, 2)
+
+        send_fn = getattr(self._handle, "send_command", None)
+        if callable(send_fn):
+            await send_fn(cmd_payload)
+
+        self._replay_state = state
+        self._broadcast_status()
+        return self.status_snapshot()
+
     def status_snapshot(self) -> dict[str, Any]:
         """Return an immutable JSON-serializable view of current live session state."""
         return {
@@ -825,6 +916,7 @@ class LiveSessionManager:
             "has_frame": self._latest_frame is not None,
             "last_captured_at": self._last_captured_at,
             "telemetry": self._telemetry,
+            "replay": dict(self._replay_state) if self._replay_state is not None else None,
             "scoreboard": self._scoreboard.to_dict(),
             "live_probabilities": self._live_probabilities,
             "linked_match": dict(self._linked_match) if self._linked_match is not None else None,

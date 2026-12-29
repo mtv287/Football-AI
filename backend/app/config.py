@@ -98,8 +98,8 @@ class Settings(BaseSettings):
     cv_default_player_conf: float = Field(default=0.25, gt=0.0, lt=1.0, allow_inf_nan=False)
     cv_default_ball_conf: float = Field(default=0.15, gt=0.0, lt=1.0, allow_inf_nan=False)
     cv_chunk_frames: int = Field(default=30, ge=5, le=300)
-    cv_max_sampled_frames: int = Field(default=15_000, ge=10, le=100_000)
-    cv_job_timeout_s: float = Field(default=1800.0, gt=0, allow_inf_nan=False)
+    cv_max_sampled_frames: int = Field(default=60_000, ge=10, le=200_000)
+    cv_job_timeout_s: float = Field(default=7200.0, gt=0, allow_inf_nan=False)
     cv_heatmap_grid_w: int = Field(default=32, ge=8, le=128)
     cv_heatmap_grid_h: int = Field(default=18, ge=8, le=128)
     cv_unload_ollama_default: bool = True

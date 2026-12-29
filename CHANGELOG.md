@@ -2,6 +2,20 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [2.5.6] - 2026-12-29 (Replay Seek/Pause Controls, Pitch-Only Team Clustering Gate & UX Polish)
+### Added
+- **Replay Seek / Scrub & Pause Controls (`file_replay` ONLY):**
+  - Added bounded JSON stdin IPC commands (`pause`, `resume`, `seek` via `cv2.CAP_PROP_POS_MSEC`) in `live/worker.py` (`ReplayControl`), `LiveSessionManager.control_replay()`, and CSRF-protected `POST /api/v1/live/replay/control` (returns `400` on non-replay sources, `409` when idle). Resets `BYTETracker`/ball/shots on seeks and resets `RollingTeamClassifier` centroids on jumps `>= 15s`.
+  - Added optional **Start Time** offset in `LiveControlPanel.tsx` and a scrubbable timeline + Pause/Resume + `-1m` / `-10s` / `+10s` / `+1m` transport bar in `LivePreviewViewport.tsx` strictly when `source_type === "file_replay"`.
+- **Sequential Job Numbers & Local Timestamps (`/videos`):** Prefixed every `CV Analysis Jobs` row with `#1`, `#2`, …, displayed local formatted completion/start date & time (`formatLocalDateTime`), and showed any configured `[start_s, end_s]` clip range.
+- **Pitch-Only Team Clustering Gate (`team.py`, `pipeline.py`, `live/analytics.py`, `live/worker.py`):** Restricted KMeans jersey-color centroid fitting/refits to active wide-angle pitch-play frames (`players_in_frame >= 10`, strided HSV pitch-green fraction `>= 0.25`, non-cut-spike), preventing dark pre-match jackets/mascots/staff from skewing team shares and possession %.
+- **Higher Sampled-Frame Cap & Batch `[start_s, end_s]` Range (`config.py`, `sampler.py`, `videos.py`, `CreateJobModal.tsx`):** Raised `cv_max_sampled_frames` default to `60,000` (max `200,000`) and `cv_job_timeout_s` to `7200.0`, and added optional Start/End time inputs with `Full` / `1st Half` / `2nd Half` presets.
+### Fixed
+- **Floating `SectionHelp` (`?`) Popover (`SectionHelp.tsx`):** Converted from inline block expansion to an `absolute z-40` floating overlay popover with viewport-edge placement, outside-click dismissal, and `Escape` dismissal (preserving enclosing modals).
+- **Modal Drag-Select Dismissal (`CreateJobModal.tsx`, `LineupOcrModal.tsx`):** Tracked `mousedown` target on modal backdrops so closing occurs only when both `mousedown` and `click` hit the backdrop directly.
+### Changed
+- Bumped version to **`2.5.6`** across all 5 manifests + lockfiles + `scripts/build_release.ps1` (`dist\release-v2.5.6\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [2.5.5] - 2026-12-29 (Full-Match Possession Fix, Kalman Ball Tracker, 2×2 Tiled Pass & Shell/Nav Polish)
 ### Fixed
 - **Withheld `possession %` on real full-match videos (`possession.py`, `cv_analytics.py`, `live/analytics.py`, `reports.py`, UI):**

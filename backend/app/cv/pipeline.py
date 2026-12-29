@@ -25,7 +25,7 @@ from app.cv.models import HeatmapScope, JobConfig, ObjectClass, RawDetection
 from app.cv.officials import identify_coco_official_tracks
 from app.cv.protocols import FrameAnalyzer
 from app.cv.roi import is_detection_in_roi, validate_roi_polygon
-from app.cv.team import JerseyTeamClassifier
+from app.cv.team import JerseyTeamClassifier, is_wide_pitch_play_frame
 from app.storage.repository import (
     AnalysisRepository,
     DetectionRecord,
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 COCO_PERSON = 0
 COCO_BALL = 32
-DEFAULT_MAX_SAMPLED_FRAMES = 15_000
+DEFAULT_MAX_SAMPLED_FRAMES = 60_000
 TILED_BALL_SKIP_CONF = 0.35
 TILED_BALL_OVERLAP = 0.10
 ProgressCallback = Callable[[float, str, int], None]
@@ -481,7 +481,13 @@ def run_analysis_pipeline(
         1,
         min(
             max_sampled_frames,
-            estimate_sampled_frames(video_meta.frame_count, video_meta.fps, config.sample_fps),
+            estimate_sampled_frames(
+                video_meta.frame_count,
+                video_meta.fps,
+                config.sample_fps,
+                start_s=config.start_s,
+                end_s=config.end_s,
+            ),
         ),
     )
 
@@ -497,6 +503,8 @@ def run_analysis_pipeline(
     ball_det_count = 0
     frames_with_ball = 0
     roi_filtered_out = 0
+    prev_outfield_count: int | None = None
+    pitch_cluster_frames = 0
 
     try:
         for chunk in iter_frame_chunks(
@@ -504,6 +512,8 @@ def run_analysis_pipeline(
             sample_fps=config.sample_fps,
             chunk_size=config.chunk_frames,
             max_frames=max_sampled_frames,
+            start_s=config.start_s,
+            end_s=config.end_s,
         ):
             chunk_records: list[DetectionRecord] = []
             touched_ids: set[int] = set()
@@ -534,6 +544,18 @@ def run_analysis_pipeline(
                     player_boxes=player_boxes,
                 )
                 frame_dets = [*non_ball_dets, *smooth_balls]
+                outfield_in_frame = sum(1 for d in frame_dets if d.object_class == "player")
+                is_cut_spike = prev_outfield_count is not None and abs(
+                    outfield_in_frame - prev_outfield_count
+                ) >= max(4, int(0.5 * prev_outfield_count))
+                prev_outfield_count = outfield_in_frame
+                pitch_play = is_wide_pitch_play_frame(
+                    frame.image,
+                    players_in_frame=outfield_in_frame,
+                    is_cut_spike=is_cut_spike,
+                )
+                if pitch_play:
+                    pitch_cluster_frames += 1
                 frame_has_ball = False
 
                 for det in frame_dets:
@@ -548,7 +570,12 @@ def run_analysis_pipeline(
                         )
                         # Only outfield players enter KMeans k=2 team clustering.
                         if det.object_class == "player" and det.track_id is not None:
-                            team_clf.add_sample(det.track_id, frame.image, det.bbox)
+                            team_clf.add_sample(
+                                det.track_id,
+                                frame.image,
+                                det.bbox,
+                                is_pitch_play=pitch_play,
+                            )
                     elif det.object_class == "ball":
                         ball_det_count += 1
                         frame_has_ball = True
@@ -675,6 +702,10 @@ def run_analysis_pipeline(
         ),
         "ball_tiled_pass": config.ball_tiled_pass,
         "team_method": "hsv_grass_mask_cielab_kmeans_k2",
+        "team_clustering_pitch_gated": team_clf.used_pitch_gate,
+        "team_clustering_pitch_frames": pitch_cluster_frames,
+        "start_s": config.start_s,
+        "end_s": config.end_s,
         "coordinate_space": "image_normalized",
         "roi_enabled": roi_poly is not None,
         "roi_filtered_out_count": roi_filtered_out,

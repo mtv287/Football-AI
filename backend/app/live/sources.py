@@ -402,6 +402,7 @@ def _resolve_replay_source(
         target=str(video_path),
         redacted_target=f"video:{video.id}",
         loop=config.loop,
+        duration_s=round(video.duration_s, 2) if video.duration_s > 0 else None,
     )
 
 

@@ -34,11 +34,32 @@ def compute_sample_step(source_fps: float, sample_fps: float) -> int:
     return max(1, round(source_fps / sample_fps))
 
 
-def estimate_sampled_frames(frame_count: int, source_fps: float, sample_fps: float) -> int:
+def estimate_sampled_frames(
+    frame_count: int,
+    source_fps: float,
+    sample_fps: float,
+    *,
+    start_s: float | None = None,
+    end_s: float | None = None,
+) -> int:
     if frame_count <= 0:
         return 0
-    step = compute_sample_step(source_fps, sample_fps)
-    return (frame_count + step - 1) // step
+    eff_fps = _safe_fps(source_fps)
+    start_frame = (
+        max(0, min(frame_count, round(start_s * eff_fps)))
+        if start_s is not None and start_s > 0.0
+        else 0
+    )
+    end_frame = (
+        max(start_frame, min(frame_count, round(end_s * eff_fps)))
+        if end_s is not None
+        else frame_count
+    )
+    span = max(0, end_frame - start_frame)
+    if span <= 0:
+        return 0
+    step = compute_sample_step(eff_fps, sample_fps)
+    return (span + step - 1) // step
 
 
 def _safe_fps(raw: float) -> float:
@@ -51,10 +72,18 @@ def iter_frame_chunks(
     sample_fps: float,
     chunk_size: int = 30,
     max_frames: int | None = None,
+    start_s: float | None = None,
+    end_s: float | None = None,
 ) -> Iterator[FrameChunk]:
     """Yield ``FrameChunk``s sequentially; guarantees OpenCV capture handle release."""
     if chunk_size < 1:
         raise ValueError("chunk_size must be >= 1")
+    if start_s is not None and (not math.isfinite(start_s) or start_s < 0.0):
+        raise ValueError("start_s must be finite and >= 0")
+    if end_s is not None and (not math.isfinite(end_s) or end_s <= 0.0):
+        raise ValueError("end_s must be finite and > 0")
+    if start_s is not None and end_s is not None and end_s <= start_s:
+        raise ValueError("end_s must be strictly greater than start_s")
     import cv2
 
     cap = cv2.VideoCapture(str(video_path))
@@ -65,6 +94,15 @@ def iter_frame_chunks(
         src_fps = _safe_fps(float(cap.get(cv2.CAP_PROP_FPS)))
         step = compute_sample_step(src_fps, sample_fps)
         frame_idx = 0
+        if start_s is not None and start_s > 0.0:
+            cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
+            pos_f = float(cap.get(cv2.CAP_PROP_POS_FRAMES))
+            frame_idx = (
+                int(pos_f)
+                if math.isfinite(pos_f) and pos_f > 0.0
+                else round(start_s * src_fps)
+            )
+        rel_idx = 0
         sampled_count = 0
         chunk_idx = 0
         buffer: list[SampledFrame] = []
@@ -72,7 +110,7 @@ def iter_frame_chunks(
         while max_frames is None or sampled_count < max_frames:
             if not cap.grab():
                 break
-            if frame_idx % step == 0:
+            if rel_idx % step == 0:
                 ok, image = cap.retrieve()
                 if not ok or image is None:
                     break
@@ -82,6 +120,8 @@ def iter_frame_chunks(
                     if math.isfinite(pos_msec) and pos_msec > 0.0
                     else frame_idx / src_fps
                 )
+                if end_s is not None and ts_s > end_s:
+                    break
                 buffer.append(
                     SampledFrame(frame_idx=frame_idx, timestamp_s=round(ts_s, 4), image=image)
                 )
@@ -91,6 +131,7 @@ def iter_frame_chunks(
                     chunk_idx += 1
                     buffer = []
             frame_idx += 1
+            rel_idx += 1
 
         if buffer:
             yield FrameChunk(chunk_index=chunk_idx, frames=tuple(buffer))

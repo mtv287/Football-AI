@@ -1,8 +1,10 @@
 "use client";
 
-import { Activity, Radio, Video } from "lucide-react";
+import { useState } from "react";
+import { Activity, Pause, Play, Radio, Video } from "lucide-react";
+import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import type { LiveStatusResponse, RoiPolygon } from "@/lib/types";
+import type { LiveStatusResponse, ReplayControlRequest, RoiPolygon } from "@/lib/types";
 import type { LiveTransportMode } from "@/lib/use-live-session";
 import { PitchRoiEditor } from "@/components/cv/PitchRoiEditor";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
@@ -14,6 +16,8 @@ interface LivePreviewViewportProps {
   transport: LiveTransportMode;
   roiPolygon?: RoiPolygon | null;
   onRoiChange?: (next: RoiPolygon | null) => void;
+  onControlReplay?: (req: ReplayControlRequest) => Promise<void>;
+  replayBusy?: boolean;
 }
 
 export function LivePreviewViewport({
@@ -22,10 +26,27 @@ export function LivePreviewViewport({
   transport,
   roiPolygon = null,
   onRoiChange,
+  onControlReplay,
+  replayBusy = false,
 }: LivePreviewViewportProps) {
   const { t } = useI18n();
+  const [scrubPos, setScrubPos] = useState<number | null>(null);
   const measured = status?.telemetry?.measured ?? null;
   const state = status?.state ?? "idle";
+  const isFileReplayActive = Boolean(
+    status?.active && status.source?.source_type === "file_replay",
+  );
+  const replay = isFileReplayActive ? (status?.replay ?? null) : null;
+  const replayDuration = replay?.duration_s ?? 0;
+  const replayPosition = replay?.position_s ?? 0;
+  const displayPos = scrubPos ?? replayPosition;
+  const replayPaused = Boolean(replay?.paused);
+
+  const commitSeek = (target: number) => {
+    setScrubPos(null);
+    if (!onControlReplay) return;
+    void onControlReplay({ action: "seek", position_s: target });
+  };
 
   const transportLabel =
     transport === "sse"
@@ -94,7 +115,101 @@ export function LivePreviewViewport({
               {status.source.label}
             </div>
           ) : null}
+
+          {replayPaused ? (
+            <div className="pointer-events-none absolute top-3 right-3 rounded-md border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 font-mono text-[11px] font-semibold tracking-wide text-amber-200">
+              {t.live.replayPausedBadge}
+            </div>
+          ) : null}
         </div>
+
+        {/* Dedicated Replay Seek / Pause / Skip Bar (file_replay ONLY) */}
+        {isFileReplayActive && onControlReplay ? (
+          <div
+            data-testid="replay-controls-bar"
+            className="space-y-2.5 rounded-md border border-[#232b36] bg-[#0d1015] px-3.5 py-3 text-xs"
+          >
+            <div className="flex items-center gap-3">
+              <span className="w-12 shrink-0 font-mono text-[11px] text-slate-200 tabular-nums">
+                {formatDuration(displayPos)}
+              </span>
+              <input
+                type="range"
+                aria-label={t.live.replayTimelineLabel}
+                min={0}
+                max={Math.max(1, Math.round(replayDuration))}
+                step={1}
+                disabled={replayDuration <= 0 || replayBusy}
+                value={Math.min(
+                  Math.max(0, Math.round(displayPos)),
+                  Math.max(1, Math.round(replayDuration)),
+                )}
+                onChange={(e) => setScrubPos(Number(e.target.value))}
+                onMouseUp={(e) => commitSeek(Number((e.target as HTMLInputElement).value))}
+                onTouchEnd={(e) => commitSeek(Number((e.target as HTMLInputElement).value))}
+                onKeyUp={(e) => commitSeek(Number((e.target as HTMLInputElement).value))}
+                className="h-1.5 flex-1 cursor-pointer accent-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+              />
+              <span className="w-12 shrink-0 text-right font-mono text-[11px] text-[#788496] tabular-nums">
+                {replayDuration > 0 ? formatDuration(replayDuration) : "—"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <button
+                type="button"
+                disabled={replayBusy}
+                onClick={() => void onControlReplay({ action: "seek", delta_s: -60 })}
+                className="cursor-pointer rounded-md border border-[#232b36] bg-[#161b22] px-2.5 py-1 font-mono text-[11px] text-slate-200 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-40"
+              >
+                {t.live.skipBack1m}
+              </button>
+              <button
+                type="button"
+                disabled={replayBusy}
+                onClick={() => void onControlReplay({ action: "seek", delta_s: -10 })}
+                className="cursor-pointer rounded-md border border-[#232b36] bg-[#161b22] px-2.5 py-1 font-mono text-[11px] text-slate-200 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-40"
+              >
+                {t.live.skipBack10s}
+              </button>
+              <button
+                type="button"
+                disabled={replayBusy}
+                onClick={() =>
+                  void onControlReplay({ action: replayPaused ? "resume" : "pause" })
+                }
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1 text-[11px] font-semibold text-[#04130a] transition-colors hover:bg-emerald-400 disabled:opacity-40"
+              >
+                {replayPaused ? (
+                  <>
+                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                    {t.live.replayResume}
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3 w-3 fill-current" aria-hidden="true" />
+                    {t.live.replayPause}
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={replayBusy}
+                onClick={() => void onControlReplay({ action: "seek", delta_s: 10 })}
+                className="cursor-pointer rounded-md border border-[#232b36] bg-[#161b22] px-2.5 py-1 font-mono text-[11px] text-slate-200 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-40"
+              >
+                {t.live.skipFwd10s}
+              </button>
+              <button
+                type="button"
+                disabled={replayBusy}
+                onClick={() => void onControlReplay({ action: "seek", delta_s: 60 })}
+                className="cursor-pointer rounded-md border border-[#232b36] bg-[#161b22] px-2.5 py-1 font-mono text-[11px] text-slate-200 transition-colors hover:border-[#303b4a] hover:bg-[#1d242e] disabled:opacity-40"
+              >
+                {t.live.skipFwd1m}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Compact Measured Runtime Telemetry Strip */}
         <div className="grid grid-cols-2 divide-y divide-[#232b36] overflow-hidden rounded-md border border-[#232b36] bg-[#0d1015] text-xs tabular-nums sm:grid-cols-4 sm:divide-y-0 sm:divide-x sm:[&>*:nth-child(n+3)]:border-t-0">
