@@ -61,6 +61,7 @@ class StartLiveRequest(BaseModel):
     match_duration_min: float = Field(default=90.0, ge=10.0, le=150.0, allow_inf_nan=False)
     pitch_calibration: dict[str, Any] | None = None
     ball_tiled_pass: bool = False
+    dynamic_pitch_mask: bool = False
     start_s: float | None = Field(default=None, ge=0.0, le=86400.0, allow_inf_nan=False)
     overlay: bool = True
     unload_ollama: bool | None = None
@@ -273,6 +274,7 @@ async def start_live_session(body: StartLiveRequest, request: Request) -> dict[s
         match_duration_min=body.match_duration_min,
         pitch_calibration=body.pitch_calibration,
         ball_tiled_pass=body.ball_tiled_pass,
+        dynamic_pitch_mask=body.dynamic_pitch_mask,
         start_s=(
             float(body.start_s)
             if body.source_type == "file_replay" and body.start_s is not None

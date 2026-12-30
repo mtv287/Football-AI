@@ -23,6 +23,9 @@ class JobConfig:
     roi_polygon: tuple[tuple[float, float], ...] | None = None
     pitch_calibration: dict[str, Any] | None = None
     ball_tiled_pass: bool = False
+    dynamic_pitch_mask: bool = False
+    audio_momentum_enabled: bool = True
+    audio_time_sync_s: float = 1.2
     start_s: float | None = None
     end_s: float | None = None
 
@@ -39,6 +42,8 @@ class JobConfig:
         pitch_cal = raw_cal if isinstance(raw_cal, dict) else None
         raw_start = data.get("start_s")
         raw_end = data.get("end_s")
+        raw_sync = data.get("audio_time_sync_s", 1.2)
+        sync_val = max(0.5, min(2.0, float(raw_sync))) if raw_sync is not None else 1.2
         return cls(
             model_name=str(data["model_name"]),
             imgsz=int(data["imgsz"]),
@@ -51,6 +56,9 @@ class JobConfig:
             roi_polygon=roi,
             pitch_calibration=pitch_cal,
             ball_tiled_pass=bool(data.get("ball_tiled_pass", False)),
+            dynamic_pitch_mask=bool(data.get("dynamic_pitch_mask", False)),
+            audio_momentum_enabled=bool(data.get("audio_momentum_enabled", True)),
+            audio_time_sync_s=sync_val,
             start_s=float(raw_start) if raw_start is not None else None,
             end_s=float(raw_end) if raw_end is not None else None,
         )

@@ -77,6 +77,15 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
   );
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
   const [ballTiledPass, setBallTiledPass] = useState(initialPrefs.ball_tiled_pass ?? false);
+  const [dynamicPitchMask, setDynamicPitchMask] = useState(
+    initialPrefs.dynamic_pitch_mask ?? false,
+  );
+  const [audioMomentumEnabled, setAudioMomentumEnabled] = useState(
+    initialPrefs.audio_momentum_enabled ?? true,
+  );
+  const [audioTimeSyncS, setAudioTimeSyncS] = useState(
+    initialPrefs.audio_time_sync_s ?? 1.2,
+  );
   const [unloadOllama, setUnloadOllama] = useState(initialPrefs.unload_ollama ?? true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +143,9 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
       player_conf: playerConf,
       ball_conf: ballConf,
       ball_tiled_pass: ballTiledPass,
+      dynamic_pitch_mask: dynamicPitchMask,
+      audio_momentum_enabled: audioMomentumEnabled,
+      audio_time_sync_s: audioTimeSyncS,
       unload_ollama: unloadOllama,
       roi_polygon: roiPolygon,
       homography_preset: homographyPreset,
@@ -145,6 +157,9 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
     playerConf,
     ballConf,
     ballTiledPass,
+    dynamicPitchMask,
+    audioMomentumEnabled,
+    audioTimeSyncS,
     unloadOllama,
     roiPolygon,
     homographyPreset,
@@ -196,6 +211,9 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
         roi_polygon: roiPolygon,
         ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
         ...(ballTiledPass ? { ball_tiled_pass: true } : {}),
+        dynamic_pitch_mask: dynamicPitchMask,
+        audio_momentum_enabled: audioMomentumEnabled,
+        audio_time_sync_s: audioTimeSyncS,
         ...(parsedStart !== null ? { start_s: parsedStart } : {}),
         ...(parsedEnd !== null ? { end_s: parsedEnd } : {}),
         unload_ollama: unloadOllama,
@@ -463,6 +481,59 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
               </span>
             </span>
           </label>
+
+          <label className="tpr-inset flex items-start gap-3 p-3.5">
+            <input
+              type="checkbox"
+              checked={dynamicPitchMask}
+              onChange={(e) => setDynamicPitchMask(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded accent-emerald-500"
+            />
+            <span>
+              <span className="font-medium text-slate-100">
+                {t.cvUpgrades.dynamicPitchMaskLabel}
+              </span>
+              <span className="mt-0.5 block text-[11px] text-[#9ca8b8]">
+                {t.cvUpgrades.dynamicPitchMaskHint}
+              </span>
+            </span>
+          </label>
+
+          <div className="tpr-inset space-y-2 p-3.5">
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={audioMomentumEnabled}
+                onChange={(e) => setAudioMomentumEnabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded accent-emerald-500"
+              />
+              <span>
+                <span className="font-medium text-slate-100">
+                  {t.cvUpgrades.audioEnableLabel}
+                </span>
+                <span className="mt-0.5 block text-[11px] text-[#9ca8b8]">
+                  {t.cvUpgrades.audioEnableHint}
+                </span>
+              </span>
+            </label>
+            {audioMomentumEnabled ? (
+              <label className="flex items-center gap-3 pl-7 text-[11px] text-[#9ca8b8]">
+                <span>{t.cvUpgrades.timeSyncLabel}</span>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  value={audioTimeSyncS}
+                  onChange={(e) => setAudioTimeSyncS(Number(e.target.value))}
+                  className="w-28 accent-emerald-500"
+                />
+                <span className="font-mono text-emerald-300 tabular-nums">
+                  -{audioTimeSyncS.toFixed(1)}s
+                </span>
+              </label>
+            ) : null}
+          </div>
 
           <label className="tpr-inset flex items-start gap-3 p-3.5">
             <input

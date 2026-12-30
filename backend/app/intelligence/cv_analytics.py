@@ -112,11 +112,18 @@ def format_cv_summary_text(summary: CVTacticalSummary) -> str:
     else:
         passes_summary = "passes=insufficient_data"
     avg_p = m["players_per_frame"]["mean"]
+    raw_ball = m["ball_detection_ratio"]
+    pitch_ball = m.get("pitch_ball_detection_ratio")
+    ball_ratio_txt = (
+        f"raw_ball_ratio={raw_ball}, pitch_ball_ratio={pitch_ball}"
+        if pitch_ball is not None and (m.get("non_pitch_frames_excluded") or 0) > 0
+        else f"raw_ball_ratio={raw_ball}"
+    )
     return (
         f"CV clip {summary.video_name or summary.video_id} job {summary.job_id} "
         f"(coord=image_normalized, NOT pitch meters): frames={m['frames_processed']}, "
         f"avg_players/frame={avg_p}, raw_track_ids={m['unique_track_ids_raw']}(fragmented), "
-        f"ball_ratio={m['ball_detection_ratio']} ({ball_note}; {poss_note}; {passes_summary}; "
+        f"{ball_ratio_txt} ({ball_note}; {poss_note}; {passes_summary}; "
         f"no km run, no xG); "
         f"{t0_lbl} share={est['team_detection_share']['team_0_share']} "
         f"mean_x={t0['mean_x_norm']}; "
@@ -579,6 +586,12 @@ def compute_cv_tactical_summary(
         "pitch_frames_with_ball": ball_cov.pitch_frames_with_ball,
         "non_pitch_frames_excluded": ball_cov.non_pitch_frames_excluded,
         "pitch_ball_detection_ratio": ball_cov.pitch_ball_detection_ratio,
+        "ball_pitch_mask_rejected": int(
+            resolved_job.provenance.get("ball_pitch_mask_rejected", 0) or 0
+        ),
+        "person_pitch_mask_rejected": int(
+            resolved_job.provenance.get("person_pitch_mask_rejected", 0) or 0
+        ),
         "unique_track_ids_raw": len(player_tracks),
         "players_per_frame": {
             "min": int(arr_counts.min()) if arr_counts is not None else 0,
@@ -683,6 +696,16 @@ def compute_cv_tactical_summary(
         "pass_estimate": pass_est,
         "shots_xg": shots_xg,
         **({"shot_segmentation": seg_summary} if seg_summary is not None else {}),
+        **(
+            {"dynamic_pitch_mask": resolved_job.provenance["dynamic_pitch_mask"]}
+            if isinstance(resolved_job.provenance.get("dynamic_pitch_mask"), dict)
+            else {}
+        ),
+        **(
+            {"audio_momentum": resolved_job.provenance["audio_momentum"]}
+            if isinstance(resolved_job.provenance.get("audio_momentum"), dict)
+            else {}
+        ),
     }
     quality = _build_quality(
         frames_processed=frames_processed,

@@ -1,6 +1,9 @@
 import type {
   ApiKeyProviderId,
   ApiKeysStatusResponse,
+  AudioMomentumResult,
+  AudioStatusResponse,
+  AudioTranscriptionResult,
   ChatMessage,
   ChatResponse,
   ChatScopeInput,
@@ -1287,4 +1290,40 @@ export async function fetchLiveFrameBlobUrl(
     throw new ApiError(502, "Live frame response failed JPEG signature validation.");
   }
   return URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+}
+
+export function getAudioStatus(signal?: AbortSignal): Promise<AudioStatusResponse> {
+  return requestJson<AudioStatusResponse>("/api/v1/audio/status", { signal });
+}
+
+export function extractAudioMomentum(
+  payload: {
+    video_id: string;
+    time_sync_offset_s?: number;
+    start_s?: number | null;
+    end_s?: number | null;
+  },
+  signal?: AbortSignal,
+): Promise<AudioMomentumResult> {
+  return requestJson<AudioMomentumResult>("/api/v1/audio/momentum", {
+    method: "POST",
+    body: payload,
+    signal,
+  });
+}
+
+export function transcribeAudioCommentary(
+  payload: {
+    video_id: string;
+    start_s?: number;
+    duration_s?: number;
+    model_size?: "tiny" | "base" | "small";
+  },
+  signal?: AbortSignal,
+): Promise<AudioTranscriptionResult> {
+  return requestJson<AudioTranscriptionResult>("/api/v1/audio/transcribe", {
+    method: "POST",
+    body: payload,
+    signal,
+  });
 }

@@ -2,6 +2,25 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [3.1.0] - 2026-12-30 (Dynamic Pitch Mask, Futsal Shot Tuning, Report Recall Clarity, Live Job Timer, Audio Momentum & Optional Vietnamese ASR)
+### Added
+- **Dynamic Pitch Mask (`backend/app/cv/pitch_mask.py`, 0 VRAM):**
+  - Per-frame OpenCV HSV surface extraction & convex-hull filter supporting grass green, indoor blue/cyan futsal (`H: 88–132`, `S >= 25`), wood/parquet, and neutral gray courts (with safe fallback when the mask is too small or invalid).
+  - Wired as an opt-in complement to static 4-corner Pitch ROI across batch CV (`pipeline.py`, `ball_tracker.py`, `CreateJobModal.tsx`) and `/live` (`worker.py`, `analytics.py`, `LiveControlPanel.tsx`), tracking `ball_pitch_mask_rejected` and `person_pitch_mask_rejected` in measured telemetry.
+- **Live Elapsed Timer & Total Run Duration (`/videos`, `/videos/job`, zero schema change):**
+  - Added `JobDurationLabel.tsx` and duration formatters (`formatElapsedClock`, `formatHumanDuration`, `computeJobDurationSeconds`) displaying a ticking clock while `running` (e.g., `04:12`) and total run duration once `paused` / `succeeded` / `failed` (e.g., `12m 34s`, `3h 50m`).
+  - Updated `mark_job_paused()` and `recover_stale_jobs()` in `repository.py` to freeze `finished_at` while paused (cleared again on `requeue_paused_job()` / `mark_job_running()`).
+- **Audio Energy Momentum + `Time Sync` (`backend/app/audio/momentum.py`, 0 VRAM):**
+  - Streaming CPU-only RMS envelope extractor via `ffmpeg` + pure NumPy (zero `scipy`, zero `torch`), detecting excitement peaks shifted backward by a configurable `0.5–2.0s` `Time Sync` offset and returning bounded `estimated` timelines (or graceful `unavailable` when no audio track / `ffmpeg` is absent).
+  - Exposed via `POST /api/v1/audio/momentum`, batch CV provenance (`audio_momentum`), and `AudioMomentumPanel.tsx` with interactive SVG timeline and offset slider.
+- **Optional Vietnamese `faster-whisper` (`[audio]` extra, CPU INT8):**
+  - Added `audio = ["faster-whisper>=1.1,<2"]` in `backend/pyproject.toml`, strictly CPU INT8 transcriber with Vietnamese futsal/phủi slang lexicon (`xỉa mũi`, `nã đại bác`, `găm góc`, `power-play`, `lỗi thứ 5`, etc.) in `backend/app/audio/transcriber.py`, and REST routes `GET /api/v1/audio/status` & `POST /api/v1/audio/transcribe` behind `audio_limiter`.
+  - Added optional `RuntimeId::Audio` (`"audio"`) entry under **Optional** in `/runtimes` (`runtimes.rs`, `tauri.ts`, EN/VI/JA `i18n.ts`), reusing the safe pip maintenance-stop flow that preserves CUDA `torch`.
+### Changed
+- **Futsal `shot_segmentation.py` Tuning:** Closed the HSV cyan gap (`H: 90–95`), relaxed saturation floors for bright indoor lighting, added wood/gray indoor court detection, lowered `min_pitch_fraction` (`0.20 → 0.16`), and relaxed single-foreground-player box-height rejection for wide futsal shots (preventing the ~4% wide-pitch fallback seen on *Thái Sơn Bắc vs Sahako*).
+- **Report Ball Recall Clarity (`reports.py`, `cv_analytics.py`):** Explicitly labeled both raw ball recall (`all frames`) and pitch-frame ball recall (`pitch frames`) denominators in deterministic key facts (`F1` vs `F2`/`F3`).
+- Bumped version to **`3.1.0`** across all 5 manifests + lockfiles + `scripts/build_release.ps1` (`dist\release-v3.1.0\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [3.0.0] - 2026-12-30 (Resumable CV Jobs, Shot Segmentation, Futsal Rules State, Win Probability Timeline & Futsal Profiles)
 ### Added
 - **Pause / Resume & Crash-Safe Checkpoint Recovery (`SCHEMA_VERSION = 6`):**

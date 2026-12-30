@@ -249,6 +249,7 @@ class SubprocessLiveRunner:
                 "scoreboard_ocr_interval_s": config.scoreboard_ocr_interval_s,
                 "pitch_calibration": config.pitch_calibration,
                 "ball_tiled_pass": config.ball_tiled_pass,
+                "dynamic_pitch_mask": config.dynamic_pitch_mask,
                 "start_s": config.start_s if resolved.source_type == "file_replay" else 0.0,
                 "team_labels": (
                     dict(team_labels)

@@ -10,6 +10,7 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -135,6 +136,7 @@ class AnalysisRepository(Protocol):
         self,
         job_id: str,
         *,
+        paused_at: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
     ) -> bool: ...
@@ -512,9 +514,11 @@ class SQLiteAnalysisRepository:
         self,
         job_id: str,
         *,
+        paused_at: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
     ) -> bool:
+        ts = paused_at if paused_at is not None else datetime.now(UTC).isoformat()
         with open_connection(self.db_path) as conn:
             cur = conn.execute(
                 """
@@ -523,10 +527,10 @@ class SQLiteAnalysisRepository:
                     stage = 'paused',
                     error_code = ?,
                     error_message = ?,
-                    finished_at = NULL
+                    finished_at = ?
                 WHERE id = ? AND status IN ('queued', 'running')
                 """,
-                (error_code, error_message, job_id),
+                (error_code, error_message, ts, job_id),
             )
             return cur.rowcount == 1
 
@@ -635,9 +639,10 @@ class SQLiteAnalysisRepository:
                     stage = 'paused',
                     error_code = 'interrupted_resumable',
                     error_message = 'Job was interrupted; saved progress can be resumed',
-                    finished_at = NULL
+                    finished_at = ?
                 WHERE status = 'running' AND frames_processed > 0 AND last_frame_idx >= 0
-                """
+                """,
+                (finished_at,),
             )
             failed_cur = conn.execute(
                 """

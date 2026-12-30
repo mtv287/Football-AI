@@ -152,9 +152,12 @@
 - [x] **Shot Segmentation (Wide-Pitch Filter):** Upgrade `cut_spike` detection into a full shot-segmentation filter that excludes crowd close-ups, replays, half-time, and graphics overlays (combining histogram diff + pitch-color fraction + player count), keeping wide-pitch play frames cleanly.
 - [x] **Futsal Player Profiles (`players` / `player_match_stats`):** Add futsal-friendly fields (`position` supporting `GK / Fixo / Ala / Pivot`, `nickname` for future commentary matching, `base_rating` for on-pitch strength, and manual match-entry UI for grassroots teams with no API).
 
-### Wave 2 — `v3.1` (Multimodal Vietnamese Audio)
-- [ ] **Audio Energy Momentum + `Time Sync` (0 VRAM):** Extract audio envelope/energy via CPU (`ffmpeg` + `numpy`/`scipy`) to detect commentator excitement peaks, applying a configurable `0.5–2.0s` backward time offset to align with on-pitch moments (shot/near-goal momentum).
-- [ ] **Optional Vietnamese `faster-whisper` (`[audio]` extra, CPU INT8):** Transcribe Vietnamese commentary with timestamps and a futsal/phủi slang lexicon (*xỉa mũi, nã đại bác, găm góc, power-play, lỗi thứ 5…*), exposed as an **Optional** runtime entry in `/runtimes` (never contending with YOLO/Ollama VRAM).
+### Wave 2 — `v3.1` (Multimodal Vietnamese Audio, Dynamic Pitch Boundary & Futsal CV Tuning — Completed)
+- [x] **Dynamic Pitch Mask (auto field boundary for panning/zooming cameras, 0 VRAM):** Compute a lightweight per-frame OpenCV HSV pitch mask (grass-green / futsal-blue/cyan/wood/gray largest contour + convex hull) to reject ball detections and sideline/crowd/bench `person` detections outside the active playing surface — complementing static 4-corner `Pitch ROI` when broadcast cameras pan or zoom.
+- [x] **Futsal `shot_segmentation.py` Tuning & Ball-Ratio Label Clarity:** Close the HSV cyan gap (`H: 90–95`), tolerate bright indoor lighting / desaturated court colors (light blue, gray, wood), and tune player box-height ratio for futsal wide shots (fixing the `4%` false-reject fallback seen on *Thái Sơn Bắc vs Sahako*); clarify raw vs. pitch-frame ball recall labels in report key facts (`F1` vs `F2`/`F3`).
+- [x] **Audio Energy Momentum + `Time Sync` (0 VRAM):** Extract audio envelope/energy via CPU (`ffmpeg` + `numpy`) to detect commentator excitement peaks, applying a configurable `0.5–2.0s` backward time offset to align with on-pitch moments (shot/near-goal momentum).
+- [x] **Optional Vietnamese `faster-whisper` (`[audio]` extra, CPU INT8):** Transcribe Vietnamese commentary with timestamps and a futsal/phủi slang lexicon (*xỉa mũi, nã đại bác, găm góc, power-play, lỗi thứ 5…*), exposed as an **Optional** runtime entry in `/runtimes` (never contending with YOLO/Ollama VRAM).
+- [x] **Live elapsed timer & total run duration on `CV Analysis Jobs` (`/videos`, `/videos/job`):** Show a ticking elapsed clock while a job is `running` (e.g., `04:12`) and the total duration once `paused` / `succeeded` / `failed` (e.g., `12m 34s`).
 
 ### Wave 3 — `v3.2+` (Data-Gated Advanced CV & ML)
 - [ ] **Dynamic Homography:** Automatic pitch-line keypoint detection updating the 2D projection matrix continuously as the broadcast camera pans.
@@ -162,3 +165,6 @@
 - [ ] **Field Tilt & On-Pitch `Plus/Minus` xG:** Requires reliable 4-class futsal YOLO weights + calibrated homography.
 - [ ] **Ensemble ML + Calibration (`XGBoost` / Logistic Regression, `Brier Score`, `Log Loss`):** Gated on collecting at least ~20–50 ground-truth labeled Vietnamese futsal matches.
 - [ ] **ONNX / TensorRT Export:** Final inference-speed pass once measured bottlenecks justify model export.
+
+## Backlog (v3.0.1+ — Polish)
+- [ ] **Live elapsed timer & total run duration on `CV Analysis Jobs` (`/videos`, `/videos/job`):** Show a ticking elapsed clock while a job is `running` (e.g., `04:12`) and the total duration once `paused` / `succeeded` / `failed` (e.g., `12m 34s`) so users always know how long a job has been running or took to finish.

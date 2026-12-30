@@ -579,6 +579,8 @@ class RollingLiveAnalytics:
         roi_filtered_out_count: int = 0,
         ball_filter_stats: dict[str, int] | None = None,
         shot_segmentation: dict[str, Any] | None = None,
+        person_pitch_mask_rejected: int = 0,
+        dynamic_pitch_mask: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         """Compute rolling telemetry snapshot and 4 rolling ``image_normalized`` heatmap grids."""
         agg = self._aggregate_window()
@@ -669,6 +671,7 @@ class RollingLiveAnalytics:
             "pitch_ball_detection_ratio": ball_cov.pitch_ball_detection_ratio,
             "session_ball_detection_ratio": round(session_ball_ratio, 4),
             "roi_filtered_out_count": roi_filtered_out_count,
+            "person_pitch_mask_rejected": person_pitch_mask_rejected,
         }
         if capture_backend is not None:
             measured["capture_backend"] = capture_backend
@@ -722,6 +725,11 @@ class RollingLiveAnalytics:
                 **(
                     {"shot_segmentation": shot_segmentation}
                     if shot_segmentation is not None
+                    else {}
+                ),
+                **(
+                    {"dynamic_pitch_mask": dynamic_pitch_mask}
+                    if dynamic_pitch_mask is not None
                     else {}
                 ),
             },

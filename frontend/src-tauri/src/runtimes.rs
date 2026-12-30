@@ -83,6 +83,7 @@ pub enum RuntimeId {
     QwenModel,
     Ffprobe,
     Ocr,
+    Audio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,6 +325,7 @@ pub fn check_runtimes() -> RuntimeCheckReport {
     let qwen_item = check_qwen_model_item(ollama_running);
     let ffprobe_item = check_ffprobe_item();
     let ocr_item = check_ocr_item(backend_dir.as_deref());
+    let audio_item = check_audio_item(backend_dir.as_deref());
 
     let items = vec![
         python_item,
@@ -334,6 +336,7 @@ pub fn check_runtimes() -> RuntimeCheckReport {
         qwen_item,
         ffprobe_item,
         ocr_item,
+        audio_item,
     ];
 
     let recommended_total = items
@@ -405,6 +408,7 @@ pub fn install_runtime(
         RuntimeId::QwenModel => install_qwen_model(app, manager),
         RuntimeId::Ffprobe => install_ffprobe(app, manager),
         RuntimeId::Ocr => install_ocr(app, manager, backend_mgr),
+        RuntimeId::Audio => install_audio(app, manager, backend_mgr),
     };
 
     if manager.is_shutting_down() {
@@ -509,6 +513,7 @@ fn runtime_label(id: RuntimeId) -> &'static str {
         RuntimeId::QwenModel => "Qwen3 1.7B Model",
         RuntimeId::Ffprobe => "FFprobe / FFmpeg",
         RuntimeId::Ocr => "OCR (Lineup & Scoreboard)",
+        RuntimeId::Audio => "Audio ASR (Vietnamese Commentary)",
     }
 }
 
@@ -1849,6 +1854,117 @@ fn check_ocr_item(backend_dir: Option<&Path>) -> RuntimeItemReport {
     }
 }
 
+const AUDIO_PROBE_SCRIPT: &str = "import importlib.metadata, importlib.util, json\n\
+has_fw = importlib.util.find_spec('faster_whisper') is not None\n\
+has_ct = importlib.util.find_spec('ctranslate2') is not None\n\
+fv = importlib.metadata.version('faster-whisper') if has_fw else None\n\
+cv = importlib.metadata.version('ctranslate2') if has_ct else None\n\
+print(json.dumps({'faster_whisper': fv, 'ctranslate2': cv, 'ok': bool(has_fw)}))\n";
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+struct AudioProbeOutput {
+    faster_whisper: Option<String>,
+    ctranslate2: Option<String>,
+    ok: bool,
+}
+
+fn parse_audio_probe_output(stdout: &str) -> Option<(String, bool)> {
+    let line = stdout.lines().rev().find(|l| !l.trim().is_empty())?;
+    let parsed: AudioProbeOutput = serde_json::from_str(line.trim()).ok()?;
+    if !parsed.ok {
+        return None;
+    }
+    let fv = parsed.faster_whisper.as_deref()?;
+    let major = fv
+        .split('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let version = match parsed.ctranslate2.as_deref() {
+        Some(cv) if !cv.is_empty() => format!("faster-whisper {fv} · ctranslate2 {cv}"),
+        _ => format!("faster-whisper {fv}"),
+    };
+    Some((version, major >= 1))
+}
+
+fn check_audio_item(backend_dir: Option<&Path>) -> RuntimeItemReport {
+    let Some(dir) = backend_dir else {
+        return RuntimeItemReport {
+            id: RuntimeId::Audio,
+            group: RuntimeGroup::Optional,
+            status: RuntimeStatus::Missing,
+            required: false,
+            version: None,
+            detail: "Backend directory not found.".to_owned(),
+            can_install: false,
+            can_start: false,
+        };
+    };
+    let Some(venv_py) = verified_venv_python(dir) else {
+        return RuntimeItemReport {
+            id: RuntimeId::Audio,
+            group: RuntimeGroup::Optional,
+            status: RuntimeStatus::Missing,
+            required: false,
+            version: None,
+            detail: "Install Backend Environment (.venv) first before adding optional Audio ASR."
+                .to_owned(),
+            can_install: false,
+            can_start: false,
+        };
+    };
+
+    let mut cmd = Command::new(&venv_py);
+    cmd.args(["-I", "-c", AUDIO_PROBE_SCRIPT]);
+    clear_python_env(&mut cmd);
+    match run_command_capture(cmd, PROBE_TIMEOUT_VENV) {
+        Ok((true, stdout, _)) => match parse_audio_probe_output(&stdout) {
+            Some((version, true)) => RuntimeItemReport {
+                id: RuntimeId::Audio,
+                group: RuntimeGroup::Optional,
+                status: RuntimeStatus::Verified,
+                required: false,
+                version: Some(version),
+                detail: "CPU INT8 faster-whisper ready for Vietnamese commentary (zero GPU VRAM)."
+                    .to_owned(),
+                can_install: false,
+                can_start: false,
+            },
+            Some((version, false)) => RuntimeItemReport {
+                id: RuntimeId::Audio,
+                group: RuntimeGroup::Optional,
+                status: RuntimeStatus::Missing,
+                required: false,
+                version: Some(version),
+                detail: "faster-whisper>=1.1 is required for CPU INT8 commentary ASR.".to_owned(),
+                can_install: true,
+                can_start: false,
+            },
+            None => RuntimeItemReport {
+                id: RuntimeId::Audio,
+                group: RuntimeGroup::Optional,
+                status: RuntimeStatus::Missing,
+                required: false,
+                version: None,
+                detail: "Optional CPU INT8 Audio ASR extra (.[audio]) not installed. One-click install available."
+                    .to_owned(),
+                can_install: true,
+                can_start: false,
+            },
+        },
+        _ => RuntimeItemReport {
+            id: RuntimeId::Audio,
+            group: RuntimeGroup::Optional,
+            status: RuntimeStatus::Missing,
+            required: false,
+            version: None,
+            detail: "Could not verify optional Audio ASR packages in backend/.venv.".to_owned(),
+            can_install: true,
+            can_start: false,
+        },
+    }
+}
+
 // --- Raw Loopback TCP Probes for Ollama ---
 
 fn loopback_http_get(path: &str, timeout: Duration) -> Option<Vec<u8>> {
@@ -2087,9 +2203,10 @@ fn probe_installed_opencv_version(venv_py: &Path) -> Option<String> {
     is_safe_pep440_version(line).then(|| line.to_owned())
 }
 
-fn build_pip_ocr_command(
+fn build_pip_extra_command(
     venv_py: &Path,
     backend_dir: &Path,
+    extra: &str,
     constraints_path: Option<&Path>,
 ) -> Command {
     let mut cmd = Command::new(venv_py);
@@ -2107,21 +2224,35 @@ fn build_pip_ocr_command(
     if let Some(cpath) = constraints_path {
         cmd.arg("-c").arg(cpath);
     }
-    cmd.args(["-e", ".[ocr]"]).current_dir(backend_dir);
+    cmd.args(["-e", extra]).current_dir(backend_dir);
     clear_python_env(&mut cmd);
     clear_pip_env(&mut cmd);
     cmd
 }
 
-fn install_ocr(
+struct OptionalExtraSpec<'a> {
+    id: RuntimeId,
+    extra: &'a str,
+    stage: &'a str,
+    prereq_msg: &'a str,
+    install_msg: &'a str,
+}
+
+fn install_optional_pip_extra(
     app: &AppHandle,
     manager: &RuntimeManager,
     backend_mgr: &BackendManager,
+    spec: OptionalExtraSpec<'_>,
 ) -> Result<(), String> {
+    let OptionalExtraSpec {
+        id,
+        extra,
+        stage,
+        prereq_msg,
+        install_msg,
+    } = spec;
     let backend_dir = locate_backend_dir()?;
-    let venv_py = verified_venv_python(&backend_dir).ok_or_else(|| {
-        "Backend Environment (.venv) must be installed before adding OCR.".to_owned()
-    })?;
+    let venv_py = verified_venv_python(&backend_dir).ok_or_else(|| prereq_msg.to_owned())?;
     let clean_backend = strip_windows_verbatim_prefix(backend_dir.clone());
 
     // Stop the managed backend (and its Win32 Job child CV/live workers) so Windows releases
@@ -2130,7 +2261,7 @@ fn install_ocr(
     if was_managed {
         emit_progress(
             app,
-            RuntimeId::Ocr,
+            id,
             "stop-backend",
             "Stopping managed backend to release locked native extensions (cv2.pyd)...",
             "system",
@@ -2148,9 +2279,9 @@ fn install_ocr(
     ) {
         emit_progress(
             app,
-            RuntimeId::Ocr,
+            id,
             "warning",
-            "An external FOOTBALL AI backend is still running on 127.0.0.1:8000 and may lock cv2.pyd. Stop it if installation fails with Access is denied.",
+            "An external FOOTBALL AI backend is still running on 127.0.0.1:8000 and may lock native extensions. Stop it if installation fails with Access is denied.",
             "stderr",
             false,
             None,
@@ -2161,7 +2292,7 @@ fn install_ocr(
         let constraints = probe_installed_opencv_version(&venv_py).and_then(|ver| {
             emit_progress(
                 app,
-                RuntimeId::Ocr,
+                id,
                 "pin-opencv",
                 &format!("Pinning existing opencv-python=={ver} to avoid redundant upgrade."),
                 "system",
@@ -2171,35 +2302,28 @@ fn install_ocr(
             TempConstraintsFile::write_opencv_pin(&ver).ok()
         });
 
-        emit_progress(
-            app,
-            RuntimeId::Ocr,
-            "pip-ocr",
-            "Installing optional CPU-only rapidocr>=3.0 + onnxruntime (preserving CUDA torch)...",
-            "system",
-            false,
-            None,
-        );
-        let first_cmd = build_pip_ocr_command(
+        emit_progress(app, id, stage, install_msg, "system", false, None);
+        let first_cmd = build_pip_extra_command(
             &venv_py,
             &clean_backend,
+            extra,
             constraints.as_ref().map(|c| c.path.as_path()),
         );
-        match run_streaming_command(app, manager, RuntimeId::Ocr, "pip-ocr", first_cmd) {
+        match run_streaming_command(app, manager, id, stage, first_cmd) {
             Ok(()) => Ok(()),
             Err(first_err) if constraints.is_some() && !manager.is_shutting_down() => {
                 drop(constraints);
                 emit_progress(
                     app,
-                    RuntimeId::Ocr,
-                    "pip-ocr-retry",
-                    "Retrying OCR install without opencv-python constraint...",
+                    id,
+                    &format!("{stage}-retry"),
+                    "Retrying install without opencv-python constraint...",
                     "system",
                     false,
                     None,
                 );
-                let retry_cmd = build_pip_ocr_command(&venv_py, &clean_backend, None);
-                run_streaming_command(app, manager, RuntimeId::Ocr, "pip-ocr", retry_cmd)
+                let retry_cmd = build_pip_extra_command(&venv_py, &clean_backend, extra, None);
+                run_streaming_command(app, manager, id, stage, retry_cmd)
                     .map_err(|retry_err| format!("{first_err} (retry: {retry_err})"))
             }
             Err(err) => Err(err),
@@ -2210,7 +2334,7 @@ fn install_ocr(
     if was_managed && !manager.is_shutting_down() {
         emit_progress(
             app,
-            RuntimeId::Ocr,
+            id,
             "restart-backend",
             "Restarting managed backend...",
             "system",
@@ -2220,7 +2344,7 @@ fn install_ocr(
         if let Err(restart_err) = backend_mgr.start_or_attach() {
             emit_progress(
                 app,
-                RuntimeId::Ocr,
+                id,
                 "restart-backend",
                 &format!("Backend restart warning: {restart_err}"),
                 "stderr",
@@ -2231,6 +2355,46 @@ fn install_ocr(
     }
 
     install_result
+}
+
+fn install_ocr(
+    app: &AppHandle,
+    manager: &RuntimeManager,
+    backend_mgr: &BackendManager,
+) -> Result<(), String> {
+    install_optional_pip_extra(
+        app,
+        manager,
+        backend_mgr,
+        OptionalExtraSpec {
+            id: RuntimeId::Ocr,
+            extra: ".[ocr]",
+            stage: "pip-ocr",
+            prereq_msg: "Backend Environment (.venv) must be installed before adding OCR.",
+            install_msg:
+                "Installing optional CPU-only rapidocr>=3.0 + onnxruntime (preserving CUDA torch)...",
+        },
+    )
+}
+
+fn install_audio(
+    app: &AppHandle,
+    manager: &RuntimeManager,
+    backend_mgr: &BackendManager,
+) -> Result<(), String> {
+    install_optional_pip_extra(
+        app,
+        manager,
+        backend_mgr,
+        OptionalExtraSpec {
+            id: RuntimeId::Audio,
+            extra: ".[audio]",
+            stage: "pip-audio",
+            prereq_msg: "Backend Environment (.venv) must be installed before adding Audio ASR.",
+            install_msg:
+                "Installing optional CPU INT8 faster-whisper>=1.1 (preserving CUDA torch)...",
+        },
+    )
 }
 
 // --- Allowlisted Open Folder ---
@@ -2393,6 +2557,19 @@ pub fn resolve_runtime_folder_for_id(id: RuntimeId) -> Result<PathBuf, String> {
             let sp = dir.join(".venv").join("Lib").join("site-packages");
             let candidates = [
                 sp.join("rapidocr"),
+                sp,
+                dir.join(".venv"),
+                dir.to_path_buf(),
+            ];
+            first_valid_folder_under(&candidates, Some(dir))
+        }
+        RuntimeId::Audio => {
+            let dir = backend_dir
+                .as_deref()
+                .ok_or_else(|| "Backend directory not found.".to_owned())?;
+            let sp = dir.join(".venv").join("Lib").join("site-packages");
+            let candidates = [
+                sp.join("faster_whisper"),
                 sp,
                 dir.join(".venv"),
                 dir.to_path_buf(),
@@ -2912,10 +3089,26 @@ mod tests {
     }
 
     #[test]
+    fn parses_audio_probe_output_and_serializes_runtime_id() {
+        assert_eq!(
+            serde_json::to_string(&RuntimeId::Audio).unwrap(),
+            "\"audio\""
+        );
+        let ok = r#"{"faster_whisper":"1.1.1","ctranslate2":"4.5.0","ok":true}"#;
+        assert_eq!(
+            parse_audio_probe_output(ok),
+            Some(("faster-whisper 1.1.1 · ctranslate2 4.5.0".to_owned(), true))
+        );
+        let missing = r#"{"faster_whisper":null,"ctranslate2":null,"ok":false}"#;
+        assert_eq!(parse_audio_probe_output(missing), None);
+    }
+
+    #[test]
     fn resolves_allowlisted_runtime_folders_in_workspace() {
         // At minimum, backend/ and models/ resolve cleanly in the local dev workspace.
         assert!(resolve_runtime_folder_for_id(RuntimeId::BackendVenv).is_ok());
         assert!(resolve_runtime_folder_for_id(RuntimeId::YoloModel).is_ok());
         assert!(resolve_runtime_folder_for_id(RuntimeId::Ocr).is_ok());
+        assert!(resolve_runtime_folder_for_id(RuntimeId::Audio).is_ok());
     }
 }

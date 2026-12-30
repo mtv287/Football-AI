@@ -111,6 +111,9 @@ class CreateJobRequest(BaseModel):
     roi_polygon: list[list[float]] | None = None
     pitch_calibration: dict[str, Any] | None = None
     ball_tiled_pass: bool = False
+    dynamic_pitch_mask: bool = False
+    audio_momentum_enabled: bool = True
+    audio_time_sync_s: float = Field(default=1.2, ge=0.5, le=2.0, allow_inf_nan=False)
     start_s: float | None = Field(default=None, ge=0.0, le=86400.0, allow_inf_nan=False)
     end_s: float | None = Field(default=None, gt=0.0, le=86400.0, allow_inf_nan=False)
     unload_ollama: bool | None = None
@@ -651,6 +654,9 @@ async def create_analysis_job(
         roi_polygon=roi_tuple,
         pitch_calibration=req.pitch_calibration,
         ball_tiled_pass=req.ball_tiled_pass,
+        dynamic_pitch_mask=req.dynamic_pitch_mask,
+        audio_momentum_enabled=req.audio_momentum_enabled,
+        audio_time_sync_s=req.audio_time_sync_s,
         start_s=req.start_s,
         end_s=req.end_s,
     )

@@ -64,6 +64,65 @@ export function formatDuration(seconds: number | null | undefined): string {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
 }
 
+/** Format ticking elapsed time for running jobs: `04:12` (<1h) or `1:04:12` (>=1h). */
+export function formatElapsedClock(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return "—";
+  }
+  const totalSec = Math.floor(seconds);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+/** Format compact human run duration: `42s`, `12m 34s`, or `3h 50m`. */
+export function formatHumanDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return "—";
+  }
+  const totalSec = Math.round(seconds);
+  if (totalSec < 60) return `${totalSec}s`;
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) {
+    return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  }
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+/** Compute live elapsed or final run duration in seconds from job timestamps / provenance. */
+export function computeJobDurationSeconds(
+  job: {
+    status: string;
+    started_at: string | null;
+    finished_at: string | null;
+    provenance?: Record<string, unknown>;
+  },
+  nowMs: number = Date.now(),
+): number | null {
+  if (job.status === "queued") return null;
+
+  const startMs = job.started_at ? Date.parse(job.started_at) : Number.NaN;
+  if (job.status === "running") {
+    if (Number.isNaN(startMs)) return null;
+    return Math.max(0, (nowMs - startMs) / 1000);
+  }
+
+  const endMs = job.finished_at ? Date.parse(job.finished_at) : Number.NaN;
+  if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+    return (endMs - startMs) / 1000;
+  }
+
+  const fallback = job.provenance?.elapsed_s;
+  if (typeof fallback === "number" && Number.isFinite(fallback) && fallback >= 0) {
+    return fallback;
+  }
+  return null;
+}
+
 export function formatPercent(ratio: number | null | undefined, digits = 1): string {
   if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
     return "—";

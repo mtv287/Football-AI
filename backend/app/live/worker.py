@@ -35,6 +35,7 @@ from app.cv.models import JobConfig, RawDetection, TeamId
 from app.cv.models_catalog import validate_local_model_name
 from app.cv.officials import OnlineOfficialTracker
 from app.cv.pipeline import YoloByteTrackAnalyzer
+from app.cv.pitch_mask import DynamicPitchMaskTracker
 from app.cv.roi import RoiPolygon, is_detection_in_roi, validate_roi_polygon
 from app.cv.shot_segmentation import ShotSegmenter
 from app.cv.shots_xg import LiveShotXgEstimator
@@ -580,6 +581,7 @@ def render_preview_jpeg(
     jpeg_quality: int,
     overlay: bool,
     roi_polygon: RoiPolygon | None = None,
+    pitch_mask_hull: tuple[tuple[float, float], ...] | None = None,
     team_labels: dict[str, str | None] | None = None,
 ) -> bytes:
     """Resize frame, draw optional minimal overlays, and encode bounded in-memory JPEG."""
@@ -592,6 +594,13 @@ def render_preview_jpeg(
         if scale < 1.0
         else frame_bgr.copy()
     )
+
+    if overlay and pitch_mask_hull is not None and len(pitch_mask_hull) >= 3:
+        hull_pts = np.array(
+            [[round(x * out_w), round(y * out_h)] for x, y in pitch_mask_hull],
+            dtype=np.int32,
+        )
+        cv2.polylines(canvas, [hull_pts], isClosed=True, color=(210, 200, 70), thickness=1)
 
     if overlay and roi_polygon is not None:
         pts = np.array(
@@ -768,6 +777,8 @@ def run_worker_session(
 
     analyzer = YoloByteTrackAnalyzer(weights_path=weights_path, config=job_cfg)
     ball_filter = BallTemporalFilter(sample_fps=sample_fps, roi_polygon=roi_poly)
+    dynamic_pitch_mask_enabled = bool(cfg.get("dynamic_pitch_mask", False))
+    pitch_mask_tracker = DynamicPitchMaskTracker(enabled=dynamic_pitch_mask_enabled)
     team_clf = RollingTeamClassifier()
     official_tracker = OnlineOfficialTracker(roi_polygon=roi_poly)
     segmenter = ShotSegmenter()
@@ -889,12 +900,14 @@ def run_worker_session(
                 official_tracker.reset()
                 shots_estimator.reset()
                 segmenter.reset()
+                pitch_mask_tracker.reset()
                 last_epoch = item.loop_epoch
             if item.seek_seq != last_seek_seq:
                 analyzer.reset_tracker()
                 ball_filter.reset()
                 shots_estimator.reset()
                 segmenter.reset()
+                pitch_mask_tracker.reset()
                 if item.seek_jump_s >= REPLAY_FAR_SEEK_RESET_S:
                     team_clf.reset_tracks(keep_centers=False)
                     official_tracker.reset()
@@ -918,16 +931,35 @@ def run_worker_session(
 
             non_ball = [d for d in raw_dets if d.object_class != "ball"]
             raw_balls = [d for d in raw_dets if d.object_class == "ball"]
+            pitch_mask = (
+                pitch_mask_tracker.update(item.image)
+                if dynamic_pitch_mask_enabled
+                else None
+            )
+            if pitch_mask is not None and pitch_mask.valid:
+                kept_non_ball: list[RawDetection] = []
+                for d in non_ball:
+                    if pitch_mask.contains_detection(d, fw, fh):
+                        kept_non_ball.append(d)
+                    else:
+                        pitch_mask_tracker.record_person_rejected(1)
+                non_ball = kept_non_ball
             player_boxes = [
                 d.bbox for d in non_ball if d.object_class in ("player", "goalkeeper")
             ]
+            prev_ball_pm_rej = ball_filter.stats().ball_pitch_mask_rejected
             smooth_balls = ball_filter.filter_frame(
                 raw_balls,
                 timestamp_s=time.monotonic(),
                 width=fw,
                 height=fh,
                 player_boxes=player_boxes,
+                pitch_mask=pitch_mask,
             )
+            if pitch_mask is not None:
+                delta_ball_rej = ball_filter.stats().ball_pitch_mask_rejected - prev_ball_pm_rej
+                if delta_ball_rej > 0:
+                    pitch_mask_tracker.record_ball_rejected(delta_ball_rej)
             dets = [*non_ball, *smooth_balls]
 
             outfield_count = sum(1 for d in dets if d.object_class == "player")
@@ -1022,6 +1054,10 @@ def run_worker_session(
                 roi_filtered_out_count=roi_filtered_out,
                 ball_filter_stats=ball_filter.stats().to_dict(),
                 shot_segmentation=segmenter.summary(include_ranges=False),
+                person_pitch_mask_rejected=pitch_mask_tracker.person_rejected,
+                dynamic_pitch_mask=(
+                    pitch_mask_tracker.summary() if dynamic_pitch_mask_enabled else None
+                ),
             )
             telemetry["official_method"] = official_method
             telemetry["official_heuristic_tracks"] = len(flagged_official_ids)
@@ -1068,6 +1104,9 @@ def run_worker_session(
                 jpeg_quality=jpeg_quality,
                 overlay=overlay,
                 roi_polygon=roi_poly,
+                pitch_mask_hull=(
+                    pitch_mask.hull_norm if pitch_mask is not None and pitch_mask.valid else None
+                ),
                 team_labels=team_labels,
             )
             write_bytes_packet(ipc_stream, PACKET_JPEG, out_seq, jpeg_bytes)

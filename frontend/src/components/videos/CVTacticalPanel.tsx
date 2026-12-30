@@ -148,6 +148,17 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                   {measured.pitch_frames_with_ball}/{measured.pitch_frames_count})
                 </p>
               ) : null}
+              {((measured.ball_pitch_mask_rejected ?? 0) > 0 ||
+                (measured.person_pitch_mask_rejected ?? 0) > 0 ||
+                estimated.dynamic_pitch_mask?.enabled) ? (
+                <p
+                  data-testid="pitch-mask-rejected"
+                  className="mt-0.5 font-mono text-[10.5px] text-sky-300/90"
+                >
+                  {t.cvUpgrades.pitchMaskRejectedLabel}: P {measured.person_pitch_mask_rejected ?? 0} · B{" "}
+                  {measured.ball_pitch_mask_rejected ?? 0}
+                </p>
+              ) : null}
             </div>
           </div>
         </div>

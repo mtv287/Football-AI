@@ -112,6 +112,9 @@ export function LiveControlPanel({
   const [ballTiledPass, setBallTiledPass] = useState<boolean>(
     initialPrefs.ball_tiled_pass ?? false,
   );
+  const [dynamicPitchMask, setDynamicPitchMask] = useState<boolean>(
+    initialPrefs.dynamic_pitch_mask ?? false,
+  );
   const [unloadOllama, setUnloadOllama] = useState<boolean>(initialPrefs.unload_ollama ?? true);
   const [matches, setMatches] = useState<MatchResponse[]>([]);
   const [matchSetup, setMatchSetup] = useState<PreAnalysisMatchValue>({
@@ -168,6 +171,7 @@ export function LiveControlPanel({
       window_s: windowS,
       overlay,
       ball_tiled_pass: ballTiledPass,
+      dynamic_pitch_mask: dynamicPitchMask,
       unload_ollama: unloadOllama,
       scoreboard_preset: scoreboardPreset,
       match_duration_min: matchDurationMin,
@@ -180,6 +184,7 @@ export function LiveControlPanel({
     windowS,
     overlay,
     ballTiledPass,
+    dynamicPitchMask,
     unloadOllama,
     scoreboardPreset,
     matchDurationMin,
@@ -249,6 +254,7 @@ export function LiveControlPanel({
       match_duration_min: matchDurationMin,
       ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
       ...(ballTiledPass ? { ball_tiled_pass: true } : {}),
+      dynamic_pitch_mask: dynamicPitchMask,
       overlay,
       unload_ollama: unloadOllama,
     };
@@ -762,6 +768,21 @@ export function LiveControlPanel({
             <span className="block">{t.cvUpgrades.tiledBallLabel}</span>
             <span className="block text-[10.5px] leading-snug text-[#70869e]">
               {t.cvUpgrades.tiledBallHint}
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2.5">
+          <input
+            type="checkbox"
+            disabled={controlsDisabled}
+            checked={dynamicPitchMask}
+            onChange={(e) => setDynamicPitchMask(e.target.checked)}
+            className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+          />
+          <span>
+            <span className="block">{t.cvUpgrades.dynamicPitchMaskLabel}</span>
+            <span className="block text-[10.5px] leading-snug text-[#70869e]">
+              {t.cvUpgrades.dynamicPitchMaskHint}
             </span>
           </span>
         </label>

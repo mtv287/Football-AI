@@ -18,14 +18,16 @@ from typing import Any, Literal
 import cv2
 import numpy as np
 
+from app.cv.pitch_mask import compute_court_surface_mask, downsample_for_pitch_hsv
+
 ShotType = Literal["wide_pitch", "cut_transition", "closeup_crowd", "graphics_halftime"]
 
 MAX_SKIPPED_RANGES = 500
 DEFAULT_MIN_WIDE_PLAYERS = 4
-DEFAULT_MIN_PITCH_FRACTION = 0.20
+DEFAULT_MIN_PITCH_FRACTION = 0.16
 DEFAULT_CUT_HIST_THRESHOLD = 0.35
-DEFAULT_CLOSEUP_MEDIAN_HEIGHT_RATIO = 0.45
-DEFAULT_CLOSEUP_MAX_HEIGHT_RATIO = 0.65
+DEFAULT_CLOSEUP_MEDIAN_HEIGHT_RATIO = 0.48
+DEFAULT_CLOSEUP_MAX_HEIGHT_RATIO = 0.78
 DEFAULT_MIN_FRAMES_FOR_FILTER = 15
 
 
@@ -44,15 +46,7 @@ class ShotFrameDecision:
 
 
 def _downsample_hsv(frame_bgr: np.ndarray) -> np.ndarray | None:
-    if frame_bgr is None or frame_bgr.size == 0 or frame_bgr.ndim < 3:
-        return None
-    h, w = frame_bgr.shape[:2]
-    if h == 0 or w == 0:
-        return None
-    step_y = max(1, h // 90)
-    step_x = max(1, w // 160)
-    small = frame_bgr[::step_y, ::step_x]
-    return cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    return downsample_for_pitch_hsv(frame_bgr, max_width=160, max_height=90)
 
 
 def compute_hsv_histogram(frame_bgr: np.ndarray) -> np.ndarray:
@@ -75,19 +69,19 @@ def compute_histogram_diff(hist_a: np.ndarray, hist_b: np.ndarray) -> float:
     return max(0.0, min(1.0, diff))
 
 
-def compute_pitch_surface_fractions(frame_bgr: np.ndarray) -> tuple[float, float]:
-    """Return ``(best_pitch_fraction, green_fraction)`` supporting grass & blue futsal courts."""
+def compute_pitch_surface_details(frame_bgr: np.ndarray) -> tuple[str, float, float]:
+    """Return ``(surface_type, best_pitch_fraction, green_fraction)`` for grass/futsal courts."""
     hsv = _downsample_hsv(frame_bgr)
     if hsv is None or hsv.size == 0:
-        return (0.0, 0.0)
-    h_ch = hsv[:, :, 0]
-    s_ch = hsv[:, :, 1]
-    v_ch = hsv[:, :, 2]
-    green_mask = (h_ch >= 30) & (h_ch <= 90) & (s_ch >= 40) & (v_ch >= 40)
-    blue_court_mask = (h_ch >= 95) & (h_ch <= 130) & (s_ch >= 45) & (v_ch >= 45)
-    green_frac = float(green_mask.mean()) if green_mask.size else 0.0
-    blue_frac = float(blue_court_mask.mean()) if blue_court_mask.size else 0.0
-    return (max(green_frac, blue_frac), green_frac)
+        return ("none", 0.0, 0.0)
+    surface_type, _, best_frac, green_frac = compute_court_surface_mask(hsv)
+    return (surface_type, best_frac, green_frac)
+
+
+def compute_pitch_surface_fractions(frame_bgr: np.ndarray) -> tuple[float, float]:
+    """Return ``(best_pitch_fraction, green_fraction)`` supporting grass & futsal courts."""
+    _, best_frac, green_frac = compute_pitch_surface_details(frame_bgr)
+    return (best_frac, green_frac)
 
 
 def expand_skipped_ranges(ranges: Any, *, max_frames: int = 200_000) -> set[int]:
@@ -147,6 +141,7 @@ class ShotSegmenter:
             "graphics_halftime": 0,
         }
         self._skipped_ranges: list[list[int]] = []
+        self._surface_counts: dict[str, int] = {}
 
     def _record_skipped(self, frame_idx: int) -> None:
         if self._skipped_ranges and frame_idx == self._skipped_ranges[-1][1] + 1:
@@ -169,7 +164,7 @@ class ShotSegmenter:
         hist_diff = (
             compute_histogram_diff(self._prev_hist, hist) if self._prev_hist is not None else 0.0
         )
-        pitch_frac, green_frac = compute_pitch_surface_fractions(frame_bgr)
+        surface_type, pitch_frac, green_frac = compute_pitch_surface_details(frame_bgr)
 
         height_ratios: list[float] = []
         if fh > 0.0 and player_boxes:
@@ -178,6 +173,9 @@ class ShotSegmenter:
                 height_ratios.append(min(1.0, bh / fh))
         median_h = float(np.median(height_ratios)) if height_ratios else 0.0
         max_h = max(height_ratios) if height_ratios else 0.0
+        is_closeup_height = median_h > self._closeup_median_h or (
+            max_h > self._closeup_max_h and (players_in_frame <= 5 or median_h > 0.35)
+        )
 
         count_spike = self._prev_players is not None and abs(
             players_in_frame - self._prev_players
@@ -197,13 +195,12 @@ class ShotSegmenter:
             reason = f"low_pitch={pitch_frac:.2f}_low_players={players_in_frame}"
         elif (
             players_in_frame < self._min_wide_players
-            or median_h > self._closeup_median_h
-            or max_h > self._closeup_max_h
+            or is_closeup_height
             or pitch_frac < self._min_pitch_fraction
         ):
             shot_type = "closeup_crowd"
             is_wide = False
-            if median_h > self._closeup_median_h or max_h > self._closeup_max_h:
+            if is_closeup_height:
                 reason = f"closeup_box_h={median_h:.2f}/{max_h:.2f}"
             elif pitch_frac < self._min_pitch_fraction:
                 reason = f"low_pitch={pitch_frac:.2f}"
@@ -220,6 +217,8 @@ class ShotSegmenter:
         self._breakdown[shot_type] += 1
         if is_wide:
             self._wide_pitch_frames += 1
+            if surface_type != "none":
+                self._surface_counts[surface_type] = self._surface_counts.get(surface_type, 0) + 1
         else:
             self._record_skipped(frame_idx)
 
@@ -244,6 +243,7 @@ class ShotSegmenter:
             "prev_players": self._prev_players,
             "breakdown": dict(self._breakdown),
             "skipped_ranges": [list(r) for r in self._skipped_ranges[:MAX_SKIPPED_RANGES]],
+            "surface_counts": dict(self._surface_counts),
         }
 
     def load_state(self, state: dict[str, Any]) -> None:
@@ -270,6 +270,13 @@ class ShotSegmenter:
                     if s >= 0 and e >= s:
                         cleaned.append([s, e])
             self._skipped_ranges = cleaned
+        raw_surfaces = state.get("surface_counts")
+        if isinstance(raw_surfaces, dict):
+            self._surface_counts = {
+                str(k): max(0, int(v or 0))
+                for k, v in raw_surfaces.items()
+                if k in ("green", "blue_cyan", "wood", "gray")
+            }
         self._prev_hist = None
 
     def summary(self, *, include_ranges: bool = True) -> dict[str, Any]:
@@ -279,6 +286,9 @@ class ShotSegmenter:
             self._total_frames < self._min_frames_for_filter
             or self._wide_pitch_frames < min_wide_needed
         )
+        detected_surface: str | None = None
+        if self._surface_counts:
+            detected_surface = max(self._surface_counts.items(), key=lambda kv: kv[1])[0]
         out: dict[str, Any] = {
             "total_frames": self._total_frames,
             "wide_pitch_frames": self._wide_pitch_frames,
@@ -290,6 +300,7 @@ class ShotSegmenter:
             ),
             "shot_cuts": self._shot_cuts,
             "breakdown": dict(self._breakdown),
+            "detected_surface": detected_surface,
             "fallback_active": fallback_active,
             "source": "estimated",
         }

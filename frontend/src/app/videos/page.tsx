@@ -35,6 +35,7 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SectionHelp } from "@/components/ui/SectionHelp";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { CreateJobModal } from "@/components/videos/CreateJobModal";
+import { JobDurationLabel } from "@/components/videos/JobDurationLabel";
 import { VideoUploadDropzone } from "@/components/videos/VideoUploadDropzone";
 
 export default function VideosLabPage() {
@@ -409,6 +410,7 @@ export default function VideosLabPage() {
                           <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
                           {tsLabel}: {formatLocalDateTime(tsRaw)}
                         </span>
+                        <JobDurationLabel job={job} className="text-[11px]" />
                       </p>
                       {job.error_message ? (
                         <p className="mt-1 text-xs text-rose-300">

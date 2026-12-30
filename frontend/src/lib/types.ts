@@ -463,6 +463,83 @@ export interface MatchPreMatchContext {
   source: "computed";
 }
 
+export interface DynamicPitchMaskSummary {
+  enabled: boolean;
+  frames_evaluated: number;
+  valid_mask_frames: number;
+  fallback_frames: number;
+  dominant_surface: string | null;
+  surface_counts: Record<string, number>;
+  person_pitch_mask_rejected: number;
+  ball_pitch_mask_rejected: number;
+}
+
+export interface AudioMomentumPoint {
+  t_s: number;
+  synced_t_s: number;
+  energy: number;
+}
+
+export interface AudioMomentumPeak {
+  raw_timestamp_s: number;
+  synced_timestamp_s: number;
+  intensity: number;
+  z_score: number;
+  label: string;
+}
+
+export interface AudioMomentumResult {
+  status: "estimated" | "unavailable";
+  source: "estimated";
+  reason?: string;
+  time_sync_offset_s: number;
+  duration_s: number;
+  bin_s?: number;
+  peak_count: number;
+  timeline: AudioMomentumPoint[];
+  peaks: AudioMomentumPeak[];
+  note?: string;
+}
+
+export interface AudioStatusResponse {
+  ffmpeg_available: boolean;
+  asr_available: boolean;
+  asr_engine: string;
+  install_hint: string;
+  allowed_models: Array<"tiny" | "base" | "small">;
+  slang_lexicon_size: number;
+}
+
+export interface AudioSlangHit {
+  term: string;
+  category: string;
+  meaning: string;
+  count?: number;
+}
+
+export interface AudioTranscriptSegment {
+  start_s: number;
+  end_s: number;
+  text: string;
+  slang_hits: AudioSlangHit[];
+}
+
+export interface AudioTranscriptionResult {
+  status: "estimated" | "unavailable";
+  source: "estimated";
+  engine: string;
+  device: string;
+  compute_type: string;
+  language: string;
+  model_size: string;
+  window_start_s: number;
+  window_duration_s: number;
+  reason?: string;
+  segments: AudioTranscriptSegment[];
+  slang_summary: AudioSlangHit[];
+  warnings: string[];
+}
+
 export interface CreateJobRequest {
   model_name?: string;
   sample_fps?: number;
@@ -472,6 +549,9 @@ export interface CreateJobRequest {
   roi_polygon?: RoiPolygon | null;
   pitch_calibration?: PitchCalibrationConfig | null;
   ball_tiled_pass?: boolean;
+  dynamic_pitch_mask?: boolean;
+  audio_momentum_enabled?: boolean;
+  audio_time_sync_s?: number;
   start_s?: number | null;
   end_s?: number | null;
   unload_ollama?: boolean;
@@ -964,6 +1044,8 @@ export interface CVTacticalSummary {
     pitch_frames_with_ball?: number;
     non_pitch_frames_excluded?: number;
     pitch_ball_detection_ratio?: number | null;
+    ball_pitch_mask_rejected?: number;
+    person_pitch_mask_rejected?: number;
     unique_track_ids_raw: number;
     players_per_frame: {
       min: number;
@@ -1032,6 +1114,8 @@ export interface CVTacticalSummary {
     pass_estimate?: PassEstimate;
     shots_xg?: ShotsXgSnapshot;
     shot_segmentation?: ShotSegmentationSummary;
+    dynamic_pitch_mask?: DynamicPitchMaskSummary;
+    audio_momentum?: AudioMomentumResult;
   };
   data_quality: {
     overall_reliability: "reliable" | "limited" | "insufficient";
@@ -1237,6 +1321,7 @@ export interface StartLiveRequest {
   match_duration_min?: number;
   pitch_calibration?: PitchCalibrationConfig | null;
   ball_tiled_pass?: boolean;
+  dynamic_pitch_mask?: boolean;
   overlay?: boolean;
   unload_ollama?: boolean;
 }
@@ -1286,6 +1371,8 @@ export interface LiveMeasuredTelemetry {
   ball_outliers_rejected?: number;
   ball_size_rejected?: number;
   ball_roi_rejected?: number;
+  ball_pitch_mask_rejected?: number;
+  person_pitch_mask_rejected?: number;
   ball_predicted_detections?: number;
 }
 

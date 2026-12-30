@@ -16,7 +16,8 @@ export type RuntimeId =
   | "ollama"
   | "qwen_model"
   | "ffprobe"
-  | "ocr";
+  | "ocr"
+  | "audio";
 
 export type RuntimeGroup = "recommended" | "optional";
 

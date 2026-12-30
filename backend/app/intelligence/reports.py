@@ -357,18 +357,39 @@ class MatchReportService:
             t1 = cest["team_spatial"]["team_1"]
             t0_lbl = t0["mapped_team_name"] or "team_0 (unmapped)"
             t1_lbl = t1["mapped_team_name"] or "team_1 (unmapped)"
+            raw_ratio = float(cm["ball_detection_ratio"])
+            frames_total_cv = int(cm["frames_processed"])
+            frames_with_ball = int(cm.get("frames_with_ball", 0) or 0)
+            pitch_ratio = cm.get("pitch_ball_detection_ratio")
+            pitch_frames = int(cm.get("pitch_frames_count", 0) or 0)
+            pitch_with_ball = int(cm.get("pitch_frames_with_ball", 0) or 0)
+            has_pitch_denom = pitch_ratio is not None and pitch_frames > 0
+            raw_recall_txt = (
+                f"raw ball recall {raw_ratio:.1%} ({frames_with_ball}/{frames_total_cv} all frames)"
+            )
+            pitch_recall_txt = (
+                f"; pitch-frame ball recall {float(pitch_ratio):.1%} "
+                f"({pitch_with_ball}/{pitch_frames} pitch frames)"
+                if has_pitch_denom
+                else ""
+            )
             key_facts.append(
                 {
                     "id": f"F{len(key_facts) + 1}",
                     "tag": "measured",
                     "text": sanitize_rag_text(
-                        f"CV clip analyzed {cm['frames_processed']} sampled frames "
+                        f"CV clip analyzed {frames_total_cv} sampled frames "
                         f"(avg {cm['players_per_frame']['mean']} players/frame, "
                         f"{cm['unique_track_ids_raw']} fragmented track IDs, "
-                        f"ball detection ratio {cm['ball_detection_ratio']:.1%}).",
+                        f"{raw_recall_txt}{pitch_recall_txt}).",
                         max_len=320,
                     ),
                 }
+            )
+            gate_denom_txt = (
+                f"gated on pitch-frame recall {float(pitch_ratio):.1%}"
+                if has_pitch_denom and (cm.get("non_pitch_frames_excluded") or 0) > 0
+                else f"gated on raw recall {raw_ratio:.1%}"
             )
             key_facts.append(
                 {
@@ -380,7 +401,8 @@ class MatchReportService:
                         f"(mean_x={t0['mean_x_norm']}), {t1_lbl} detection share "
                         f"{cest['team_detection_share']['team_1_share']:.1%} "
                         f"(mean_x={t1['mean_x_norm']}); "
-                        f"ball analytics status={cest['ball_analytics']['status']}.",
+                        f"ball analytics status={cest['ball_analytics']['status']} "
+                        f"({gate_denom_txt}).",
                         max_len=320,
                     ),
                 }
@@ -390,11 +412,21 @@ class MatchReportService:
             if poss_est.get("status") == "estimated" or pass_est.get("status") == "estimated":
                 parts: list[str] = []
                 if poss_est.get("status") == "estimated":
-                    tier_note = (
-                        f" (low coverage, n={poss_est['controlled_frames']})"
-                        if poss_est.get("confidence_tier") == "low_coverage"
+                    cov_val = poss_est.get("coverage_ratio")
+                    cov_label = (
+                        (
+                            f"pitch-frame recall {float(cov_val):.1%}"
+                            if has_pitch_denom and (cm.get("non_pitch_frames_excluded") or 0) > 0
+                            else f"raw recall {float(cov_val):.1%}"
+                        )
+                        if cov_val is not None
                         else ""
                     )
+                    if poss_est.get("confidence_tier") == "low_coverage":
+                        extra = f", {cov_label}" if cov_label else ""
+                        tier_note = f" (low coverage, n={poss_est['controlled_frames']}{extra})"
+                    else:
+                        tier_note = f" ({cov_label})" if cov_label else ""
                     parts.append(
                         f"possession {t0_lbl} {poss_est['team_0_pct']}% / "
                         f"{t1_lbl} {poss_est['team_1_pct']}%{tier_note}"

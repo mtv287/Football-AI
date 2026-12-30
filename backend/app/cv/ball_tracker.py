@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 
 from app.cv.models import RawDetection
+from app.cv.pitch_mask import PitchMaskResult
 from app.cv.roi import RoiPolygon, point_in_polygon
 
 _INIT_POS_VAR = 0.0025
@@ -24,6 +25,7 @@ class BallFilterStats:
     ball_conf_rejected: int = 0
     ball_overlap_rejected: int = 0
     ball_roi_rejected: int = 0
+    ball_pitch_mask_rejected: int = 0
     ball_predicted_detections: int = 0
 
     def to_dict(self) -> dict[str, int]:
@@ -35,6 +37,7 @@ class BallFilterStats:
             "ball_conf_rejected": self.ball_conf_rejected,
             "ball_overlap_rejected": self.ball_overlap_rejected,
             "ball_roi_rejected": self.ball_roi_rejected,
+            "ball_pitch_mask_rejected": self.ball_pitch_mask_rejected,
             "ball_predicted_detections": self.ball_predicted_detections,
         }
 
@@ -165,6 +168,7 @@ class BallTemporalFilter:
         self._conf_rejected = 0
         self._overlap_rejected = 0
         self._roi_rejected = 0
+        self._pitch_mask_rejected = 0
         self._predicted = 0
 
     def _reset_track(self) -> None:
@@ -194,6 +198,7 @@ class BallTemporalFilter:
             ball_conf_rejected=self._conf_rejected,
             ball_overlap_rejected=self._overlap_rejected,
             ball_roi_rejected=self._roi_rejected,
+            ball_pitch_mask_rejected=self._pitch_mask_rejected,
             ball_predicted_detections=self._predicted,
         )
 
@@ -247,7 +252,12 @@ class BallTemporalFilter:
         return (px, vx, p_xpos, p_xpv, p_xvel, py, vy, p_ypos, p_ypv, p_yvel)
 
     def _handle_missed_frame(
-        self, *, timestamp_s: float, width: int, height: int
+        self,
+        *,
+        timestamp_s: float,
+        width: int,
+        height: int,
+        pitch_mask: PitchMaskResult | None = None,
     ) -> list[RawDetection]:
         if self._cx is None or self._cy is None or self._last_ts is None:
             return []
@@ -264,7 +274,15 @@ class BallTemporalFilter:
             return []
 
         px, vx, p_xpos, p_xpv, p_xvel, py, vy, p_ypos, p_ypv, p_yvel = self._predict_state(dt)
-        if not (0.0 <= px <= 1.0 and 0.0 <= py <= 1.0) or not self._in_roi(px, py):
+        if (
+            not (0.0 <= px <= 1.0 and 0.0 <= py <= 1.0)
+            or not self._in_roi(px, py)
+            or (
+                pitch_mask is not None
+                and pitch_mask.valid
+                and not pitch_mask.contains_ball_point(px, py)
+            )
+        ):
             self._reset_track()
             return []
 
@@ -369,12 +387,15 @@ class BallTemporalFilter:
         width: int,
         height: int,
         player_boxes: list[tuple[float, float, float, float]] | None = None,
+        pitch_mask: PitchMaskResult | None = None,
     ) -> list[RawDetection]:
         """Select at most one plausible, temporally consistent ball detection for a frame."""
         fw = max(1, width)
         fh = max(1, height)
         if not ball_detections:
-            return self._handle_missed_frame(timestamp_s=timestamp_s, width=fw, height=fh)
+            return self._handle_missed_frame(
+                timestamp_s=timestamp_s, width=fw, height=fh, pitch_mask=pitch_mask
+            )
 
         self._raw += len(ball_detections)
         overlap_conf_floor = max(self._cold_start_conf, 0.30)
@@ -399,10 +420,19 @@ class BallTemporalFilter:
             if not self._in_roi(cx, cy):
                 self._roi_rejected += 1
                 continue
+            if (
+                pitch_mask is not None
+                and pitch_mask.valid
+                and not pitch_mask.contains_ball_point(cx, cy)
+            ):
+                self._pitch_mask_rejected += 1
+                continue
             plausible.append((det, cx, cy))
 
         if not plausible:
-            return self._handle_missed_frame(timestamp_s=timestamp_s, width=fw, height=fh)
+            return self._handle_missed_frame(
+                timestamp_s=timestamp_s, width=fw, height=fh, pitch_mask=pitch_mask
+            )
 
         eff_max_gap = max(self._max_gap_s, 2.5 / max(0.25, self._sample_fps))
         prev_cx, prev_cy, last_ts = self._cx, self._cy, self._last_ts

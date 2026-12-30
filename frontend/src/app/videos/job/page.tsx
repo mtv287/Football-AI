@@ -30,8 +30,10 @@ import { PaginationControls } from "@/components/ui/PaginationControls";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { AudioMomentumPanel } from "@/components/videos/AudioMomentumPanel";
 import { CVTacticalPanel } from "@/components/videos/CVTacticalPanel";
 import { HeatmapViewer } from "@/components/videos/HeatmapViewer";
+import { JobDurationLabel } from "@/components/videos/JobDurationLabel";
 import { MatchLinkPanel } from "@/components/videos/MatchLinkPanel";
 
 const DET_LIMIT = 50;
@@ -221,9 +223,12 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
             {job ? <StatusBadge status={job.status} /> : null}
           </div>
           {job ? (
-            <p className="mt-1 font-mono text-xs text-[#788496]">
-              {job.id} · Created {formatDateTime(job.created_at)}
-              {job.finished_at ? ` · Finished ${formatDateTime(job.finished_at)}` : ""}
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-[#788496]">
+              <span>
+                {job.id} · Created {formatDateTime(job.created_at)}
+                {job.finished_at ? ` · Finished ${formatDateTime(job.finished_at)}` : ""}
+              </span>
+              <JobDurationLabel job={job} />
             </p>
           ) : null}
         </div>
@@ -294,13 +299,16 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
 
       {job && (job.status === "queued" || job.status === "running") ? (
         <section className="tpr-panel space-y-3 p-5">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-emerald-300">
               Stage: {job.stage} ({job.frames_processed}/{job.frames_total || "?"} frames)
             </span>
-            <span className="font-mono text-[#cbd5e1] tabular-nums">
-              {formatPercent(job.progress, 0)}
-            </span>
+            <div className="flex items-center gap-3">
+              <JobDurationLabel job={job} />
+              <span className="font-mono text-[#cbd5e1] tabular-nums">
+                {formatPercent(job.progress, 0)}
+              </span>
+            </div>
           </div>
           <ProgressBar value={job.progress * 100} tone="emerald" label="CV job progress" />
           <p className="text-xs text-[#9ca8b8]">
@@ -362,6 +370,11 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
           </div>
 
           <CVTacticalPanel summary={summary} />
+
+          <AudioMomentumPanel
+            videoId={summary.video_id}
+            initialMomentum={summary.estimated.audio_momentum ?? null}
+          />
 
           {results ? (
             <section className="tpr-panel overflow-hidden">

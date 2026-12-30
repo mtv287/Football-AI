@@ -41,6 +41,9 @@ export interface CvJobPreferences {
   ball_conf?: number;
   unload_ollama?: boolean;
   ball_tiled_pass?: boolean;
+  dynamic_pitch_mask?: boolean;
+  audio_momentum_enabled?: boolean;
+  audio_time_sync_s?: number;
   roi_polygon?: RoiPolygon | null;
   homography_preset?: HomographyPresetOption;
 }
@@ -53,6 +56,7 @@ export interface LiveStudioPreferences {
   overlay?: boolean;
   unload_ollama?: boolean;
   ball_tiled_pass?: boolean;
+  dynamic_pitch_mask?: boolean;
   scoreboard_preset?: ScoreboardPresetOption;
   match_duration_min?: 40 | 90;
   homography_preset?: HomographyPresetOption;
@@ -143,6 +147,20 @@ export function loadCvJobPrefs(): CvJobPreferences {
   }
   if (typeof raw.unload_ollama === "boolean") out.unload_ollama = raw.unload_ollama;
   if (typeof raw.ball_tiled_pass === "boolean") out.ball_tiled_pass = raw.ball_tiled_pass;
+  if (typeof raw.dynamic_pitch_mask === "boolean") {
+    out.dynamic_pitch_mask = raw.dynamic_pitch_mask;
+  }
+  if (typeof raw.audio_momentum_enabled === "boolean") {
+    out.audio_momentum_enabled = raw.audio_momentum_enabled;
+  }
+  if (
+    typeof raw.audio_time_sync_s === "number" &&
+    Number.isFinite(raw.audio_time_sync_s) &&
+    raw.audio_time_sync_s >= 0.5 &&
+    raw.audio_time_sync_s <= 2.0
+  ) {
+    out.audio_time_sync_s = raw.audio_time_sync_s;
+  }
   if (raw.roi_polygon === null || isValidRoiPolygon(raw.roi_polygon)) {
     out.roi_polygon = raw.roi_polygon;
   }
@@ -174,6 +192,9 @@ export function loadLivePrefs(): LiveStudioPreferences {
   if (typeof raw.overlay === "boolean") out.overlay = raw.overlay;
   if (typeof raw.unload_ollama === "boolean") out.unload_ollama = raw.unload_ollama;
   if (typeof raw.ball_tiled_pass === "boolean") out.ball_tiled_pass = raw.ball_tiled_pass;
+  if (typeof raw.dynamic_pitch_mask === "boolean") {
+    out.dynamic_pitch_mask = raw.dynamic_pitch_mask;
+  }
   if (
     typeof raw.scoreboard_preset === "string" &&
     VALID_SCOREBOARD_PRESETS.has(raw.scoreboard_preset)

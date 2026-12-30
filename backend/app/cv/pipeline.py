@@ -19,10 +19,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.audio.momentum import extract_audio_momentum
 from app.cv.ball_tracker import BallTemporalFilter
 from app.cv.heatmap import build_density_grid, render_heatmap_png
 from app.cv.models import HeatmapScope, JobConfig, ObjectClass, RawDetection
 from app.cv.officials import identify_coco_official_tracks
+from app.cv.pitch_mask import DynamicPitchMaskTracker
 from app.cv.protocols import FrameAnalyzer
 from app.cv.roi import is_detection_in_roi, validate_roi_polygon
 from app.cv.shot_segmentation import ShotSegmenter
@@ -547,6 +549,7 @@ def run_analysis_pipeline(
 
     roi_poly = validate_roi_polygon(config.roi_polygon)
     ball_filter = BallTemporalFilter(sample_fps=config.sample_fps, roi_polygon=roi_poly)
+    pitch_mask_tracker = DynamicPitchMaskTracker(enabled=config.dynamic_pitch_mask)
     team_clf = JerseyTeamClassifier()
     segmenter = ShotSegmenter()
     tracks: dict[int, _TrackAccumulator] = {}
@@ -585,6 +588,9 @@ def run_analysis_pipeline(
         seg_state = ckpt.get("shot_segmentation_state")
         if isinstance(seg_state, dict):
             segmenter.load_state(seg_state)
+        pm_state = ckpt.get("dynamic_pitch_mask_state")
+        if isinstance(pm_state, dict):
+            pitch_mask_tracker.load_state(pm_state)
         existing_tracks = repo.list_tracks(job_id)
         track_shifts = _compute_resume_track_shifts(existing_tracks)
         seed_medians: dict[int, tuple[float, float, float]] = {}
@@ -611,6 +617,7 @@ def run_analysis_pipeline(
             "pitch_cluster_frames": pitch_cluster_frames,
             "last_timestamp_s": round(last_timestamp_s, 4),
             "shot_segmentation_state": segmenter.export_state(),
+            "dynamic_pitch_mask_state": pitch_mask_tracker.export_state(),
             "resume_count": resume_count,
         }
         return ckpt_data
@@ -681,16 +688,35 @@ def run_analysis_pipeline(
 
                 non_ball_dets = [d for d in raw_dets if d.object_class != "ball"]
                 raw_ball_dets = [d for d in raw_dets if d.object_class == "ball"]
+                pitch_mask = (
+                    pitch_mask_tracker.update(frame.image)
+                    if config.dynamic_pitch_mask
+                    else None
+                )
+                if pitch_mask is not None and pitch_mask.valid:
+                    kept_persons: list[RawDetection] = []
+                    for d in non_ball_dets:
+                        if pitch_mask.contains_detection(d, fw, fh):
+                            kept_persons.append(d)
+                        else:
+                            pitch_mask_tracker.record_person_rejected(1)
+                    non_ball_dets = kept_persons
                 player_boxes = [
                     d.bbox for d in non_ball_dets if d.object_class in ("player", "goalkeeper")
                 ]
+                prev_ball_pm_rej = ball_filter.stats().ball_pitch_mask_rejected
                 smooth_balls = ball_filter.filter_frame(
                     raw_ball_dets,
                     timestamp_s=frame.timestamp_s,
                     width=fw,
                     height=fh,
                     player_boxes=player_boxes,
+                    pitch_mask=pitch_mask,
                 )
+                if pitch_mask is not None:
+                    delta_ball_rej = ball_filter.stats().ball_pitch_mask_rejected - prev_ball_pm_rej
+                    if delta_ball_rej > 0:
+                        pitch_mask_tracker.record_ball_rejected(delta_ball_rej)
                 frame_dets = [*non_ball_dets, *smooth_balls]
                 outfield_in_frame = sum(1 for d in frame_dets if d.object_class == "player")
                 shot = segmenter.classify_frame(
@@ -810,6 +836,30 @@ def run_analysis_pipeline(
                 for label in ("team_0", "team_1", "unknown")
             }
 
+    audio_momentum: dict[str, Any] | None = None
+    if config.audio_momentum_enabled:
+        if on_progress is not None:
+            on_progress(0.93, "analyzing_audio", frames_processed)
+        try:
+            audio_momentum = extract_audio_momentum(
+                video_path,
+                time_sync_offset_s=config.audio_time_sync_s,
+                start_s=config.start_s,
+                end_s=config.end_s,
+            )
+        except Exception as exc:
+            logger.warning("Audio momentum extraction skipped (%s)", type(exc).__name__)
+            audio_momentum = {
+                "status": "unavailable",
+                "source": "estimated",
+                "reason": "Audio momentum extraction failed unexpectedly",
+                "time_sync_offset_s": config.audio_time_sync_s,
+                "duration_s": 0.0,
+                "peak_count": 0,
+                "timeline": [],
+                "peaks": [],
+            }
+
     if on_progress is not None:
         on_progress(0.96, "generating_heatmaps", frames_processed)
     _persist_heatmaps(
@@ -841,6 +891,14 @@ def run_analysis_pipeline(
             else "kalman_smoothed_yolo"
         ),
         "ball_tiled_pass": config.ball_tiled_pass,
+        "dynamic_pitch_mask_enabled": config.dynamic_pitch_mask,
+        "person_pitch_mask_rejected": pitch_mask_tracker.person_rejected,
+        **(
+            {"dynamic_pitch_mask": pitch_mask_tracker.summary()}
+            if config.dynamic_pitch_mask
+            else {}
+        ),
+        **({"audio_momentum": audio_momentum} if audio_momentum is not None else {}),
         "team_method": "hsv_grass_mask_cielab_kmeans_k2",
         "team_clustering_pitch_gated": team_clf.used_pitch_gate,
         "team_clustering_pitch_frames": pitch_cluster_frames,

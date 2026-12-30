@@ -22,7 +22,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import chat, football, health, intelligence, lineups, live, system, videos
+from app.api import audio, chat, football, health, intelligence, lineups, live, system, videos
 from app.config import Settings, get_settings
 from app.cv.jobs import JobManager, SubprocessCVRunner
 from app.cv.lineup_ocr import MAX_LINEUP_IMAGE_BYTES
@@ -305,6 +305,7 @@ def create_app(
             )
             app.state.rag_index_limiter = ConcurrencyLimiter("rag_index", 1, 1)
             app.state.ocr_limiter = ConcurrencyLimiter("ocr", 1, 2)
+            app.state.audio_limiter = ConcurrencyLimiter("audio", 1, 2)
             app.state.model_import_limiter = ConcurrencyLimiter("model_import", 1, 1)
 
             db_path = settings.resolved_db_path
@@ -488,6 +489,7 @@ def create_app(
     app.include_router(chat.router)
     app.include_router(videos.router)
     app.include_router(lineups.router)
+    app.include_router(audio.router)
     app.include_router(live.router)
     app.include_router(football.router)
     app.include_router(intelligence.router)
