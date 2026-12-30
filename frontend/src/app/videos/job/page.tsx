@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Bot, FileText, RefreshCw } from "lucide-react";
+import { Bot, FileText, Pause, Play, RefreshCw } from "lucide-react";
 import {
   ApiError,
   createReport,
@@ -12,8 +12,11 @@ import {
   getJobResults,
   getMatchLink,
   isAbortError,
+  pauseJob,
+  resumeJob,
 } from "@/lib/api";
 import { formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import { readDetailId } from "@/lib/routes";
 import type {
   CVTacticalSummary,
@@ -35,6 +38,7 @@ const DET_LIMIT = 50;
 
 function JobDetailContent({ jobId }: { jobId: string | null }) {
   const router = useRouter();
+  const { t } = useI18n();
 
   const [job, setJob] = useState<JobResponse | null>(null);
   const [summary, setSummary] = useState<CVTacticalSummary | null>(null);
@@ -46,6 +50,7 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
     jobId ? null : "Missing CV job identifier in URL.",
   );
   const [creatingReport, setCreatingReport] = useState(false);
+  const [actionBusy, setActionBusy] = useState<"pausing" | "resuming" | null>(null);
 
   const coreCtrlRef = useRef<AbortController | null>(null);
   const detCtrlRef = useRef<AbortController | null>(null);
@@ -176,6 +181,34 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
     }
   };
 
+  const handlePause = async () => {
+    if (!jobId) return;
+    setError(null);
+    setActionBusy("pausing");
+    try {
+      const updated = await pauseJob(jobId);
+      setJob(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to pause job");
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleResume = async () => {
+    if (!jobId) return;
+    setError(null);
+    setActionBusy("resuming");
+    try {
+      const updated = await resumeJob(jobId);
+      setJob(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to resume job");
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
@@ -196,6 +229,28 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {jobId && (job?.status === "queued" || job?.status === "running") ? (
+            <button
+              type="button"
+              disabled={actionBusy !== null}
+              onClick={() => void handlePause()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#f5b942]/40 bg-[#f5b942]/12 px-3 py-1.5 text-xs font-semibold text-[#f5b942] transition-colors duration-150 hover:bg-[#f5b942]/20 disabled:opacity-50"
+            >
+              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+              {actionBusy === "pausing" ? t.videos.pausingBtn : t.videos.pauseJobBtn}
+            </button>
+          ) : null}
+          {jobId && job?.status === "paused" ? (
+            <button
+              type="button"
+              disabled={actionBusy !== null}
+              onClick={() => void handleResume()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              {actionBusy === "resuming" ? t.videos.resumingBtn : t.videos.resumeJobBtn}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => void loadJobCore(false)}
@@ -251,6 +306,25 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
           <p className="text-xs text-[#9ca8b8]">
             Running inside an isolated GPU worker subprocess; polling automatically every 2 seconds.
           </p>
+        </section>
+      ) : null}
+
+      {job?.status === "paused" ? (
+        <section className="tpr-panel space-y-3 border-[#f5b942]/35 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[#f5b942]">
+              {t.videos.pausedBannerTitle} · {job.frames_processed}/{job.frames_total || "?"}{" "}
+              frames
+              {typeof job.last_frame_idx === "number" && job.last_frame_idx >= 0
+                ? ` · ${t.videos.lastFrameLabel} ${job.last_frame_idx}`
+                : ""}
+            </span>
+            <span className="font-mono text-[#cbd5e1] tabular-nums">
+              {formatPercent(job.progress, 0)}
+            </span>
+          </div>
+          <ProgressBar value={job.progress * 100} tone="amber" label="Paused CV job progress" />
+          <p className="text-xs text-[#9ca8b8]">{t.videos.pausedBannerHint}</p>
         </section>
       ) : null}
 

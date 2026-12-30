@@ -26,6 +26,55 @@ from app.intelligence.probabilities import (
 
 MAX_XG_TEMPO_ADJUSTMENT = 0.20
 MIN_MINUTE_FOR_XG_NUDGE = 10.0
+MIN_RULE_MULTIPLIER = 0.50
+MAX_RULE_MULTIPLIER = 1.85
+FUTSAL_POWER_PLAY_WINDOW_MIN = 5.0
+FUTSAL_RED_CARD_WINDOW_MIN = 2.0
+FUTSAL_DURATION_THRESHOLD_MIN = 50.0
+
+
+@dataclass(frozen=True)
+class FutsalRulesState:
+    """Manual/OCR-assisted futsal rules state feeding bounded lambda adjustments."""
+
+    home_fouls: int = 0
+    away_fouls: int = 0
+    power_play: Literal["none", "home", "away"] = "none"
+    red_card_disadvantage: Literal["none", "home", "away"] = "none"
+
+    def normalized(self) -> FutsalRulesState:
+        return FutsalRulesState(
+            home_fouls=max(0, min(15, int(self.home_fouls))),
+            away_fouls=max(0, min(15, int(self.away_fouls))),
+            power_play=self.power_play if self.power_play in ("none", "home", "away") else "none",
+            red_card_disadvantage=(
+                self.red_card_disadvantage
+                if self.red_card_disadvantage in ("none", "home", "away")
+                else "none"
+            ),
+        )
+
+    def is_active(self) -> bool:
+        n = self.normalized()
+        return (
+            n.home_fouls >= 5
+            or n.away_fouls >= 5
+            or n.power_play != "none"
+            or n.red_card_disadvantage != "none"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        n = self.normalized()
+        return {
+            "home_fouls": n.home_fouls,
+            "away_fouls": n.away_fouls,
+            "home_foul_warning": n.home_fouls >= 5,
+            "away_foul_warning": n.away_fouls >= 5,
+            "home_ten_meter_active": n.home_fouls >= 6,
+            "away_ten_meter_active": n.away_fouls >= 6,
+            "power_play": n.power_play,
+            "red_card_disadvantage": n.red_card_disadvantage,
+        }
 
 
 @dataclass(frozen=True)
@@ -40,6 +89,7 @@ class LivePoissonInput:
     state_source: Literal["ocr", "manual"] = "manual"
     live_xg_home: float | None = None
     live_xg_away: float | None = None
+    rules_state: FutsalRulesState | None = None
 
 
 @dataclass(frozen=True)
@@ -64,6 +114,11 @@ class LivePoissonResult:
     btts_pct: float
     top_scorelines: tuple[dict[str, Any], ...]
     source: Literal["computed", "estimated"]
+    rules_adjusted: bool = False
+    lambda_multiplier_home: float = 1.0
+    lambda_multiplier_away: float = 1.0
+    rules_state: dict[str, Any] | None = None
+    rules_adjustments: tuple[dict[str, Any], ...] = ()
     method: str = "live_dixon_coles_poisson"
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +131,11 @@ class LivePoissonResult:
             "prior_mode": self.prior_mode,
             "state_source": self.state_source,
             "xg_adjusted": self.xg_adjusted,
+            "rules_adjusted": self.rules_adjusted,
+            "lambda_multiplier_home": round(self.lambda_multiplier_home, 3),
+            "lambda_multiplier_away": round(self.lambda_multiplier_away, 3),
+            "rules_state": self.rules_state,
+            "rules_adjustments": list(self.rules_adjustments),
             "remaining_lambda_home": round(self.remaining_lambda_home, 3),
             "remaining_lambda_away": round(self.remaining_lambda_away, 3),
             "home_win_pct": self.home_win_pct,
@@ -90,6 +150,98 @@ class LivePoissonResult:
             "source": self.source,
             "method": self.method,
         }
+
+
+def _compute_rules_multipliers(
+    rules: FutsalRulesState | None,
+    *,
+    minutes_remaining: float,
+    duration: float,
+) -> tuple[float, float, bool, tuple[dict[str, Any], ...], dict[str, Any] | None]:
+    if rules is None:
+        return (1.0, 1.0, False, (), None)
+    norm = rules.normalized()
+    rules_dict = norm.to_dict()
+    if minutes_remaining <= 0.0 or not norm.is_active():
+        return (1.0, 1.0, False, (), rules_dict)
+
+    mult_h = 1.0
+    mult_a = 1.0
+    notes: list[dict[str, Any]] = []
+    is_futsal = duration <= FUTSAL_DURATION_THRESHOLD_MIN
+
+    # 1) Accumulated fouls (5th foul warning / 6+ triggers direct 10m penalty risk).
+    if norm.away_fouls >= 6:
+        mult_h *= 1.18
+        notes.append({"rule": "away_fouls_10m", "target": "home", "factor": 1.18,
+                      "reason": f"Away at {norm.away_fouls} fouls (10m direct free kick active)"})
+    elif norm.away_fouls == 5:
+        mult_h *= 1.10
+        notes.append({"rule": "away_foul_5_warning", "target": "home", "factor": 1.10,
+                      "reason": "Away at 5th foul warning (next foul awards 10m penalty)"})
+
+    if norm.home_fouls >= 6:
+        mult_a *= 1.18
+        notes.append({"rule": "home_fouls_10m", "target": "away", "factor": 1.18,
+                      "reason": f"Home at {norm.home_fouls} fouls (10m direct free kick active)"})
+    elif norm.home_fouls == 5:
+        mult_a *= 1.10
+        notes.append({"rule": "home_foul_5_warning", "target": "away", "factor": 1.10,
+                      "reason": "Home at 5th foul warning (next foul awards 10m penalty)"})
+
+    # 2) Power-play (flying goalkeeper raises attack and empty-net counterattack risk).
+    if norm.power_play != "none":
+        eff_w = (
+            min(minutes_remaining, FUTSAL_POWER_PLAY_WINDOW_MIN)
+            if is_futsal
+            else minutes_remaining
+        )
+        frac = eff_w / minutes_remaining if minutes_remaining > 0 else 0.0
+        if norm.power_play == "home":
+            fh = 1.0 + frac * (1.30 - 1.0)
+            fa = 1.0 + frac * (1.35 - 1.0)
+            mult_h *= fh
+            mult_a *= fa
+            notes.append({"rule": "power_play_home", "target": "both",
+                          "factor_home": round(fh, 3), "factor_away": round(fa, 3),
+                          "reason": "Home flying-GK power-play (attack +30%, empty-net risk +35%)"})
+        else:
+            fh = 1.0 + frac * (1.35 - 1.0)
+            fa = 1.0 + frac * (1.30 - 1.0)
+            mult_h *= fh
+            mult_a *= fa
+            notes.append({"rule": "power_play_away", "target": "both",
+                          "factor_home": round(fh, 3), "factor_away": round(fa, 3),
+                          "reason": "Away flying-GK power-play (attack +30%, empty-net risk +35%)"})
+
+    # 3) Red-card numerical disadvantage.
+    if norm.red_card_disadvantage != "none":
+        eff_w = (
+            min(minutes_remaining, FUTSAL_RED_CARD_WINDOW_MIN)
+            if is_futsal
+            else minutes_remaining
+        )
+        frac = eff_w / minutes_remaining if minutes_remaining > 0 else 0.0
+        if norm.red_card_disadvantage == "home":
+            fh = 1.0 + frac * (0.72 - 1.0)
+            fa = 1.0 + frac * (1.35 - 1.0)
+            mult_h *= fh
+            mult_a *= fa
+            notes.append({"rule": "red_card_home", "target": "both",
+                          "factor_home": round(fh, 3), "factor_away": round(fa, 3),
+                          "reason": "Home red-card disadvantage (attack -28%, opp +35%)"})
+        else:
+            fh = 1.0 + frac * (1.35 - 1.0)
+            fa = 1.0 + frac * (0.72 - 1.0)
+            mult_h *= fh
+            mult_a *= fa
+            notes.append({"rule": "red_card_away", "target": "both",
+                          "factor_home": round(fh, 3), "factor_away": round(fa, 3),
+                          "reason": "Away red-card disadvantage (attack -28%, opp +35%)"})
+
+    mult_h = _safe_clamp(mult_h, MIN_RULE_MULTIPLIER, MAX_RULE_MULTIPLIER)
+    mult_a = _safe_clamp(mult_a, MIN_RULE_MULTIPLIER, MAX_RULE_MULTIPLIER)
+    return (mult_h, mult_a, bool(notes), tuple(notes), rules_dict)
 
 
 def _safe_clamp(val: float, lo: float, hi: float) -> float:
@@ -140,11 +292,18 @@ def compute_live_poisson(inp: LivePoissonInput) -> LivePoissonResult:
         base_a = _adjust_lambda_with_xg(base_a, inp.live_xg_away, minute, duration)
         xg_adjusted = True
 
-    rem_h = max(0.0, base_h * remaining_frac)
-    rem_a = max(0.0, base_a * remaining_frac)
+    mult_h, mult_a, rules_adjusted, rules_notes, rules_dict = _compute_rules_multipliers(
+        inp.rules_state,
+        minutes_remaining=minutes_remaining,
+        duration=duration,
+    )
+    rem_h = max(0.0, base_h * remaining_frac * mult_h)
+    rem_a = max(0.0, base_a * remaining_frac * mult_a)
 
     source: Literal["computed", "estimated"] = (
-        "computed" if (inp.state_source == "manual" and not xg_adjusted) else "estimated"
+        "computed"
+        if (inp.state_source == "manual" and not xg_adjusted and not rules_adjusted)
+        else "estimated"
     )
 
     if minutes_remaining <= 0.0 or (rem_h <= 1e-9 and rem_a <= 1e-9):
@@ -178,6 +337,11 @@ def compute_live_poisson(inp: LivePoissonInput) -> LivePoissonResult:
                 {"home_goals": h_score, "away_goals": a_score, "probability_pct": 100.0},
             ),
             source=source,
+            rules_adjusted=rules_adjusted,
+            lambda_multiplier_home=mult_h,
+            lambda_multiplier_away=mult_a,
+            rules_state=rules_dict,
+            rules_adjustments=rules_notes,
         )
 
     cells: list[tuple[int, int, float]] = []
@@ -248,4 +412,9 @@ def compute_live_poisson(inp: LivePoissonInput) -> LivePoissonResult:
         btts_pct=round(p_btts * 100.0, 1),
         top_scorelines=top3,
         source=source,
+        rules_adjusted=rules_adjusted,
+        lambda_multiplier_home=mult_h,
+        lambda_multiplier_away=mult_a,
+        rules_state=rules_dict,
+        rules_adjustments=rules_notes,
     )

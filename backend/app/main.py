@@ -251,7 +251,7 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type"],
     )
     # Outermost: rejects requests whose Host header is not local (DNS-rebinding defense).
@@ -310,11 +310,19 @@ def create_app(
             db_path = settings.resolved_db_path
             await asyncio.to_thread(init_db, db_path)
             repo = SQLiteAnalysisRepository(db_path)
-            stale = await asyncio.to_thread(
-                repo.mark_stale_jobs_failed, datetime.now(UTC).isoformat()
+            paused_stale, failed_stale = await asyncio.to_thread(
+                repo.recover_stale_jobs, datetime.now(UTC).isoformat()
             )
-            if stale:
-                logger.warning("Marked %d interrupted CV job(s) as failed on startup", stale)
+            if paused_stale:
+                logger.warning(
+                    "Marked %d interrupted CV job(s) with saved progress as paused on startup",
+                    paused_stale,
+                )
+            if failed_stale:
+                logger.warning(
+                    "Marked %d interrupted CV job(s) without progress as failed on startup",
+                    failed_stale,
+                )
 
             football_repo = SQLiteFootballDataRepository(db_path)
             stale_syncs = await asyncio.to_thread(

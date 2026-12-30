@@ -36,8 +36,8 @@ from app.cv.models_catalog import validate_local_model_name
 from app.cv.officials import OnlineOfficialTracker
 from app.cv.pipeline import YoloByteTrackAnalyzer
 from app.cv.roi import RoiPolygon, is_detection_in_roi, validate_roi_polygon
+from app.cv.shot_segmentation import ShotSegmenter
 from app.cv.shots_xg import LiveShotXgEstimator
-from app.cv.team import is_wide_pitch_play_frame
 from app.live.analytics import RollingLiveAnalytics, RollingTeamClassifier
 from app.live.ipc import (
     MAX_JPEG_BYTES,
@@ -770,6 +770,7 @@ def run_worker_session(
     ball_filter = BallTemporalFilter(sample_fps=sample_fps, roi_polygon=roi_poly)
     team_clf = RollingTeamClassifier()
     official_tracker = OnlineOfficialTracker(roi_polygon=roi_poly)
+    segmenter = ShotSegmenter()
     roi_filtered_out = 0
     raw_team_labels = cfg.get("team_labels")
     team_labels: dict[str, str | None] = (
@@ -823,7 +824,6 @@ def run_worker_session(
     next_tick = time.monotonic()
     last_epoch = 0
     last_seek_seq = 0
-    prev_outfield_count: int | None = None
     last_telemetry_payload: dict[str, Any] | None = None
     last_heatmaps_payload: dict[str, Any] = {}
     out_seq = 0
@@ -888,13 +888,13 @@ def run_worker_session(
                 team_clf.reset_tracks(keep_centers=True)
                 official_tracker.reset()
                 shots_estimator.reset()
-                prev_outfield_count = None
+                segmenter.reset()
                 last_epoch = item.loop_epoch
             if item.seek_seq != last_seek_seq:
                 analyzer.reset_tracker()
                 ball_filter.reset()
                 shots_estimator.reset()
-                prev_outfield_count = None
+                segmenter.reset()
                 if item.seek_jump_s >= REPLAY_FAR_SEEK_RESET_S:
                     team_clf.reset_tracks(keep_centers=False)
                     official_tracker.reset()
@@ -931,15 +931,13 @@ def run_worker_session(
             dets = [*non_ball, *smooth_balls]
 
             outfield_count = sum(1 for d in dets if d.object_class == "player")
-            is_cut_spike = prev_outfield_count is not None and abs(
-                outfield_count - prev_outfield_count
-            ) >= max(4, int(0.5 * prev_outfield_count))
-            prev_outfield_count = outfield_count
-            frame_pitch_play = is_wide_pitch_play_frame(
+            shot = segmenter.classify_frame(
                 item.image,
+                frame_idx=out_seq + 1,
                 players_in_frame=outfield_count,
-                is_cut_spike=is_cut_spike,
+                player_boxes=player_boxes,
             )
+            frame_pitch_play = shot.is_wide_pitch
             flagged_official_ids: set[int] = set()
             for det in dets:
                 if det.object_class == "player" and det.track_id is not None:
@@ -1013,6 +1011,8 @@ def run_worker_session(
                 team_by_track=team_by_track,
                 inference_ms=inf_ms,
                 loop_epoch=item.loop_epoch,
+                is_wide_pitch=shot.is_wide_pitch,
+                is_shot_cut=shot.is_cut,
             )
             telemetry, heatmaps = analytics.snapshot(
                 dropped_frames=dropped,
@@ -1021,6 +1021,7 @@ def run_worker_session(
                 capture_backend=getattr(cap, "backend_name", capture_backend),
                 roi_filtered_out_count=roi_filtered_out,
                 ball_filter_stats=ball_filter.stats().to_dict(),
+                shot_segmentation=segmenter.summary(include_ranges=False),
             )
             telemetry["official_method"] = official_method
             telemetry["official_heuristic_tracks"] = len(flagged_official_ids)

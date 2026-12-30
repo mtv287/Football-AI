@@ -2,6 +2,26 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [3.0.0] - 2026-12-30 (Resumable CV Jobs, Shot Segmentation, Futsal Rules State, Win Probability Timeline & Futsal Profiles)
+### Added
+- **Pause / Resume & Crash-Safe Checkpoint Recovery (`SCHEMA_VERSION = 6`):**
+  - Rebuilt `analysis_jobs` with `'paused'` status, `last_frame_idx`, and `checkpoint_json` (recreating `trg_jobs_ad_rag` and passing `PRAGMA foreign_key_check`).
+  - Added cooperative `--watch-stdin` pause signaling (`SubprocessCVRunner`, `worker.py`, `JobPausedSignal`), duplicate-free frame resumption (`sampler.py`), per-class ByteTrack ID shifting, team-centroid checkpointing (`team.py`), and full-DB detection heatmap reconstruction (`pipeline.py`).
+  - Added `POST /api/v1/jobs/{id}/pause`, `POST /api/v1/jobs/{id}/resume`, startup `recover_stale_jobs()` (marking interrupted `running` jobs with `frames_processed > 0` as `paused` instead of `failed`), and **Pause / Resume** UI buttons on `/videos` and `/videos/job` with amber `paused` status styling.
+- **Smooth Sliding Indicators (`~200ms` pure CSS, `prefers-reduced-motion`):**
+  - Added ResizeObserver-backed sliding indicators to `SystemSubTabs.tsx` (gold underline), `ChatScopeSidebar.tsx` (active mode background pill), and `LiveControlPanel.tsx` (2D-safe `translate3d` gold active pill for wrapped layouts).
+- **Futsal Rules State & `Win Probability Timeline`:**
+  - Extended `live_poisson.py`, `scoreboard_ocr.py`, `live/manager.py`, `api/live.py`, and `LiveScoreboardCard.tsx` with accumulated fouls (`0–5+`, warning at 5th foul / 10m penalty), `power-play` toggle, and red-card disadvantage producing bounded (`[0.50, 1.85]`), transparently disclosed `estimated` lambda adjustments.
+  - Added bounded `probability_timeline` tracking with automatic event markers (`goal`, `foul_5`, `power_play`, `red_card`) rendered in a lightweight SVG `WinProbabilityTimeline.tsx` chart.
+- **Shot Segmentation (Wide-Pitch Filter, `backend/app/cv/shot_segmentation.py`):**
+  - Upgraded `cut_spike` detection into a reusable shot-segmentation filter combining strided HSV histogram diff, grass-green / futsal-blue pitch surface fraction, and player count / close-up box-height checks, with safe fallback for short or synthetic clips. Wired into batch CV (`pipeline.py`, `cv_analytics.py`), live CV (`live/worker.py`, `live/analytics.py`), `CVTacticalPanel.tsx`, and `LiveMetricsPanel.tsx`.
+- **Futsal Player Profiles (`players` / `player_match_stats`):**
+  - Extended `players` with `nickname` and `base_rating` (preserved across upstream sync upserts) and added `player_match_stats` for grassroots match logging without external APIs.
+  - Added `POST/PATCH/DELETE /api/v1/football/players` (`manual_local` creation, `409` delete protection on upstream-synced rows) and `GET/POST/DELETE /api/v1/football/players/{id}/match-stats`, plus full EN/VI/JA UI on `/players` and `/players/detail` with `GK / Fixo / Ala / Pivot` quick pills.
+### Changed
+- Enabled `"PATCH"` in `CORSMiddleware.allow_methods` (`main.py`) for desktop `PATCH` calls while keeping CSRF guards intact.
+- Bumped version to **`3.0.0`** across all 5 manifests + lockfiles + `scripts/build_release.ps1` (`dist\release-v3.0.0\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [2.5.6] - 2026-12-29 (Replay Seek/Pause Controls, Pitch-Only Team Clustering Gate & UX Polish)
 ### Added
 - **Replay Seek / Scrub & Pause Controls (`file_replay` ONLY):**

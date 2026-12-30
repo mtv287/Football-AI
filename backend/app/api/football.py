@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+import sqlite3
+import uuid
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.football.collectors.base import SourceMetadata
 from app.football.collectors.statsbomb_events import ATTRIBUTION as STATSBOMB_ATTRIBUTION
@@ -17,6 +19,7 @@ from app.football.http import (
     SourceNotConfiguredError,
     SourceUnavailableError,
 )
+from app.football.normalize import canonicalize_name, opt_str
 from app.football.sync import UnknownSourceError
 from app.services.limiter import QueueFullError
 from app.storage.football_models import (
@@ -24,6 +27,7 @@ from app.storage.football_models import (
     MatchEventRecord,
     MatchTeamStatRecord,
     MatchWithTeams,
+    PlayerMatchStatRecord,
     PlayerRecord,
     PlayerStatRecord,
     StandingWithTeam,
@@ -177,12 +181,104 @@ class PlayerResponse(BaseModel):
     name: str
     canonical_name: str
     position: str | None
+    nickname: str | None = None
+    base_rating: float | None = None
     nationality: str | None
     date_of_birth: str | None
     shirt_number: int | None
     source_url: str
     retrieved_at: str
     metadata: dict[str, Any]
+
+
+class CreatePlayerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    position: str | None = Field(default=None, max_length=40)
+    nickname: str | None = Field(default=None, max_length=60)
+    base_rating: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    nationality: str | None = Field(default=None, max_length=60)
+    shirt_number: int | None = Field(default=None, ge=0, le=999)
+    team_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("base_rating", "shirt_number", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("numeric player fields must not be booleans")
+        return value
+
+
+class UpdatePlayerProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    position: str | None = Field(default=None, max_length=40)
+    nickname: str | None = Field(default=None, max_length=60)
+    base_rating: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    nationality: str | None = Field(default=None, max_length=60)
+    shirt_number: int | None = Field(default=None, ge=0, le=999)
+    team_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("base_rating", "shirt_number", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("numeric player fields must not be booleans")
+        return value
+
+
+class PlayerMatchStatResponse(BaseModel):
+    id: str
+    player_id: str
+    match_id: str | None
+    match_date: str
+    opponent_name: str
+    competition: str | None
+    position_played: str | None
+    minutes_played: int | None
+    goals: int
+    assists: int
+    shots: int | None
+    fouls_committed: int
+    yellow_cards: int
+    red_cards: int
+    match_rating: float | None
+    notes: str | None
+    source_name: str
+    created_at: str
+    updated_at: str
+
+
+class CreatePlayerMatchStatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    match_id: str | None = Field(default=None, max_length=128)
+    match_date: str = Field(min_length=10, max_length=10)
+    opponent_name: str = Field(min_length=1, max_length=100)
+    competition: str | None = Field(default=None, max_length=80)
+    position_played: str | None = Field(default=None, max_length=40)
+    minutes_played: int | None = Field(default=None, ge=0, le=150)
+    goals: int = Field(default=0, ge=0, le=50)
+    assists: int = Field(default=0, ge=0, le=50)
+    shots: int | None = Field(default=None, ge=0, le=100)
+    fouls_committed: int = Field(default=0, ge=0, le=30)
+    yellow_cards: int = Field(default=0, ge=0, le=2)
+    red_cards: int = Field(default=0, ge=0, le=1)
+    match_rating: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+    notes: str | None = Field(default=None, max_length=240)
+
+    @field_validator(
+        "minutes_played", "goals", "assists", "shots",
+        "fouls_committed", "yellow_cards", "red_cards", "match_rating",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_stats(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("match stat fields must be numeric, not booleans")
+        return value
 
 
 class PaginatedPlayersResponse(BaseModel):
@@ -352,12 +448,38 @@ def _player_resp(p: PlayerRecord) -> PlayerResponse:
         name=p.name,
         canonical_name=p.canonical_name,
         position=p.position,
+        nickname=p.nickname,
+        base_rating=p.base_rating,
         nationality=p.nationality,
         date_of_birth=p.date_of_birth,
         shirt_number=p.shirt_number,
         source_url=p.source_url,
         retrieved_at=p.retrieved_at,
         metadata=p.metadata,
+    )
+
+
+def _player_match_stat_resp(s: PlayerMatchStatRecord) -> PlayerMatchStatResponse:
+    return PlayerMatchStatResponse(
+        id=s.id,
+        player_id=s.player_id,
+        match_id=s.match_id,
+        match_date=s.match_date,
+        opponent_name=s.opponent_name,
+        competition=s.competition,
+        position_played=s.position_played,
+        minutes_played=s.minutes_played,
+        goals=s.goals,
+        assists=s.assists,
+        shots=s.shots,
+        fouls_committed=s.fouls_committed,
+        yellow_cards=s.yellow_cards,
+        red_cards=s.red_cards,
+        match_rating=s.match_rating,
+        notes=s.notes,
+        source_name=s.source_name,
+        created_at=s.created_at,
+        updated_at=s.updated_at,
     )
 
 
@@ -587,6 +709,189 @@ async def get_player_stats(
         player=_player_resp(player),
         stats=[_stat_resp(st) for st in stats],
     )
+
+
+@router.post("/players", response_model=PlayerResponse, status_code=201)
+async def create_manual_player(req: CreatePlayerRequest, request: Request) -> PlayerResponse:
+    """Create a grassroots/futsal local player profile without requiring any external API."""
+    repo = request.app.state.football_repo
+    clean_name = opt_str(req.name, max_len=100)
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="name must not be empty")
+    if req.team_id is not None:
+        team = await asyncio.to_thread(repo.get_team, req.team_id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="team not found")
+    ext_id = str(uuid.uuid4())
+    now = datetime.now(UTC).isoformat()
+    record = PlayerRecord(
+        id=f"manual_local:player:{ext_id}",
+        source_name="manual_local",
+        external_id=ext_id,
+        team_id=req.team_id,
+        name=clean_name,
+        canonical_name=canonicalize_name(clean_name) or clean_name.lower(),
+        position=opt_str(req.position, max_len=40),
+        nickname=opt_str(req.nickname, max_len=60),
+        base_rating=round(float(req.base_rating), 1) if req.base_rating is not None else None,
+        nationality=opt_str(req.nationality, max_len=60),
+        date_of_birth=None,
+        shirt_number=req.shirt_number,
+        source_url="local://manual_player",
+        retrieved_at=now,
+        metadata={"grassroots": True},
+    )
+    try:
+        created = await asyncio.to_thread(repo.create_player, record)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=409, detail="Referenced team no longer exists or player conflicts"
+        ) from exc
+    return _player_resp(created)
+
+
+@router.patch("/players/{player_id}", response_model=PlayerResponse)
+async def update_player_profile(
+    player_id: EntityIdPath, req: UpdatePlayerProfileRequest, request: Request
+) -> PlayerResponse:
+    """Edit player profile fields including futsal position, nickname, and base_rating."""
+    repo = request.app.state.football_repo
+    fields_set = req.model_fields_set
+    updates: dict[str, Any] = {}
+    if "name" in fields_set:
+        clean_name = opt_str(req.name, max_len=100)
+        if not clean_name:
+            raise HTTPException(status_code=422, detail="name must not be empty")
+        updates["name"] = clean_name
+        updates["canonical_name"] = canonicalize_name(clean_name) or clean_name.lower()
+    if "position" in fields_set:
+        updates["position"] = opt_str(req.position, max_len=40)
+    if "nickname" in fields_set:
+        updates["nickname"] = opt_str(req.nickname, max_len=60)
+    if "base_rating" in fields_set:
+        updates["base_rating"] = (
+            round(float(req.base_rating), 1) if req.base_rating is not None else None
+        )
+    if "nationality" in fields_set:
+        updates["nationality"] = opt_str(req.nationality, max_len=60)
+    if "shirt_number" in fields_set:
+        updates["shirt_number"] = req.shirt_number
+    if "team_id" in fields_set:
+        if req.team_id is not None:
+            team = await asyncio.to_thread(repo.get_team, req.team_id)
+            if team is None:
+                raise HTTPException(status_code=404, detail="team not found")
+        updates["team_id"] = req.team_id
+    if updates:
+        updates["retrieved_at"] = datetime.now(UTC).isoformat()
+
+    try:
+        updated = await asyncio.to_thread(repo.update_player_profile, player_id, updates)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=409, detail="Referenced team no longer exists"
+        ) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="player not found")
+    return _player_resp(updated)
+
+
+@router.delete("/players/{player_id}")
+async def delete_manual_player(player_id: EntityIdPath, request: Request) -> dict[str, Any]:
+    """Delete a manually created local player (upstream-synced players are protected)."""
+    outcome = await asyncio.to_thread(
+        request.app.state.football_repo.delete_manual_player, player_id
+    )
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="player not found")
+    if outcome == "protected":
+        raise HTTPException(
+            status_code=409,
+            detail="only manually created local players can be deleted",
+        )
+    return {"deleted": True, "id": player_id}
+
+
+@router.get("/players/{player_id}/match-stats", response_model=list[PlayerMatchStatResponse])
+async def list_player_match_stats(
+    player_id: EntityIdPath,
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+) -> list[PlayerMatchStatResponse]:
+    repo = request.app.state.football_repo
+    player = await asyncio.to_thread(repo.get_player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="player not found")
+    rows = await asyncio.to_thread(
+        repo.list_player_match_stats, player_id, limit=limit, offset=offset
+    )
+    return [_player_match_stat_resp(r) for r in rows]
+
+
+@router.post(
+    "/players/{player_id}/match-stats",
+    response_model=PlayerMatchStatResponse,
+    status_code=201,
+)
+async def create_player_match_stat(
+    player_id: EntityIdPath, req: CreatePlayerMatchStatRequest, request: Request
+) -> PlayerMatchStatResponse:
+    repo = request.app.state.football_repo
+    player = await asyncio.to_thread(repo.get_player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="player not found")
+    match_date = _parse_iso_date(req.match_date, "match_date")
+    if match_date is None:
+        raise HTTPException(status_code=422, detail="match_date must be a valid YYYY-MM-DD date")
+    opponent = opt_str(req.opponent_name, max_len=100)
+    if not opponent:
+        raise HTTPException(status_code=422, detail="opponent_name must not be empty")
+    if req.match_id is not None:
+        existing_match = await asyncio.to_thread(repo.get_match, req.match_id)
+        if existing_match is None:
+            raise HTTPException(status_code=404, detail="match not found")
+    now = datetime.now(UTC).isoformat()
+    stat = PlayerMatchStatRecord(
+        id=str(uuid.uuid4()),
+        player_id=player_id,
+        match_id=req.match_id,
+        match_date=match_date,
+        opponent_name=opponent,
+        competition=opt_str(req.competition, max_len=80),
+        position_played=opt_str(req.position_played, max_len=40),
+        minutes_played=req.minutes_played,
+        goals=req.goals,
+        assists=req.assists,
+        shots=req.shots,
+        fouls_committed=req.fouls_committed,
+        yellow_cards=req.yellow_cards,
+        red_cards=req.red_cards,
+        match_rating=round(float(req.match_rating), 1) if req.match_rating is not None else None,
+        notes=opt_str(req.notes, max_len=240),
+        source_name="manual_local",
+        created_at=now,
+        updated_at=now,
+    )
+    try:
+        created = await asyncio.to_thread(repo.create_player_match_stat, stat)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=409, detail="Referenced player or match no longer exists"
+        ) from exc
+    return _player_match_stat_resp(created)
+
+
+@router.delete("/players/{player_id}/match-stats/{stat_id}")
+async def delete_player_match_stat(
+    player_id: EntityIdPath, stat_id: UUID, request: Request
+) -> dict[str, Any]:
+    deleted = await asyncio.to_thread(
+        request.app.state.football_repo.delete_player_match_stat, player_id, str(stat_id)
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="player match stat not found")
+    return {"deleted": True, "id": str(stat_id)}
 
 
 @router.get("/matches", response_model=PaginatedMatchesResponse)

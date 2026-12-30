@@ -332,7 +332,7 @@ def test_v2_to_v3_migration_expands_object_class_and_preserves_rows(tmp_path: Pa
             for r in ro.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         }
         assert {"match_team_stats", "match_events"} <= tables
-        assert ro.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert ro.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_init_db_v0_with_legacy_two_class_tables_preserves_detections(tmp_path: Path) -> None:
@@ -400,6 +400,6 @@ def test_init_db_v0_with_legacy_two_class_tables_preserves_detections(tmp_path: 
     assert repo.count_detections("j0") == 1
     with open_connection(db_path, readonly=True) as ro:
         assert ro.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert ro.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert ro.execute("PRAGMA user_version").fetchone()[0] == 6
 
 

@@ -12,7 +12,7 @@ import json
 import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from app.football.normalize import ascii_fold
 from app.storage.db import open_connection
@@ -22,6 +22,7 @@ from app.storage.football_models import (
     MatchEventRecord,
     MatchTeamStatRecord,
     MatchWithTeams,
+    PlayerMatchStatRecord,
     PlayerRecord,
     PlayerStatRecord,
     StandingWithTeam,
@@ -38,6 +39,7 @@ from app.storage.football_writers import (
     row_to_match_team_stat,
     row_to_match_with_teams,
     row_to_player,
+    row_to_player_match_stat,
     row_to_player_stat,
     row_to_standing_with_team,
     row_to_sync_run,
@@ -483,8 +485,8 @@ class SQLiteFootballDataRepository:
             player_rows = conn.execute(
                 """
                 SELECT id, source_name, external_id, team_id, name, canonical_name, position,
-                       nationality, date_of_birth, shirt_number, source_url, retrieved_at,
-                       metadata_json
+                       nickname, base_rating, nationality, date_of_birth, shirt_number,
+                       source_url, retrieved_at, metadata_json
                 FROM players
                 WHERE team_id = ?
                 ORDER BY name ASC, id ASC LIMIT ?
@@ -550,9 +552,10 @@ class SQLiteFootballDataRepository:
         if patterns is not None:
             raw_like, folded_like = patterns
             clauses.append(
-                "(LOWER(p.name) LIKE ? ESCAPE '\\' OR p.canonical_name LIKE ? ESCAPE '\\')"
+                "(LOWER(p.name) LIKE ? ESCAPE '\\' OR p.canonical_name LIKE ? ESCAPE '\\'"
+                " OR LOWER(COALESCE(p.nickname, '')) LIKE ? ESCAPE '\\')"
             )
-            params.extend([raw_like, folded_like])
+            params.extend([raw_like, folded_like, raw_like])
         return _where(clauses), params
 
     def _list_players_on(
@@ -565,8 +568,8 @@ class SQLiteFootballDataRepository:
     ) -> list[PlayerRecord]:
         sql = _assemble_sql(
             "SELECT p.id, p.source_name, p.external_id, p.team_id, p.name, p.canonical_name,"
-            " p.position, p.nationality, p.date_of_birth, p.shirt_number, p.source_url,"
-            " p.retrieved_at, p.metadata_json FROM players p",
+            " p.position, p.nickname, p.base_rating, p.nationality, p.date_of_birth,"
+            " p.shirt_number, p.source_url, p.retrieved_at, p.metadata_json FROM players p",
             where,
             "ORDER BY p.name ASC, p.id ASC LIMIT ? OFFSET ?",
         )
@@ -622,13 +625,216 @@ class SQLiteFootballDataRepository:
             row = conn.execute(
                 """
                 SELECT id, source_name, external_id, team_id, name, canonical_name, position,
-                       nationality, date_of_birth, shirt_number, source_url, retrieved_at,
-                       metadata_json
+                       nickname, base_rating, nationality, date_of_birth, shirt_number,
+                       source_url, retrieved_at, metadata_json
                 FROM players WHERE id = ?
                 """,
                 (player_id,),
             ).fetchone()
         return row_to_player(row) if row is not None else None
+
+    _EDITABLE_PLAYER_COLS = frozenset({
+        "name",
+        "canonical_name",
+        "position",
+        "nickname",
+        "base_rating",
+        "nationality",
+        "shirt_number",
+        "team_id",
+        "retrieved_at",
+    })
+
+    def create_player(self, player: PlayerRecord) -> PlayerRecord:
+        with open_connection(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO players (
+                    id, source_name, external_id, team_id, name, canonical_name, position,
+                    nickname, base_rating, nationality, date_of_birth, shirt_number,
+                    source_url, retrieved_at, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    player.id,
+                    player.source_name,
+                    player.external_id,
+                    player.team_id,
+                    player.name,
+                    player.canonical_name,
+                    player.position,
+                    player.nickname,
+                    player.base_rating,
+                    player.nationality,
+                    player.date_of_birth,
+                    player.shirt_number,
+                    player.source_url,
+                    player.retrieved_at,
+                    json.dumps(player.metadata, allow_nan=False),
+                ),
+            )
+            row = conn.execute(
+                """
+                SELECT id, source_name, external_id, team_id, name, canonical_name, position,
+                       nickname, base_rating, nationality, date_of_birth, shirt_number,
+                       source_url, retrieved_at, metadata_json
+                FROM players WHERE id = ?
+                """,
+                (player.id,),
+            ).fetchone()
+        return row_to_player(row)
+
+    def update_player_profile(
+        self, player_id: str, updates: dict[str, Any]
+    ) -> PlayerRecord | None:
+        with open_connection(self.db_path) as conn:
+            existing = conn.execute(
+                """
+                SELECT id, source_name, external_id, team_id, name, canonical_name, position,
+                       nickname, base_rating, nationality, date_of_birth, shirt_number,
+                       source_url, retrieved_at, metadata_json
+                FROM players WHERE id = ?
+                """,
+                (player_id,),
+            ).fetchone()
+            if existing is None:
+                return None
+            if any(k in self._EDITABLE_PLAYER_COLS for k in updates):
+                cur = row_to_player(existing)
+                merged_name = updates["name"] if "name" in updates else cur.name
+                merged_canon = (
+                    updates["canonical_name"]
+                    if "canonical_name" in updates
+                    else cur.canonical_name
+                )
+                merged_pos = updates["position"] if "position" in updates else cur.position
+                merged_nick = updates["nickname"] if "nickname" in updates else cur.nickname
+                merged_rating = (
+                    updates["base_rating"] if "base_rating" in updates else cur.base_rating
+                )
+                merged_nat = (
+                    updates["nationality"] if "nationality" in updates else cur.nationality
+                )
+                merged_shirt = (
+                    updates["shirt_number"] if "shirt_number" in updates else cur.shirt_number
+                )
+                merged_team = updates["team_id"] if "team_id" in updates else cur.team_id
+                merged_ret = (
+                    updates["retrieved_at"] if "retrieved_at" in updates else cur.retrieved_at
+                )
+                conn.execute(
+                    """
+                    UPDATE players
+                    SET name = ?,
+                        canonical_name = ?,
+                        position = ?,
+                        nickname = ?,
+                        base_rating = ?,
+                        nationality = ?,
+                        shirt_number = ?,
+                        team_id = ?,
+                        retrieved_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        merged_name,
+                        merged_canon,
+                        merged_pos,
+                        merged_nick,
+                        merged_rating,
+                        merged_nat,
+                        merged_shirt,
+                        merged_team,
+                        merged_ret,
+                        player_id,
+                    ),
+                )
+            row = conn.execute(
+                """
+                SELECT id, source_name, external_id, team_id, name, canonical_name, position,
+                       nickname, base_rating, nationality, date_of_birth, shirt_number,
+                       source_url, retrieved_at, metadata_json
+                FROM players WHERE id = ?
+                """,
+                (player_id,),
+            ).fetchone()
+        return row_to_player(row) if row is not None else None
+
+    def delete_manual_player(
+        self, player_id: str
+    ) -> Literal["deleted", "not_found", "protected"]:
+        with open_connection(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT source_name FROM players WHERE id = ?",
+                (player_id,),
+            ).fetchone()
+            if row is None:
+                return "not_found"
+            if str(row["source_name"]) != "manual_local":
+                return "protected"
+            conn.execute("DELETE FROM players WHERE id = ?", (player_id,))
+            return "deleted"
+
+    def create_player_match_stat(
+        self, stat: PlayerMatchStatRecord
+    ) -> PlayerMatchStatRecord:
+        with open_connection(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO player_match_stats (
+                    id, player_id, match_id, match_date, opponent_name, competition,
+                    position_played, minutes_played, goals, assists, shots,
+                    fouls_committed, yellow_cards, red_cards, match_rating,
+                    notes, source_name, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    stat.id, stat.player_id, stat.match_id, stat.match_date,
+                    stat.opponent_name, stat.competition, stat.position_played,
+                    stat.minutes_played, stat.goals, stat.assists, stat.shots,
+                    stat.fouls_committed, stat.yellow_cards, stat.red_cards,
+                    stat.match_rating, stat.notes, stat.source_name,
+                    stat.created_at, stat.updated_at,
+                ),
+            )
+            row = conn.execute(
+                """
+                SELECT id, player_id, match_id, match_date, opponent_name, competition,
+                       position_played, minutes_played, goals, assists, shots,
+                       fouls_committed, yellow_cards, red_cards, match_rating,
+                       notes, source_name, created_at, updated_at
+                FROM player_match_stats WHERE id = ?
+                """,
+                (stat.id,),
+            ).fetchone()
+        return row_to_player_match_stat(row)
+
+    def list_player_match_stats(
+        self, player_id: str, *, limit: int = 100, offset: int = 0
+    ) -> list[PlayerMatchStatRecord]:
+        with open_connection(self.db_path, readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT id, player_id, match_id, match_date, opponent_name, competition,
+                       position_played, minutes_played, goals, assists, shots,
+                       fouls_committed, yellow_cards, red_cards, match_rating,
+                       notes, source_name, created_at, updated_at
+                FROM player_match_stats
+                WHERE player_id = ?
+                ORDER BY match_date DESC, id ASC
+                LIMIT ? OFFSET ?
+                """,
+                (player_id, limit, offset),
+            ).fetchall()
+        return [row_to_player_match_stat(r) for r in rows]
+
+    def delete_player_match_stat(self, player_id: str, stat_id: str) -> bool:
+        with open_connection(self.db_path) as conn:
+            cur = conn.execute(
+                "DELETE FROM player_match_stats WHERE id = ? AND player_id = ?",
+                (stat_id, player_id),
+            )
+            return cur.rowcount == 1
 
     def list_player_stats(
         self,

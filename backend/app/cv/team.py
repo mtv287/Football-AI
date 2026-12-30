@@ -124,6 +124,103 @@ class JerseyTeamClassifier:
         self.last_medians: dict[int, tuple[float, float, float]] = {}
         self.used_pitch_gate: bool = False
         self.pitch_gated_tracks: int = 0
+        self._anchor_centers: tuple[np.ndarray, np.ndarray] | None = None
+
+    def track_median(self, track_id: int) -> tuple[float, float, float] | None:
+        samples = self._pitch_samples.get(track_id) or self._samples.get(track_id)
+        if not samples:
+            return None
+        arr = np.median(np.array(samples, dtype=np.float32), axis=0)
+        return (round(float(arr[0]), 2), round(float(arr[1]), 2), round(float(arr[2]), 2))
+
+    def seed_track_medians(
+        self, medians: dict[int, tuple[float, float, float]], *, is_pitch_play: bool = False
+    ) -> None:
+        for tid, lab in medians.items():
+            if len(lab) != 3 or not all(math.isfinite(float(v)) for v in lab):
+                continue
+            val = (float(lab[0]), float(lab[1]), float(lab[2]))
+            bucket = self._samples.setdefault(tid, [])
+            if not bucket:
+                bucket.append(val)
+            if is_pitch_play:
+                pbucket = self._pitch_samples.setdefault(tid, [])
+                if not pbucket:
+                    pbucket.append(val)
+
+    def estimate_current_centers(self) -> tuple[tuple[np.ndarray, np.ndarray], float] | None:
+        pitch_medians = self._compute_medians(self._pitch_samples)
+        all_medians = self._compute_medians(self._samples)
+        fit_medians = (
+            pitch_medians
+            if len(pitch_medians) >= PITCH_GATE_FALLBACK_MIN_TRACKS
+            else all_medians
+        )
+        if len(fit_medians) < 4:
+            return None
+        features = np.stack([_weighted(fit_medians[tid]) for tid in sorted(fit_medians)])
+        labels, centers = _kmeans_two(features)
+        counts = [int((labels == 0).sum()), int((labels == 1).sum())]
+        if len(features) >= 4 and min(counts) == 1:
+            keep_mask = labels != (0 if counts[0] == 1 else 1)
+            if int(keep_mask.sum()) >= 2:
+                _, centers = _kmeans_two(features[keep_mask])
+        separation = float(np.linalg.norm(centers[0] - centers[1]))
+        if not math.isfinite(separation) or separation < MIN_CLUSTER_SEPARATION:
+            return None
+        c0_raw, c1_raw = centers[0].copy(), centers[1].copy()
+        if self._anchor_centers is not None:
+            p0, p1 = self._anchor_centers
+            same = float(np.linalg.norm(c0_raw - p0) + np.linalg.norm(c1_raw - p1))
+            swap = float(np.linalg.norm(c1_raw - p0) + np.linalg.norm(c0_raw - p1))
+            return ((c0_raw, c1_raw) if same <= swap else (c1_raw, c0_raw), separation)
+        first, second = _canonical_order(centers)
+        return ((centers[first].copy(), centers[second].copy()), separation)
+
+    def export_checkpoint(self) -> dict[str, object]:
+        centers_info = (
+            (self.last_centers, self.last_separation)
+            if self.last_centers is not None
+            else self.estimate_current_centers()
+        )
+        if centers_info is None:
+            if self._anchor_centers is None:
+                return {}
+            c0, c1 = self._anchor_centers
+            return {
+                "team_centers": [
+                    [round(float(v), 3) for v in c0],
+                    [round(float(v), 3) for v in c1],
+                ],
+                "team_separation": round(float(self.last_separation), 3),
+            }
+        (c0, c1), sep = centers_info
+        self._anchor_centers = (c0.copy(), c1.copy())
+        return {
+            "team_centers": [
+                [round(float(v), 3) for v in c0],
+                [round(float(v), 3) for v in c1],
+            ],
+            "team_separation": round(float(sep), 3),
+        }
+
+    def load_checkpoint(self, data: dict[str, object]) -> None:
+        raw_centers = data.get("team_centers")
+        if (
+            isinstance(raw_centers, (list, tuple))
+            and len(raw_centers) == 2
+            and all(isinstance(c, (list, tuple)) and len(c) == 3 for c in raw_centers)
+        ):
+            try:
+                c0 = np.array([float(v) for v in raw_centers[0]], dtype=np.float32)
+                c1 = np.array([float(v) for v in raw_centers[1]], dtype=np.float32)
+            except (TypeError, ValueError):
+                return
+            if bool(np.all(np.isfinite(c0))) and bool(np.all(np.isfinite(c1))):
+                self._anchor_centers = (c0, c1)
+                raw_sep = data.get("team_separation")
+                if isinstance(raw_sep, (int, float)) and math.isfinite(float(raw_sep)):
+                    self.last_separation = float(raw_sep)
 
     def add_sample(
         self,
@@ -207,9 +304,16 @@ class JerseyTeamClassifier:
                 tid: TeamAssignment("unknown", 0.0, lab) for tid, lab in merged_medians.items()
             }
 
-        first_idx, second_idx = _canonical_order(centers)
-        c0 = centers[first_idx].copy()
-        c1 = centers[second_idx].copy()
+        if self._anchor_centers is not None:
+            p0, p1 = self._anchor_centers
+            raw0, raw1 = centers[0].copy(), centers[1].copy()
+            same_cost = float(np.linalg.norm(raw0 - p0) + np.linalg.norm(raw1 - p1))
+            swap_cost = float(np.linalg.norm(raw1 - p0) + np.linalg.norm(raw0 - p1))
+            c0, c1 = (raw0, raw1) if same_cost <= swap_cost else (raw1, raw0)
+        else:
+            first_idx, second_idx = _canonical_order(centers)
+            c0 = centers[first_idx].copy()
+            c1 = centers[second_idx].copy()
         self.last_centers = (c0, c1)
         self.last_separation = separation
         outlier_dist = max(35.0, 1.8 * separation)

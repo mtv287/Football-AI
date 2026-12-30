@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,31 @@ class PlayerRecord:
     source_url: str
     retrieved_at: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    nickname: str | None = None
+    base_rating: float | None = None
+
+
+@dataclass(frozen=True)
+class PlayerMatchStatRecord:
+    id: str
+    player_id: str
+    match_id: str | None
+    match_date: str
+    opponent_name: str
+    competition: str | None
+    position_played: str | None
+    minutes_played: int | None
+    goals: int
+    assists: int
+    shots: int | None
+    fouls_committed: int
+    yellow_cards: int
+    red_cards: int
+    match_rating: float | None
+    notes: str | None
+    source_name: str
+    created_at: str
+    updated_at: str
 
 
 @dataclass(frozen=True)
@@ -367,6 +392,20 @@ class FootballDataRepository(Protocol):
         query: str | None = None,
     ) -> int: ...
     def get_player(self, player_id: str) -> PlayerRecord | None: ...
+    def create_player(self, player: PlayerRecord) -> PlayerRecord: ...
+    def update_player_profile(
+        self, player_id: str, updates: dict[str, Any]
+    ) -> PlayerRecord | None: ...
+    def delete_manual_player(
+        self, player_id: str
+    ) -> Literal["deleted", "not_found", "protected"]: ...
+    def create_player_match_stat(
+        self, stat: PlayerMatchStatRecord
+    ) -> PlayerMatchStatRecord: ...
+    def list_player_match_stats(
+        self, player_id: str, *, limit: int = 100, offset: int = 0
+    ) -> list[PlayerMatchStatRecord]: ...
+    def delete_player_match_stat(self, player_id: str, stat_id: str) -> bool: ...
     def list_player_stats(
         self,
         player_id: str,

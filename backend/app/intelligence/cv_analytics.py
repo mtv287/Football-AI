@@ -21,6 +21,7 @@ from app.cv.possession import (
     compute_pitch_ball_coverage,
     estimate_possession_and_passes,
 )
+from app.cv.shot_segmentation import expand_skipped_ranges
 from app.cv.shots_xg import LiveShotXgEstimator
 from app.storage.football_models import MatchWithTeams
 from app.storage.intelligence_models import VideoMatchLinkRecord
@@ -533,13 +534,34 @@ def compute_cv_tactical_summary(
     cut_spike_count, cut_spike_frames = _detect_cut_spike_frames(
         ordered_frames, observed_counts, player_tracks
     )
+    raw_seg = resolved_job.provenance.get("shot_segmentation")
+    seg_summary: dict[str, Any] | None = None
+    effective_excluded_frames = set(cut_spike_frames)
+    if isinstance(raw_seg, dict):
+        fallback_active = bool(raw_seg.get("fallback_active", True))
+        if not fallback_active:
+            effective_excluded_frames |= expand_skipped_ranges(
+                raw_seg.get("skipped_frame_ranges")
+            )
+        seg_summary = {
+            "total_frames": int(raw_seg.get("total_frames", 0) or 0),
+            "wide_pitch_frames": int(raw_seg.get("wide_pitch_frames", 0) or 0),
+            "skipped_frames": int(raw_seg.get("skipped_frames", 0) or 0),
+            "wide_pitch_ratio": float(raw_seg.get("wide_pitch_ratio", 0.0) or 0.0),
+            "shot_cuts": int(raw_seg.get("shot_cuts", 0) or 0),
+            "breakdown": (
+                dict(raw_seg["breakdown"]) if isinstance(raw_seg.get("breakdown"), dict) else {}
+            ),
+            "fallback_active": fallback_active,
+            "source": "estimated",
+        }
     ball_cov = compute_pitch_ball_coverage(
         [
             (fidx, players_by_frame.get(fidx, 0), fidx in ball_frames)
             for fidx in ordered_frames
         ],
         total_frames=frames_processed,
-        cut_spike_frames=cut_spike_frames,
+        cut_spike_frames=effective_excluded_frames,
     )
     effective_ball_ratio = ball_cov.effective_ball_ratio
 
@@ -660,6 +682,7 @@ def compute_cv_tactical_summary(
         "possession_estimate": possession_est,
         "pass_estimate": pass_est,
         "shots_xg": shots_xg,
+        **({"shot_segmentation": seg_summary} if seg_summary is not None else {}),
     }
     quality = _build_quality(
         frames_processed=frames_processed,

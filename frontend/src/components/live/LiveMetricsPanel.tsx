@@ -129,6 +129,7 @@ export function LiveMetricsPanel({
   const ball = estimated.ball_analytics;
   const possEst = estimated.possession_estimate;
   const passEst = estimated.pass_estimate;
+  const shotSeg = estimated.shot_segmentation;
   const resolvedTeam0 = team0Label?.trim() || estimated.team_spatial.team_0.mapped_team_name?.trim() || null;
   const resolvedTeam1 = team1Label?.trim() || estimated.team_spatial.team_1.mapped_team_name?.trim() || null;
   const team0Name = resolveTeamLabel("team_0", resolvedTeam0);
@@ -438,6 +439,21 @@ export function LiveMetricsPanel({
                   ) : (
                     <p className="mt-1 text-[11px] text-amber-300">{passEst.reason}</p>
                   )}
+                </div>
+              ) : null}
+              {shotSeg ? (
+                <div className="tpr-inset p-3.5">
+                  <span className="tpr-kicker block">{t.cvUpgrades.widePitchFilterTitle}</span>
+                  <p className="mt-1 font-mono text-[11.5px] text-slate-100 tabular-nums">
+                    {t.cvUpgrades.widePitchFramesLabel}: {shotSeg.wide_pitch_frames}/
+                    {shotSeg.total_frames} ({Math.round(shotSeg.wide_pitch_ratio * 100)}%) ·{" "}
+                    {t.cvUpgrades.shotCutsLabel}: {shotSeg.shot_cuts}
+                  </p>
+                  {shotSeg.fallback_active ? (
+                    <p className="mt-0.5 text-[10.5px] text-amber-300/90">
+                      {t.cvUpgrades.shotFallbackNote}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
             </div>

@@ -1,21 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Activity, Clock, Edit3, RotateCcw, Target } from "lucide-react";
+import { Activity, AlertTriangle, Clock, Edit3, RotateCcw, Target } from "lucide-react";
 import { updateLiveScoreboard } from "@/lib/api";
 import { resolveTeamLabel } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type {
   LivePoissonProbabilities,
   LiveScoreboardState,
+  ProbabilityTimelinePoint,
   ShotsXgSnapshot,
 } from "@/lib/types";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { SectionHelp } from "@/components/ui/SectionHelp";
+import { WinProbabilityTimeline } from "./WinProbabilityTimeline";
 
 interface LiveScoreboardCardProps {
   scoreboard?: LiveScoreboardState | null;
   liveProbabilities?: LivePoissonProbabilities | null;
+  probabilityTimeline?: ProbabilityTimelinePoint[];
   shotsXg?: ShotsXgSnapshot | null;
   team0Label?: string | null;
   team1Label?: string | null;
@@ -25,6 +28,7 @@ interface LiveScoreboardCardProps {
 export function LiveScoreboardCard({
   scoreboard,
   liveProbabilities,
+  probabilityTimeline = [],
   shotsXg,
   team0Label = null,
   team1Label = null,
@@ -65,7 +69,7 @@ export function LiveScoreboardCard({
         home_score: Math.max(0, Math.min(15, Number(homeScore) || 0)),
         away_score: Math.max(0, Math.min(15, Number(awayScore) || 0)),
         minute: Math.max(0, Math.min(duration, Number(minute) || 0)),
-        match_duration_min: scoreboard?.match_duration_min ?? duration,
+        match_duration_min: duration,
         manual_lock: true,
       });
       setEditing(false);
@@ -101,6 +105,41 @@ export function LiveScoreboardCard({
   const probs = liveProbabilities;
   const hLabel = scoreboard?.home_team || "HOME";
   const aLabel = scoreboard?.away_team || "AWAY";
+  const homeFouls = scoreboard?.home_fouls ?? 0;
+  const awayFouls = scoreboard?.away_fouls ?? 0;
+  const powerPlay = scoreboard?.power_play ?? "none";
+  const redCard = scoreboard?.red_card_disadvantage ?? "none";
+
+  const applyRulesUpdate = async (patch: {
+    home_fouls?: number;
+    away_fouls?: number;
+    power_play?: "none" | "home" | "away";
+    red_card_disadvantage?: "none" | "home" | "away";
+  }) => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await updateLiveScoreboard({
+        home_team: scoreboard?.home_team ?? null,
+        away_team: scoreboard?.away_team ?? null,
+        home_score: scoreboard?.home_score ?? 0,
+        away_score: scoreboard?.away_score ?? 0,
+        minute: scoreboard?.minute ?? 0,
+        match_duration_min: scoreboard?.match_duration_min ?? duration,
+        period: scoreboard?.period ?? null,
+        manual_lock: scoreboard?.manual_lock ?? true,
+        home_fouls: patch.home_fouls ?? homeFouls,
+        away_fouls: patch.away_fouls ?? awayFouls,
+        power_play: patch.power_play ?? powerPlay,
+        red_card_disadvantage: patch.red_card_disadvantage ?? redCard,
+      });
+      await onUpdated?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Failed to update rules state.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <section className="tpr-panel space-y-4 p-5">
@@ -159,6 +198,192 @@ export function LiveScoreboardCard({
           {scoreboard?.manual_lock ? <span>· lock</span> : null}
           {!scoreboard?.ocr_available ? <span>· OCR n/a</span> : null}
         </div>
+      </div>
+
+      {/* Futsal Rules Quick Controls (Accumulated Fouls, Power-Play, Red Card) */}
+      <div className="rounded-lg border border-[#232b36] bg-[#0d1015] p-3.5 text-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="tpr-kicker">{t.live.futsalRulesTitle}</span>
+          {probs?.rules_adjusted ? (
+            <span
+              data-testid="rules-adjusted-pill"
+              className="inline-flex items-center gap-1 rounded-full border border-[#f5b942]/35 bg-[#f5b942]/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#f5b942]"
+            >
+              {t.live.rulesAdjustmentNotice} (×{(probs.lambda_multiplier_home ?? 1).toFixed(2)} / ×
+              {(probs.lambda_multiplier_away ?? 1).toFixed(2)})
+            </span>
+          ) : null}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Home Fouls */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-1 text-[10.5px] text-[#9ca8b8]">
+              <span>
+                {hLabel} {t.live.accumulatedFouls}
+              </span>
+              {homeFouls >= 6 ? (
+                <span className="inline-flex items-center gap-0.5 font-semibold text-rose-300">
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  {t.live.tenMeterActive}
+                </span>
+              ) : homeFouls >= 5 ? (
+                <span className="inline-flex items-center gap-0.5 font-semibold text-[#f5b942]">
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  {t.live.foulWarning5th}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={`Decrease ${hLabel} fouls`}
+                disabled={saving || homeFouls <= 0}
+                onClick={() => void applyRulesUpdate({ home_fouls: Math.max(0, homeFouls - 1) })}
+                className="h-7 w-7 cursor-pointer rounded border border-[#232b36] bg-[#101318] font-mono text-xs text-slate-200 hover:bg-[#161b22] disabled:opacity-40"
+              >
+                -
+              </button>
+              <span
+                data-testid="home-fouls-count"
+                className={`flex-1 rounded border py-1 text-center font-mono text-xs font-semibold tabular-nums ${
+                  homeFouls >= 6
+                    ? "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                    : homeFouls >= 5
+                      ? "border-[#f5b942]/40 bg-[#f5b942]/10 text-[#f5b942]"
+                      : "border-[#232b36] bg-[#101318] text-slate-100"
+                }`}
+              >
+                {homeFouls}
+              </span>
+              <button
+                type="button"
+                aria-label={`Increase ${hLabel} fouls`}
+                disabled={saving || homeFouls >= 15}
+                onClick={() => void applyRulesUpdate({ home_fouls: Math.min(15, homeFouls + 1) })}
+                className="h-7 w-7 cursor-pointer rounded border border-[#232b36] bg-[#101318] font-mono text-xs text-slate-200 hover:bg-[#161b22] disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          {/* Away Fouls */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-1 text-[10.5px] text-[#9ca8b8]">
+              <span>
+                {aLabel} {t.live.accumulatedFouls}
+              </span>
+              {awayFouls >= 6 ? (
+                <span className="inline-flex items-center gap-0.5 font-semibold text-rose-300">
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  {t.live.tenMeterActive}
+                </span>
+              ) : awayFouls >= 5 ? (
+                <span className="inline-flex items-center gap-0.5 font-semibold text-[#f5b942]">
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  {t.live.foulWarning5th}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={`Decrease ${aLabel} fouls`}
+                disabled={saving || awayFouls <= 0}
+                onClick={() => void applyRulesUpdate({ away_fouls: Math.max(0, awayFouls - 1) })}
+                className="h-7 w-7 cursor-pointer rounded border border-[#232b36] bg-[#101318] font-mono text-xs text-slate-200 hover:bg-[#161b22] disabled:opacity-40"
+              >
+                -
+              </button>
+              <span
+                data-testid="away-fouls-count"
+                className={`flex-1 rounded border py-1 text-center font-mono text-xs font-semibold tabular-nums ${
+                  awayFouls >= 6
+                    ? "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                    : awayFouls >= 5
+                      ? "border-[#f5b942]/40 bg-[#f5b942]/10 text-[#f5b942]"
+                      : "border-[#232b36] bg-[#101318] text-slate-100"
+                }`}
+              >
+                {awayFouls}
+              </span>
+              <button
+                type="button"
+                aria-label={`Increase ${aLabel} fouls`}
+                disabled={saving || awayFouls >= 15}
+                onClick={() => void applyRulesUpdate({ away_fouls: Math.min(15, awayFouls + 1) })}
+                className="h-7 w-7 cursor-pointer rounded border border-[#232b36] bg-[#101318] font-mono text-xs text-slate-200 hover:bg-[#161b22] disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          {/* Power-Play */}
+          <div className="space-y-1">
+            <span className="block text-[10.5px] text-[#9ca8b8]">{t.live.powerPlayLabel}</span>
+            <div className="grid grid-cols-3 gap-1">
+              {(["none", "home", "away"] as const).map((side) => {
+                const active = powerPlay === side;
+                const label = side === "none" ? t.live.powerPlayOff : side === "home" ? hLabel : aLabel;
+                return (
+                  <button
+                    key={side}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={saving}
+                    onClick={() => void applyRulesUpdate({ power_play: side })}
+                    className={`h-7 cursor-pointer truncate rounded border px-1 font-mono text-[10.5px] font-medium transition-colors ${
+                      active
+                        ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                        : "border-[#232b36] bg-[#101318] text-[#9ca8b8] hover:text-slate-100"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Red Card Disadvantage */}
+          <div className="space-y-1">
+            <span className="block text-[10.5px] text-[#9ca8b8]">{t.live.redCardLabel}</span>
+            <div className="grid grid-cols-3 gap-1">
+              {(["none", "home", "away"] as const).map((side) => {
+                const active = redCard === side;
+                const label = side === "none" ? t.live.redCardOff : side === "home" ? hLabel : aLabel;
+                return (
+                  <button
+                    key={side}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={saving}
+                    onClick={() => void applyRulesUpdate({ red_card_disadvantage: side })}
+                    className={`h-7 cursor-pointer truncate rounded border px-1 font-mono text-[10.5px] font-medium transition-colors ${
+                      active
+                        ? "border-rose-500/50 bg-rose-500/20 text-rose-200"
+                        : "border-[#232b36] bg-[#101318] text-[#9ca8b8] hover:text-slate-100"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {probs?.rules_adjustments && probs.rules_adjustments.length > 0 ? (
+          <ul className="space-y-0.5 border-t border-[#1e2e40] pt-2 text-[10.5px] text-[#9ca8b8]">
+            {probs.rules_adjustments.map((adj, idx) => (
+              <li key={`${adj.rule}-${idx}`}>
+                • <span className="font-mono text-[#f5b942]">estimated</span>: {adj.reason}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
 
       {editing ? (
@@ -277,6 +502,12 @@ export function LiveScoreboardCard({
               </p>
             </div>
           </div>
+          <WinProbabilityTimeline
+            points={probabilityTimeline}
+            matchDurationMin={scoreboard?.match_duration_min ?? probs.match_duration_min}
+            homeLabel={hLabel}
+            awayLabel={aLabel}
+          />
         </div>
       ) : null}
 

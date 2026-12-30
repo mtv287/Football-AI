@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -52,6 +52,8 @@ class JobRecord:
     created_at: str
     started_at: str | None
     finished_at: str | None
+    last_frame_idx: int = -1
+    checkpoint: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -129,6 +131,14 @@ class AnalysisRepository(Protocol):
     def update_job_progress(
         self, job_id: str, *, progress: float, stage: str, frames_processed: int
     ) -> None: ...
+    def mark_job_paused(
+        self,
+        job_id: str,
+        *,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> bool: ...
+    def requeue_paused_job(self, job_id: str) -> bool: ...
     def finish_job(
         self,
         job_id: str,
@@ -140,6 +150,7 @@ class AnalysisRepository(Protocol):
         error_message: str | None = None,
     ) -> bool: ...
     def mark_stale_jobs_failed(self, finished_at: str) -> int: ...
+    def recover_stale_jobs(self, finished_at: str) -> tuple[int, int]: ...
     def persist_chunk(
         self,
         job_id: str,
@@ -149,6 +160,8 @@ class AnalysisRepository(Protocol):
         progress: float | None = None,
         stage: str | None = None,
         frames_processed: int | None = None,
+        last_frame_idx: int | None = None,
+        checkpoint: dict[str, Any] | None = None,
     ) -> None: ...
     def insert_detection_chunk(self, detections: Sequence[DetectionRecord]) -> None: ...
     def count_detections(
@@ -188,13 +201,18 @@ def _row_to_video(row: sqlite3.Row) -> VideoRecord:
 
 
 def _row_to_job(row: sqlite3.Row) -> JobRecord:
+    raw_ckpt = row["checkpoint_json"] if "checkpoint_json" in row.keys() else "{}"
+    parsed_ckpt = json.loads(raw_ckpt) if raw_ckpt else {}
     return JobRecord(
         id=row["id"], video_id=row["video_id"], status=row["status"], progress=row["progress"],
         stage=row["stage"], frames_total=row["frames_total"],
-        frames_processed=row["frames_processed"], config=json.loads(row["config_json"]),
+        frames_processed=row["frames_processed"],
+        config=json.loads(row["config_json"]),
         provenance=json.loads(row["provenance_json"]), error_code=row["error_code"],
         error_message=row["error_message"], unload_ollama=bool(row["unload_ollama"]),
         created_at=row["created_at"], started_at=row["started_at"], finished_at=row["finished_at"],
+        last_frame_idx=int(row["last_frame_idx"]) if "last_frame_idx" in row.keys() else -1,
+        checkpoint=parsed_ckpt if isinstance(parsed_ckpt, dict) else {},
     )
 
 
@@ -378,7 +396,7 @@ class SQLiteAnalysisRepository:
         with open_connection(self.db_path, readonly=True) as conn:
             row = conn.execute(
                 "SELECT 1 FROM analysis_jobs "
-                "WHERE video_id = ? AND status IN ('queued', 'running') LIMIT 1",
+                "WHERE video_id = ? AND status IN ('queued', 'running', 'paused') LIMIT 1",
                 (video_id,),
             ).fetchone()
         return row is not None
@@ -419,13 +437,14 @@ class SQLiteAnalysisRepository:
                 """
                 INSERT INTO analysis_jobs (
                     id, video_id, status, progress, stage, frames_total, frames_processed,
-                    config_json, provenance_json, error_code, error_message, unload_ollama,
-                    created_at, started_at, finished_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    last_frame_idx, checkpoint_json, config_json, provenance_json, error_code,
+                    error_message, unload_ollama, created_at, started_at, finished_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job.id, job.video_id, job.status, job.progress, job.stage,
-                    job.frames_total, job.frames_processed, json.dumps(job.config),
+                    job.frames_total, job.frames_processed, job.last_frame_idx,
+                    json.dumps(job.checkpoint, allow_nan=False), json.dumps(job.config),
                     json.dumps(job.provenance), job.error_code, job.error_message,
                     int(job.unload_ollama), job.created_at, job.started_at, job.finished_at,
                 ),
@@ -436,8 +455,8 @@ class SQLiteAnalysisRepository:
             row = conn.execute(
                 """
                 SELECT id, video_id, status, progress, stage, frames_total, frames_processed,
-                       config_json, provenance_json, error_code, error_message, unload_ollama,
-                       created_at, started_at, finished_at
+                       last_frame_idx, checkpoint_json, config_json, provenance_json, error_code,
+                       error_message, unload_ollama, created_at, started_at, finished_at
                 FROM analysis_jobs WHERE id = ?
                 """,
                 (job_id,),
@@ -450,8 +469,9 @@ class SQLiteAnalysisRepository:
                 rows = conn.execute(
                     """
                     SELECT id, video_id, status, progress, stage, frames_total, frames_processed,
-                           config_json, provenance_json, error_code, error_message, unload_ollama,
-                           created_at, started_at, finished_at
+                           last_frame_idx, checkpoint_json, config_json, provenance_json,
+                           error_code, error_message, unload_ollama, created_at, started_at,
+                           finished_at
                     FROM analysis_jobs WHERE video_id = ?
                     ORDER BY created_at DESC LIMIT ?
                     """,
@@ -461,8 +481,9 @@ class SQLiteAnalysisRepository:
                 rows = conn.execute(
                     """
                     SELECT id, video_id, status, progress, stage, frames_total, frames_processed,
-                           config_json, provenance_json, error_code, error_message, unload_ollama,
-                           created_at, started_at, finished_at
+                           last_frame_idx, checkpoint_json, config_json, provenance_json,
+                           error_code, error_message, unload_ollama, created_at, started_at,
+                           finished_at
                     FROM analysis_jobs ORDER BY created_at DESC LIMIT ?
                     """,
                     (limit,),
@@ -474,10 +495,54 @@ class SQLiteAnalysisRepository:
             cur = conn.execute(
                 """
                 UPDATE analysis_jobs
-                SET status = 'running', stage = 'starting', started_at = ?, frames_total = ?
+                SET status = 'running',
+                    stage = CASE WHEN frames_processed > 0 THEN 'resuming' ELSE 'starting' END,
+                    started_at = COALESCE(started_at, ?),
+                    frames_total = ?,
+                    error_code = NULL,
+                    error_message = NULL,
+                    finished_at = NULL
                 WHERE id = ? AND status = 'queued'
                 """,
                 (started_at, frames_total, job_id),
+            )
+            return cur.rowcount == 1
+
+    def mark_job_paused(
+        self,
+        job_id: str,
+        *,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> bool:
+        with open_connection(self.db_path) as conn:
+            cur = conn.execute(
+                """
+                UPDATE analysis_jobs
+                SET status = 'paused',
+                    stage = 'paused',
+                    error_code = ?,
+                    error_message = ?,
+                    finished_at = NULL
+                WHERE id = ? AND status IN ('queued', 'running')
+                """,
+                (error_code, error_message, job_id),
+            )
+            return cur.rowcount == 1
+
+    def requeue_paused_job(self, job_id: str) -> bool:
+        with open_connection(self.db_path) as conn:
+            cur = conn.execute(
+                """
+                UPDATE analysis_jobs
+                SET status = 'queued',
+                    stage = 'queued',
+                    error_code = NULL,
+                    error_message = NULL,
+                    finished_at = NULL
+                WHERE id = ? AND status = 'paused'
+                """,
+                (job_id,),
             )
             return cur.rowcount == 1
 
@@ -507,30 +572,41 @@ class SQLiteAnalysisRepository:
     ) -> bool:
         """Atomically transition a non-terminal job to a terminal state (never overwrites done)."""
         progress = 1.0 if status == "succeeded" else None
+        prov_json = json.dumps(provenance) if provenance is not None else None
+        params = (
+            status, status, progress, finished_at, prov_json, error_code, error_message, job_id
+        )
         with open_connection(self.db_path) as conn:
-            cur = conn.execute(
-                """
-                UPDATE analysis_jobs
-                SET status = ?,
-                    stage = ?,
-                    progress = COALESCE(?, progress),
-                    finished_at = ?,
-                    provenance_json = COALESCE(?, provenance_json),
-                    error_code = ?,
-                    error_message = ?
-                WHERE id = ? AND status IN ('queued', 'running')
-                """,
-                (
-                    status,
-                    status,
-                    progress,
-                    finished_at,
-                    json.dumps(provenance) if provenance is not None else None,
-                    error_code,
-                    error_message,
-                    job_id,
-                ),
-            )
+            if status == "cancelled":
+                cur = conn.execute(
+                    """
+                    UPDATE analysis_jobs
+                    SET status = ?,
+                        stage = ?,
+                        progress = COALESCE(?, progress),
+                        finished_at = ?,
+                        provenance_json = COALESCE(?, provenance_json),
+                        error_code = ?,
+                        error_message = ?
+                    WHERE id = ? AND status IN ('queued', 'running', 'paused')
+                    """,
+                    params,
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE analysis_jobs
+                    SET status = ?,
+                        stage = ?,
+                        progress = COALESCE(?, progress),
+                        finished_at = ?,
+                        provenance_json = COALESCE(?, provenance_json),
+                        error_code = ?,
+                        error_message = ?
+                    WHERE id = ? AND status IN ('queued', 'running')
+                    """,
+                    params,
+                )
             return cur.rowcount == 1
 
     def mark_stale_jobs_failed(self, finished_at: str) -> int:
@@ -549,6 +625,34 @@ class SQLiteAnalysisRepository:
             )
             return int(cur.rowcount)
 
+    def recover_stale_jobs(self, finished_at: str) -> tuple[int, int]:
+        """Recover interrupted jobs: pause running jobs with checkpoint, fail the rest."""
+        with open_connection(self.db_path) as conn:
+            paused_cur = conn.execute(
+                """
+                UPDATE analysis_jobs
+                SET status = 'paused',
+                    stage = 'paused',
+                    error_code = 'interrupted_resumable',
+                    error_message = 'Job was interrupted; saved progress can be resumed',
+                    finished_at = NULL
+                WHERE status = 'running' AND frames_processed > 0 AND last_frame_idx >= 0
+                """
+            )
+            failed_cur = conn.execute(
+                """
+                UPDATE analysis_jobs
+                SET status = 'failed',
+                    stage = 'failed',
+                    error_code = 'server_restarted',
+                    error_message = 'Job was interrupted by a server restart',
+                    finished_at = ?
+                WHERE status IN ('queued', 'running')
+                """,
+                (finished_at,),
+            )
+            return (int(paused_cur.rowcount), int(failed_cur.rowcount))
+
     def persist_chunk(
         self,
         job_id: str,
@@ -558,20 +662,33 @@ class SQLiteAnalysisRepository:
         progress: float | None = None,
         stage: str | None = None,
         frames_processed: int | None = None,
+        last_frame_idx: int | None = None,
+        checkpoint: dict[str, Any] | None = None,
     ) -> None:
-        """Atomically upsert tracks, insert detections, and update progress in one transaction."""
+        """Atomically upsert tracks, insert detections, and update progress/checkpoint."""
         with open_connection(self.db_path) as conn:
             _upsert_tracks_on(conn, tracks)
             _insert_detections_on(conn, detections)
-            if progress is not None and stage is not None and frames_processed is not None:
-                clamped = max(0.0, min(1.0, progress))
+            if (
+                (progress is not None and stage is not None and frames_processed is not None)
+                or last_frame_idx is not None
+                or checkpoint is not None
+            ):
+                clamped = max(0.0, min(1.0, progress)) if progress is not None else None
+                ckpt_json = (
+                    json.dumps(checkpoint, allow_nan=False) if checkpoint is not None else None
+                )
                 conn.execute(
                     """
                     UPDATE analysis_jobs
-                    SET progress = ?, stage = ?, frames_processed = ?
+                    SET progress = COALESCE(?, progress),
+                        stage = COALESCE(?, stage),
+                        frames_processed = COALESCE(?, frames_processed),
+                        last_frame_idx = COALESCE(?, last_frame_idx),
+                        checkpoint_json = COALESCE(?, checkpoint_json)
                     WHERE id = ? AND status = 'running'
                     """,
-                    (clamped, stage, frames_processed, job_id),
+                    (clamped, stage, frames_processed, last_frame_idx, ckpt_json, job_id),
                 )
 
     def insert_detection_chunk(self, detections: Sequence[DetectionRecord]) -> None:

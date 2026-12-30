@@ -137,3 +137,28 @@
 - [x] **Fix accidental modal dismissal when drag-selecting input text (`CreateJobModal.tsx` & `LineupOcrModal.tsx`):** Tracked `mousedown` target on modal backdrops so dismissal occurs only when both `mousedown` and `click` hit the backdrop directly.
 - [x] **Pitch-only team clustering gate (`team.py`, `pipeline.py`, `live/analytics.py`, `live/worker.py`):** Restricted KMeans jersey-color centroid fitting/refits to active wide-angle pitch-play frames (`players_in_frame >= 10`, strided HSV pitch-green fraction `>= 0.25`, non-cut-spike), with small-clip fallback for synthetic/futsal videos.
 - [x] **Higher sampled-frame cap + optional `[start_s, end_s]` range on batch CV jobs (`config.py`, `sampler.py`, `videos.py`, `CreateJobModal.tsx`):** Raised `cv_max_sampled_frames` default to `60,000` (max `200,000`) and `cv_job_timeout_s` to `7200.0`, and added optional Start/End time inputs with `Full` / `1st Half` / `2nd Half` presets for long matches.
+
+## Backlog (v2.5.7+ — Resumable CV Jobs — Merged into v3.0 — Completed)
+- [x] **Pause / Resume & crash-safe checkpoint recovery for batch CV jobs (`/videos`, `/videos/job`):** Leverage SQLite WAL's atomic chunk commits (`persist_chunk`) to add a **`paused`** job state (`last_frame_idx` + lightweight checkpoint JSON for team centroids), `POST /api/v1/jobs/{id}/pause` and `POST /api/v1/jobs/{id}/resume` endpoints, **Pause / Resume** UI buttons, and startup recovery that marks interrupted `running` jobs with saved progress (`frames_processed > 0`) as **`paused`** instead of `failed` so users never lose progress on an accidental close/crash.
+- [x] **Extend smooth sliding indicator (`~200ms` pure CSS, `prefers-reduced-motion`) to 3 more controls:**
+  - `SystemSubTabs.tsx` (`Health | Runtimes | Diagnostics`) — sliding gold underline bar.
+  - `ChatScopeSidebar.tsx` (`Grounded RAG | General Qwen3` response mode) — sliding active background pill.
+  - `LiveControlPanel.tsx` (`File Replay | Screen | Local Camera | RTSP / HLS` source selector) — sliding gold active pill.
+
+## Roadmap (v3.0 → v3.2+ — Vietnamese Futsal / Phủi 5-Layer Blueprint)
+### Wave 1 — `v3.0` (High-Impact, Low-VRAM, Completed)
+- [x] **Futsal Rules State in Probability Engine:** Extend `live_poisson.py` and `LiveScoreboardCard.tsx` with accumulated fouls (`0–5+`, warning at 5th foul / 10m penalty), `power-play` toggle, and red-card disadvantage (both manual controls and OCR-assisted where readable), feeding bounded, transparently disclosed `estimated` / `computed` lambda adjustments.
+- [x] **`Win Probability Timeline` Chart:** Track minute-by-minute Win/Draw/Loss (%) history and render a lightweight SVG timeline chart with annotated event markers explaining probability jumps (e.g., 5th foul, goal, power-play, red card).
+- [x] **Shot Segmentation (Wide-Pitch Filter):** Upgrade `cut_spike` detection into a full shot-segmentation filter that excludes crowd close-ups, replays, half-time, and graphics overlays (combining histogram diff + pitch-color fraction + player count), keeping wide-pitch play frames cleanly.
+- [x] **Futsal Player Profiles (`players` / `player_match_stats`):** Add futsal-friendly fields (`position` supporting `GK / Fixo / Ala / Pivot`, `nickname` for future commentary matching, `base_rating` for on-pitch strength, and manual match-entry UI for grassroots teams with no API).
+
+### Wave 2 — `v3.1` (Multimodal Vietnamese Audio)
+- [ ] **Audio Energy Momentum + `Time Sync` (0 VRAM):** Extract audio envelope/energy via CPU (`ffmpeg` + `numpy`/`scipy`) to detect commentator excitement peaks, applying a configurable `0.5–2.0s` backward time offset to align with on-pitch moments (shot/near-goal momentum).
+- [ ] **Optional Vietnamese `faster-whisper` (`[audio]` extra, CPU INT8):** Transcribe Vietnamese commentary with timestamps and a futsal/phủi slang lexicon (*xỉa mũi, nã đại bác, găm góc, power-play, lỗi thứ 5…*), exposed as an **Optional** runtime entry in `/runtimes` (never contending with YOLO/Ollama VRAM).
+
+### Wave 3 — `v3.2+` (Data-Gated Advanced CV & ML)
+- [ ] **Dynamic Homography:** Automatic pitch-line keypoint detection updating the 2D projection matrix continuously as the broadcast camera pans.
+- [ ] **Jersey-Number OCR + Tracklet Voting:** Multi-frame OCR voting over clearest player crops to bind `track_id` to real squad players.
+- [ ] **Field Tilt & On-Pitch `Plus/Minus` xG:** Requires reliable 4-class futsal YOLO weights + calibrated homography.
+- [ ] **Ensemble ML + Calibration (`XGBoost` / Logistic Regression, `Brier Score`, `Log Loss`):** Gated on collecting at least ~20–50 ground-truth labeled Vietnamese futsal matches.
+- [ ] **ONNX / TensorRT Export:** Final inference-speed pass once measured bottlenecks justify model export.

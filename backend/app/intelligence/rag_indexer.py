@@ -312,8 +312,12 @@ class KnowledgeIndexer:
                 break
             for p in players:
                 parts = [f"Player {p.name}"]
+                if p.nickname:
+                    parts.append(f'nickname "{p.nickname}"')
                 if p.position:
                     parts.append(f"position {p.position}")
+                if p.base_rating is not None:
+                    parts.append(f"base_rating {p.base_rating:.1f}")
                 if p.nationality:
                     parts.append(f"nationality {p.nationality}")
                 if p.shirt_number is not None:

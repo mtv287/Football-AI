@@ -69,7 +69,7 @@ def _make_settings(tmp_path: Path, token: str | None = "secret-desktop-tok-123")
 def test_schema_v4_to_v5_migration_is_idempotent(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy_v4.db"
     init_db(db_path)
-    assert get_schema_version(db_path) == SCHEMA_VERSION == 5
+    assert get_schema_version(db_path) == SCHEMA_VERSION == 6
 
     # Simulate pre-v5 user_version and verify migration re-runs safely.
     conn = sqlite3.connect(str(db_path))
@@ -78,7 +78,7 @@ def test_schema_v4_to_v5_migration_is_idempotent(tmp_path: Path) -> None:
     conn.close()
 
     init_db(db_path)
-    assert get_schema_version(db_path) == 5
+    assert get_schema_version(db_path) == SCHEMA_VERSION
     with open_connection(db_path, readonly=True) as ro:
         cols = {str(r[1]) for r in ro.execute("PRAGMA table_info(videos)").fetchall()}
         assert "storage_mode" in cols

@@ -25,6 +25,10 @@ class WorkerExecutionError(Exception):
     """Raised when the CV worker subprocess exits abnormally or times out."""
 
 
+class JobStateConflictError(Exception):
+    """Raised when pause/resume is requested on a job in an invalid state."""
+
+
 class UnloadableLLM(Protocol):
     async def unload(self) -> bool: ...
 
@@ -42,6 +46,20 @@ class SubprocessCVRunner:
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self._procs: dict[str, asyncio.subprocess.Process] = {}
+
+    async def request_pause(self, job_id: str) -> bool:
+        """Send cooperative pause signal over stdin to an active CV worker subprocess."""
+        proc = self._procs.get(job_id)
+        if proc is None or proc.returncode is not None or proc.stdin is None:
+            return False
+        try:
+            proc.stdin.write(b"pause\n")
+            await asyncio.wait_for(proc.stdin.drain(), timeout=0.5)
+            proc.stdin.close()
+            return True
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            return False
 
     async def run(self, job_id: str, *, timeout_s: float) -> None:
         uuid.UUID(job_id)  # validate strict UUID before passing to subprocess
@@ -63,12 +81,15 @@ class SubprocessCVRunner:
             str(self._settings.cv_max_sampled_frames),
             "--log-level",
             self._settings.log_level,
+            "--watch-stdin",
         ]
         proc = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
+        self._procs[job_id] = proc
         try:
             _, stderr = await asyncio.wait_for(self._read_capped(proc), timeout=timeout_s)
         except TimeoutError as exc:
@@ -77,6 +98,8 @@ class SubprocessCVRunner:
         except asyncio.CancelledError:
             await self._terminate(proc)
             raise
+        finally:
+            self._procs.pop(job_id, None)
 
         if proc.returncode != 0:
             lines = stderr.decode("utf-8", errors="replace").strip().splitlines()
@@ -136,7 +159,31 @@ class JobManager:
         self._settings = settings
         self._on_job_complete = on_job_complete
         self._tasks: set[asyncio.Task[None]] = set()
+        self._job_tasks: dict[str, asyncio.Task[None]] = {}
+        self._job_locks: dict[str, asyncio.Lock] = {}
+        self._pausing_jobs: set[str] = set()
         self._inflight = 0
+
+    def _job_lock(self, job_id: str) -> asyncio.Lock:
+        lock = self._job_locks.get(job_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._job_locks[job_id] = lock
+        return lock
+
+    def _spawn_task(self, job_id: str, *, unload_ollama: bool) -> asyncio.Task[None]:
+        task = asyncio.create_task(self._execute(job_id, unload_ollama=unload_ollama))
+        self._tasks.add(task)
+        self._job_tasks[job_id] = task
+
+        def _cleanup(done: asyncio.Task[None]) -> None:
+            self._tasks.discard(done)
+            if self._job_tasks.get(job_id) is done:
+                self._job_tasks.pop(job_id, None)
+            self._inflight = max(0, self._inflight - 1)
+
+        task.add_done_callback(_cleanup)
+        return task
 
     async def submit(
         self, video: VideoRecord, config: JobConfig, *, unload_ollama: bool
@@ -179,10 +226,79 @@ class JobManager:
             self._inflight -= 1
             raise
 
-        task = asyncio.create_task(self._execute(job.id, unload_ollama=unload_ollama))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._spawn_task(job.id, unload_ollama=unload_ollama)
         return job
+
+    async def pause(self, job_id: str) -> JobRecord:
+        """Cooperatively pause a queued or running CV job preserving its latest checkpoint."""
+        async with self._job_lock(job_id):
+            job = await asyncio.to_thread(self._repo.get_job, job_id)
+            if job is None:
+                raise KeyError(job_id)
+            if job.status not in ("queued", "running"):
+                raise JobStateConflictError(f"Cannot pause job while status is '{job.status}'")
+
+            self._pausing_jobs.add(job_id)
+            try:
+                task = self._job_tasks.get(job_id)
+                if task is None:
+                    await asyncio.to_thread(self._repo.mark_job_paused, job_id)
+                elif job.status == "queued":
+                    if not task.done():
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                    await asyncio.to_thread(self._repo.mark_job_paused, job_id)
+                else:
+                    req_pause = getattr(self._runner, "request_pause", None)
+                    sent = await req_pause(job_id) if callable(req_pause) else False
+                    if sent:
+                        try:
+                            await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+                        except TimeoutError:
+                            task.cancel()
+                            await asyncio.gather(task, return_exceptions=True)
+                    else:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                    # Only mark paused if the worker did not already persist a terminal/paused state
+                    after = await asyncio.to_thread(self._repo.get_job, job_id)
+                    if after is not None and after.status in ("queued", "running"):
+                        await asyncio.to_thread(self._repo.mark_job_paused, job_id)
+            finally:
+                self._pausing_jobs.discard(job_id)
+
+            updated = await asyncio.to_thread(self._repo.get_job, job_id)
+            if updated is None:
+                raise KeyError(job_id)
+            return updated
+
+    async def resume(self, job_id: str) -> JobRecord:
+        """Re-queue a paused CV job from its saved checkpoint."""
+        async with self._job_lock(job_id):
+            job = await asyncio.to_thread(self._repo.get_job, job_id)
+            if job is None:
+                raise KeyError(job_id)
+            if job.status != "paused":
+                raise JobStateConflictError(f"Cannot resume job while status is '{job.status}'")
+
+            capacity = self._gpu_limiter.max_concurrent + self._gpu_limiter.max_waiting
+            if self._inflight >= capacity:
+                raise QueueFullError("gpu job queue is full")
+
+            self._inflight += 1
+            try:
+                requeued = await asyncio.to_thread(self._repo.requeue_paused_job, job_id)
+                if not requeued:
+                    raise JobStateConflictError("Job is no longer in paused state")
+            except BaseException:
+                self._inflight = max(0, self._inflight - 1)
+                raise
+
+            self._spawn_task(job_id, unload_ollama=job.unload_ollama)
+            updated = await asyncio.to_thread(self._repo.get_job, job_id)
+            if updated is None:
+                raise KeyError(job_id)
+            return updated
 
     async def _unload_ollama_safely(self) -> None:
         """Briefly coordinate with ``llm_limiter`` so we do not evict an active chat request."""
@@ -198,29 +314,37 @@ class JobManager:
     async def _execute(self, job_id: str, *, unload_ollama: bool) -> None:
         try:
             async with self._gpu_limiter.slot():
+                if job_id in self._pausing_jobs:
+                    await asyncio.to_thread(self._repo.mark_job_paused, job_id)
+                    return
                 if unload_ollama:
                     await self._unload_ollama_safely()
                 await self._runner.run(job_id, timeout_s=self._settings.cv_job_timeout_s)
-            # Refresh CV RAG doc outside the GPU slot so indexing never delays queued GPU jobs.
+            # Refresh CV RAG doc outside the GPU slot only when the job actually succeeded.
             if self._on_job_complete is not None:
-                try:
-                    await self._on_job_complete(job_id)
-                except Exception as idx_exc:
-                    logger.warning(
-                        "Post-CV RAG refresh skipped for %s (%s): %s",
-                        job_id,
-                        type(idx_exc).__name__,
-                        _clean_log_line(str(idx_exc)),
-                    )
+                current = await asyncio.to_thread(self._repo.get_job, job_id)
+                if current is not None and current.status == "succeeded":
+                    try:
+                        await self._on_job_complete(job_id)
+                    except Exception as idx_exc:
+                        logger.warning(
+                            "Post-CV RAG refresh skipped for %s (%s): %s",
+                            job_id,
+                            type(idx_exc).__name__,
+                            _clean_log_line(str(idx_exc)),
+                        )
         except asyncio.CancelledError:
-            await asyncio.to_thread(
-                self._repo.finish_job,
-                job_id,
-                status="cancelled",
-                finished_at=_now_iso(),
-                error_code="cancelled",
-                error_message="Job cancelled during shutdown",
-            )
+            if job_id in self._pausing_jobs:
+                await asyncio.to_thread(self._repo.mark_job_paused, job_id)
+            else:
+                await asyncio.to_thread(
+                    self._repo.finish_job,
+                    job_id,
+                    status="cancelled",
+                    finished_at=_now_iso(),
+                    error_code="cancelled",
+                    error_message="Job cancelled during shutdown",
+                )
             raise
         except Exception as exc:
             logger.warning("CV job %s failed in manager: %s", job_id, _clean_log_line(str(exc)))
@@ -232,8 +356,6 @@ class JobManager:
                 error_code="worker_error",
                 error_message="Computer vision worker failed",
             )
-        finally:
-            self._inflight -= 1
 
     async def wait_all(self) -> None:
         """Await all currently scheduled jobs (primarily for tests)."""

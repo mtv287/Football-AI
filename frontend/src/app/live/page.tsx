@@ -123,6 +123,7 @@ export default function LiveStudioPage() {
       <LiveScoreboardCard
         scoreboard={status?.scoreboard}
         liveProbabilities={status?.live_probabilities}
+        probabilityTimeline={status?.probability_timeline ?? []}
         shotsXg={status?.telemetry?.shots_xg}
         team0Label={team0Label}
         team1Label={team1Label}

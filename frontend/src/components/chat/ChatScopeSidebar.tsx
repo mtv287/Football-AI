@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef, useState } from "react";
 import { Bot, Filter, ShieldCheck } from "lucide-react";
 import { formatScore, formatShortDate } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -39,7 +40,50 @@ export function ChatScopeSidebar({
   sending,
   onSelectPrompt,
 }: ChatScopeSidebarProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const modeGroupRef = useRef<HTMLDivElement | null>(null);
+  const groundedBtnRef = useRef<HTMLButtonElement | null>(null);
+  const generalBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [modePill, setModePill] = useState<{
+    left: number;
+    width: number;
+    ready: boolean;
+    animate: boolean;
+  }>({ left: 0, width: 0, ready: false, animate: false });
+
+  useLayoutEffect(() => {
+    const container = modeGroupRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const el = grounded ? groundedBtnRef.current : generalBtnRef.current;
+      if (!el || el.offsetWidth <= 0) {
+        setModePill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+        return;
+      }
+      const nextLeft = el.offsetLeft;
+      const nextWidth = el.offsetWidth;
+      setModePill((prev) => {
+        if (prev.ready && prev.left === nextLeft && prev.width === nextWidth) {
+          return prev;
+        }
+        return {
+          left: nextLeft,
+          width: nextWidth,
+          ready: true,
+          animate: prev.ready,
+        };
+      });
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    const activeEl = grounded ? groundedBtnRef.current : generalBtnRef.current;
+    if (activeEl) observer.observe(activeEl);
+    return () => observer.disconnect();
+  }, [grounded, locale]);
 
   return (
     <aside className="tpr-panel space-y-5 p-5 xl:col-span-4 xl:self-start">
@@ -51,13 +95,33 @@ export function ChatScopeSidebar({
           </DetailsDrawer>
         </div>
 
-        <div className="grid grid-cols-2 gap-1 rounded-md border border-[#232b36] bg-[#0d1015] p-0.5 text-xs">
+        <div
+          ref={modeGroupRef}
+          className="relative grid grid-cols-2 gap-1 rounded-md border border-[#232b36] bg-[#0d1015] p-0.5 text-xs"
+        >
+          {modePill.ready ? (
+            <span
+              aria-hidden="true"
+              data-testid="chat-mode-indicator"
+              className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0 rounded-[5px] bg-[#1d242e] ${
+                modePill.animate
+                  ? "transition-[transform,width] duration-200 ease-out motion-reduce:transition-none"
+                  : ""
+              }`}
+              style={{
+                transform: `translateX(${modePill.left}px)`,
+                width: `${modePill.width}px`,
+              }}
+            />
+          ) : null}
           <button
+            ref={groundedBtnRef}
             type="button"
+            aria-pressed={grounded}
             onClick={() => onChangeGrounded(true)}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] py-1.5 font-medium transition-colors duration-150 ${
+            className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[5px] py-1.5 font-medium transition-colors duration-150 motion-reduce:transition-none ${
               grounded
-                ? "bg-[#1d242e] text-slate-100"
+                ? `${modePill.ready ? "" : "bg-[#1d242e]"} text-slate-100`
                 : "text-[#788496] hover:text-slate-200"
             }`}
           >
@@ -65,11 +129,13 @@ export function ChatScopeSidebar({
             {t.chat.groundedRag}
           </button>
           <button
+            ref={generalBtnRef}
             type="button"
+            aria-pressed={!grounded}
             onClick={() => onChangeGrounded(false)}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] py-1.5 font-medium transition-colors duration-150 ${
+            className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[5px] py-1.5 font-medium transition-colors duration-150 motion-reduce:transition-none ${
               !grounded
-                ? "bg-[#1d242e] text-slate-100"
+                ? `${modePill.ready ? "" : "bg-[#1d242e]"} text-slate-100`
                 : "text-[#788496] hover:text-slate-200"
             }`}
           >

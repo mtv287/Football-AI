@@ -16,7 +16,12 @@ from typing import Any, Literal
 
 from app.config import Settings
 from app.cv.jobs import UnloadableLLM
-from app.intelligence.live_poisson import LivePoissonInput, compute_live_poisson
+from app.football.normalize import opt_str
+from app.intelligence.live_poisson import (
+    FutsalRulesState,
+    LivePoissonInput,
+    compute_live_poisson,
+)
 from app.intelligence.probabilities import (
     POISSON_PRIOR_AWAY,
     POISSON_PRIOR_HOME,
@@ -52,6 +57,7 @@ from app.storage.repository import AnalysisRepository
 logger = logging.getLogger(__name__)
 MAX_STDERR_BYTES = 32 * 1024
 HISTORY_MAX_POINTS = 60
+PROBABILITY_TIMELINE_MAX_POINTS = 240
 SSE_QUEUE_MAXSIZE = 2
 
 
@@ -385,6 +391,10 @@ class LiveSessionManager:
         self._prior_lambda_away: float = POISSON_PRIOR_AWAY
         self._prior_mode: str = "neutral_prior"
         self._live_probabilities: dict[str, Any] | None = None
+        self._probability_timeline: deque[dict[str, Any]] = deque(
+            maxlen=PROBABILITY_TIMELINE_MAX_POINTS
+        )
+        self._prev_timeline_state: dict[str, Any] | None = None
         self._linked_match: dict[str, str] | None = None
         self._team_labels: dict[str, str | None] = {"team_0": None, "team_1": None}
         self._replay_state: dict[str, Any] | None = None
@@ -395,10 +405,124 @@ class LiveSessionManager:
         self._stop_requested = False
         self._sse_queues: set[asyncio.Queue[dict[str, Any] | None]] = set()
 
-    def _recompute_live_probabilities(self) -> None:
+    def _detect_timeline_event(
+        self,
+        *,
+        event_note: str | None = None,
+    ) -> dict[str, str] | None:
+        sb = self._scoreboard
+        prev = self._prev_timeline_state
+        if prev is None:
+            return None
+        if event_note:
+            clean_note = opt_str(event_note, max_len=60)
+            if clean_note:
+                return {"type": "manual_note", "team": "none", "label": clean_note}
+        if sb.home_score > prev["home_score"]:
+            return {"type": "goal", "team": "home", "label": f"Goal {sb.home_team or 'HOME'}"}
+        if sb.away_score > prev["away_score"]:
+            return {"type": "goal", "team": "away", "label": f"Goal {sb.away_team or 'AWAY'}"}
+        if sb.red_card_disadvantage != prev["red_card_disadvantage"]:
+            if sb.red_card_disadvantage != "none":
+                side = sb.red_card_disadvantage
+                lbl = sb.home_team if side == "home" else sb.away_team
+                return {
+                    "type": "red_card",
+                    "team": side,
+                    "label": f"Red card {lbl or side.upper()}",
+                }
+            return {"type": "red_card", "team": "none", "label": "Red card cleared"}
+        if sb.power_play != prev["power_play"]:
+            if sb.power_play != "none":
+                side = sb.power_play
+                lbl = sb.home_team if side == "home" else sb.away_team
+                return {
+                    "type": "power_play",
+                    "team": side,
+                    "label": f"Power-play {lbl or side.upper()}",
+                }
+            return {"type": "power_play", "team": "none", "label": "Power-play off"}
+        if sb.home_fouls >= 5 and prev["home_fouls"] < 5:
+            return {
+                "type": "foul_5",
+                "team": "home",
+                "label": f"5th foul {sb.home_team or 'HOME'}",
+            }
+        if sb.away_fouls >= 5 and prev["away_fouls"] < 5:
+            return {
+                "type": "foul_5",
+                "team": "away",
+                "label": f"5th foul {sb.away_team or 'AWAY'}",
+            }
+        if sb.home_fouls >= 6 and sb.home_fouls > prev["home_fouls"]:
+            return {
+                "type": "foul_5",
+                "team": "home",
+                "label": f"10m penalty risk {sb.home_team or 'HOME'} ({sb.home_fouls})",
+            }
+        if sb.away_fouls >= 6 and sb.away_fouls > prev["away_fouls"]:
+            return {
+                "type": "foul_5",
+                "team": "away",
+                "label": f"10m penalty risk {sb.away_team or 'AWAY'} ({sb.away_fouls})",
+            }
+        return None
+
+    def _record_probability_point(
+        self, res_dict: dict[str, Any], *, event_note: str | None = None, force: bool = False
+    ) -> None:
+        sb = self._scoreboard
+        event = self._detect_timeline_event(event_note=event_note)
+        prev_point = self._probability_timeline[-1] if self._probability_timeline else None
+        minute = round(float(res_dict["minute"]), 1)
+        hw = float(res_dict["home_win_pct"])
+        dr = float(res_dict["draw_pct"])
+        aw = float(res_dict["away_win_pct"])
+
+        should_append = force or prev_point is None or event is not None
+        if not should_append and prev_point is not None:
+            dt = abs(minute - float(prev_point["minute"]))
+            dp = abs(hw - float(prev_point["home_win_pct"]))
+            if dt >= 0.5 or dp >= 0.5:
+                should_append = True
+
+        if should_append:
+            home_delta = round(hw - float(prev_point["home_win_pct"]), 1) if prev_point else 0.0
+            point: dict[str, Any] = {
+                "minute": minute,
+                "home_score": int(res_dict["home_score"]),
+                "away_score": int(res_dict["away_score"]),
+                "home_win_pct": hw,
+                "draw_pct": dr,
+                "away_win_pct": aw,
+                "home_win_delta": home_delta,
+                "source": str(res_dict["source"]),
+                "event": event,
+                "captured_at": _now_iso(),
+            }
+            self._probability_timeline.append(point)
+
+        self._prev_timeline_state = {
+            "home_score": sb.home_score,
+            "away_score": sb.away_score,
+            "home_fouls": sb.home_fouls,
+            "away_fouls": sb.away_fouls,
+            "power_play": sb.power_play,
+            "red_card_disadvantage": sb.red_card_disadvantage,
+        }
+
+    def _recompute_live_probabilities(
+        self, *, record_timeline: bool = True, event_note: str | None = None, force: bool = False
+    ) -> None:
         # Unsupervised jersey clusters (team_0/team_1) are NOT guaranteed to match home/away
         # scoreboard sides without an explicit team_side mapping, so do not feed unmapped CV xG
         # into the live Dixon-Coles home/away tempo nudge.
+        rules = FutsalRulesState(
+            home_fouls=self._scoreboard.home_fouls,
+            away_fouls=self._scoreboard.away_fouls,
+            power_play=self._scoreboard.power_play,
+            red_card_disadvantage=self._scoreboard.red_card_disadvantage,
+        )
         res = compute_live_poisson(
             LivePoissonInput(
                 home_score=self._scoreboard.home_score,
@@ -415,9 +539,13 @@ class LiveSessionManager:
                 state_source=self._scoreboard.state_source,
                 live_xg_home=None,
                 live_xg_away=None,
+                rules_state=rules,
             )
         )
-        self._live_probabilities = res.to_dict()
+        res_dict = res.to_dict()
+        self._live_probabilities = res_dict
+        if record_timeline:
+            self._record_probability_point(res_dict, event_note=event_note, force=force)
 
     def _load_match_priors(
         self, match_id: str | None
@@ -503,9 +631,17 @@ class LiveSessionManager:
         period: str | None = None,
         manual_lock: bool = True,
         reset_ocr: bool = False,
+        home_fouls: int | None = None,
+        away_fouls: int | None = None,
+        power_play: Literal["none", "home", "away"] | None = None,
+        red_card_disadvantage: Literal["none", "home", "away"] | None = None,
+        event_note: str | None = None,
     ) -> dict[str, Any]:
         if reset_ocr:
             self._scoreboard.reset(match_duration_min=match_duration_min)
+            self._probability_timeline.clear()
+            self._prev_timeline_state = None
+            self._recompute_live_probabilities(record_timeline=True, force=True)
         else:
             self._scoreboard.apply_manual(
                 home_team=home_team,
@@ -516,8 +652,14 @@ class LiveSessionManager:
                 match_duration_min=match_duration_min,
                 period=period,
                 manual_lock=manual_lock,
+                home_fouls=home_fouls,
+                away_fouls=away_fouls,
+                power_play=power_play,
+                red_card_disadvantage=red_card_disadvantage,
             )
-        self._recompute_live_probabilities()
+            self._recompute_live_probabilities(
+                record_timeline=True, event_note=event_note, force=bool(event_note)
+            )
         self._broadcast_status()
         return self.status_snapshot()
 
@@ -568,14 +710,18 @@ class LiveSessionManager:
             )
             self._team_labels = self._resolve_cluster_team_labels(config, hfull, afull)
             self._scoreboard.reset(match_duration_min=config.match_duration_min)
+            self._probability_timeline.clear()
+            self._prev_timeline_state = None
             if hshort and ashort:
                 self._scoreboard.home_team = hshort
                 self._scoreboard.away_team = ashort
-            self._recompute_live_probabilities()
+            self._recompute_live_probabilities(record_timeline=True, force=True)
         else:
             self._linked_match = None
             self._team_labels = {"team_0": None, "team_1": None}
             self._live_probabilities = None
+            self._probability_timeline.clear()
+            self._prev_timeline_state = None
 
     async def start(self, config: LiveConfig) -> dict[str, Any]:
         """Validate source outside lock, acquire single-GPU slot, and launch live worker."""
@@ -919,6 +1065,7 @@ class LiveSessionManager:
             "replay": dict(self._replay_state) if self._replay_state is not None else None,
             "scoreboard": self._scoreboard.to_dict(),
             "live_probabilities": self._live_probabilities,
+            "probability_timeline": list(self._probability_timeline),
             "linked_match": dict(self._linked_match) if self._linked_match is not None else None,
             "team_labels": dict(self._team_labels),
             "history": list(self._history),

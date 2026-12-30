@@ -77,6 +77,7 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
   const possEst = estimated.possession_estimate;
   const passEst = estimated.pass_estimate;
   const shotsXg = estimated.shots_xg;
+  const shotSeg = estimated.shot_segmentation;
   const team0Name = resolveTeamLabel("team_0", estimated.team_spatial.team_0.mapped_team_name);
   const team1Name = resolveTeamLabel("team_1", estimated.team_spatial.team_1.mapped_team_name);
 
@@ -218,7 +219,7 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
             </div>
           </div>
 
-          {possEst || passEst ? (
+          {possEst || passEst || shotsXg || shotSeg ? (
             <div className="grid gap-3.5 text-xs tabular-nums sm:grid-cols-2">
               {possEst ? (
                 <div className="tpr-inset p-4">
@@ -307,6 +308,28 @@ export function CVTacticalPanel({ summary }: CVTacticalPanelProps) {
                       {t.cvUpgrades.insufficientData} — {shotsXg.reason}
                     </p>
                   )}
+                </div>
+              ) : null}
+              {shotSeg ? (
+                <div
+                  data-testid="shot-segmentation-summary"
+                  className="tpr-inset p-4 sm:col-span-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="tpr-kicker">{t.cvUpgrades.widePitchFilterTitle}</span>
+                    <ProvenanceBadge tag="estimated" compact />
+                  </div>
+                  <p className="mt-2 font-mono text-xs text-slate-200 tabular-nums">
+                    {t.cvUpgrades.widePitchFramesLabel}: {shotSeg.wide_pitch_frames}/
+                    {shotSeg.total_frames} ({Math.round(shotSeg.wide_pitch_ratio * 100)}%) ·{" "}
+                    {t.cvUpgrades.skippedFramesLabel}: {shotSeg.skipped_frames} ·{" "}
+                    {t.cvUpgrades.shotCutsLabel}: {shotSeg.shot_cuts}
+                  </p>
+                  {shotSeg.fallback_active ? (
+                    <p className="mt-1 text-[11px] text-amber-300/90">
+                      {t.cvUpgrades.shotFallbackNote}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
             </div>

@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.cv.homography import validate_pitch_calibration
+from app.cv.jobs import JobStateConflictError
 from app.cv.models import HeatmapScope, JobConfig
 from app.cv.models_catalog import (
     SECURITY_NOTICE,
@@ -86,6 +87,7 @@ class JobResponse(BaseModel):
     stage: str
     frames_total: int
     frames_processed: int
+    last_frame_idx: int = -1
     config: dict[str, Any]
     provenance: dict[str, Any]
     error_code: str | None
@@ -228,7 +230,8 @@ def _require_desktop_link_token(request: Request) -> None:
 def _job_resp(j: JobRecord) -> JobResponse:
     return JobResponse(
         id=j.id, video_id=j.video_id, status=j.status, progress=j.progress, stage=j.stage,
-        frames_total=j.frames_total, frames_processed=j.frames_processed, config=j.config,
+        frames_total=j.frames_total, frames_processed=j.frames_processed,
+        last_frame_idx=j.last_frame_idx, config=j.config,
         provenance=j.provenance, error_code=j.error_code, error_message=j.error_message,
         unload_ollama=j.unload_ollama, created_at=j.created_at, started_at=j.started_at,
         finished_at=j.finished_at,
@@ -677,6 +680,61 @@ async def get_job(job_id: UUID, request: Request) -> JobResponse:
     job = await asyncio.to_thread(request.app.state.repo.get_job, str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
+    return _job_resp(job)
+
+
+@router.post("/jobs/{job_id}/pause", response_model=JobResponse)
+async def pause_analysis_job(job_id: UUID, request: Request) -> JobResponse:
+    """Pause a queued or running CV job cleanly, keeping its latest saved checkpoint."""
+    jid = str(job_id)
+    try:
+        job = await request.app.state.job_manager.pause(jid)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="job not found") from exc
+    except JobStateConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _job_resp(job)
+
+
+@router.post("/jobs/{job_id}/resume", response_model=JobResponse, status_code=202)
+async def resume_analysis_job(job_id: UUID, request: Request) -> JobResponse:
+    """Resume a paused CV job from its saved checkpoint without duplicating frames."""
+    jid = str(job_id)
+    repo = request.app.state.repo
+    s = request.app.state.settings
+    existing = await asyncio.to_thread(repo.get_job, jid)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if existing.status != "paused":
+        raise HTTPException(
+            status_code=409, detail=f"cannot resume job while status is '{existing.status}'"
+        )
+    video = await asyncio.to_thread(repo.get_video, existing.video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="video not found")
+    try:
+        await asyncio.to_thread(resolve_video_path, video, s.uploads_dir)
+    except LinkedVideoMissingError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Linked video file is missing on disk; relink or remove it.",
+        ) from exc
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="video artifact unavailable") from exc
+    model_name = existing.config.get("model_name")
+    if isinstance(model_name, str) and model_name:
+        try:
+            await asyncio.to_thread(validate_local_model_name, s.models_dir, model_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        job = await request.app.state.job_manager.resume(jid)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="job not found") from exc
+    except JobStateConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except QueueFullError as exc:
+        raise HTTPException(status_code=429, detail="GPU job queue is full, retry shortly") from exc
     return _job_resp(job)
 
 

@@ -9,12 +9,13 @@ import {
   Film,
   FolderOpen,
   Link2,
+  Pause,
   Play,
   RefreshCw,
   ScanText,
   Trash2,
 } from "lucide-react";
-import { deleteVideo, listJobs, listVideos } from "@/lib/api";
+import { deleteVideo, listJobs, listVideos, pauseJob, resumeJob } from "@/lib/api";
 import {
   formatBytes,
   formatDateTime,
@@ -42,6 +43,7 @@ export default function VideosLabPage() {
   const [ocrOpen, setOcrOpen] = useState(false);
   const [desktopMode, setDesktopMode] = useState(false);
   const [mediaBusy, setMediaBusy] = useState<string | null>(null);
+  const [jobBusyId, setJobBusyId] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -111,6 +113,32 @@ export default function VideosLabPage() {
   const handleJobCreated = () => {
     setSelectedVideo(null);
     void refresh(false);
+  };
+
+  const handlePauseJob = async (jobId: string) => {
+    setMediaError(null);
+    setJobBusyId(jobId);
+    try {
+      await pauseJob(jobId);
+      void refresh(false);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setJobBusyId(null);
+    }
+  };
+
+  const handleResumeJob = async (jobId: string) => {
+    setMediaError(null);
+    setJobBusyId(jobId);
+    try {
+      await resumeJob(jobId);
+      void refresh(false);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setJobBusyId(null);
+    }
   };
 
   const videoNamesById = useMemo(
@@ -389,17 +417,45 @@ export default function VideosLabPage() {
                         </p>
                       ) : null}
                     </div>
-                    <Link
-                      href={detailHref}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e]"
-                    >
-                      {t.videos.inspectJob} <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {job.status === "queued" || job.status === "running" ? (
+                        <button
+                          type="button"
+                          disabled={jobBusyId === job.id}
+                          onClick={() => void handlePauseJob(job.id)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#f5b942]/40 bg-[#f5b942]/12 px-3 py-1.5 text-xs font-semibold text-[#f5b942] transition-colors duration-150 hover:bg-[#f5b942]/20 disabled:opacity-50"
+                        >
+                          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                          {jobBusyId === job.id ? t.videos.pausingBtn : t.videos.pauseJobBtn}
+                        </button>
+                      ) : null}
+                      {job.status === "paused" ? (
+                        <button
+                          type="button"
+                          disabled={jobBusyId === job.id}
+                          onClick={() => void handleResumeJob(job.id)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#04130a] transition-colors duration-150 hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                          {jobBusyId === job.id ? t.videos.resumingBtn : t.videos.resumeJobBtn}
+                        </button>
+                      ) : null}
+                      <Link
+                        href={detailHref}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e]"
+                      >
+                        {t.videos.inspectJob} <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </div>
 
-                  {job.status === "running" || job.status === "queued" ? (
+                  {job.status === "running" || job.status === "queued" || job.status === "paused" ? (
                     <div className="mt-3 space-y-1">
-                      <ProgressBar value={pct} tone="emerald" label={`Job ${job.id} progress`} />
+                      <ProgressBar
+                        value={pct}
+                        tone={job.status === "paused" ? "amber" : "emerald"}
+                        label={`Job ${job.id} progress`}
+                      />
                       <p className="text-right font-mono text-[10.5px] text-[#9ca8b8] tabular-nums">
                         {formatPercent(job.progress, 0)}
                       </p>

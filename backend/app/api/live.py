@@ -147,6 +147,18 @@ class UpdateScoreboardRequest(BaseModel):
     period: str | None = Field(default=None, max_length=8)
     manual_lock: bool = True
     reset_ocr: bool = False
+    home_fouls: int | None = Field(default=None, ge=0, le=15)
+    away_fouls: int | None = Field(default=None, ge=0, le=15)
+    power_play: Literal["none", "home", "away"] | None = None
+    red_card_disadvantage: Literal["none", "home", "away"] | None = None
+    event_note: str | None = Field(default=None, max_length=80)
+
+    @field_validator("home_score", "away_score", "home_fouls", "away_fouls", mode="before")
+    @classmethod
+    def _reject_bool_score_fields(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("score/foul values must be integers, not booleans")
+        return value
 
 
 def _manager(request: Request) -> LiveSessionManager:
@@ -319,6 +331,11 @@ async def update_live_scoreboard(body: UpdateScoreboardRequest, request: Request
         period=body.period,
         manual_lock=body.manual_lock,
         reset_ocr=body.reset_ocr,
+        home_fouls=body.home_fouls,
+        away_fouls=body.away_fouls,
+        power_play=body.power_play,
+        red_card_disadvantage=body.red_card_disadvantage,
+        event_note=body.event_note,
     )
 
 

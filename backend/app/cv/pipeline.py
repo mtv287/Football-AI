@@ -25,11 +25,13 @@ from app.cv.models import HeatmapScope, JobConfig, ObjectClass, RawDetection
 from app.cv.officials import identify_coco_official_tracks
 from app.cv.protocols import FrameAnalyzer
 from app.cv.roi import is_detection_in_roi, validate_roi_polygon
-from app.cv.team import JerseyTeamClassifier, is_wide_pitch_play_frame
+from app.cv.shot_segmentation import ShotSegmenter
+from app.cv.team import JerseyTeamClassifier
 from app.storage.repository import (
     AnalysisRepository,
     DetectionRecord,
     HeatmapRecord,
+    JobRecord,
     TrackRecord,
     VideoRecord,
 )
@@ -43,6 +45,10 @@ DEFAULT_MAX_SAMPLED_FRAMES = 60_000
 TILED_BALL_SKIP_CONF = 0.35
 TILED_BALL_OVERLAP = 0.10
 ProgressCallback = Callable[[float, str, int], None]
+
+
+class JobPausedSignal(Exception):
+    """Raised cleanly after persisting checkpoint data when a job pause is requested."""
 
 
 def build_2x2_tile_boxes(
@@ -463,6 +469,52 @@ def _assign_and_persist_teams(
     return team_by_track, counts, assignments
 
 
+def _shift_track_id(det: RawDetection, shifts: dict[str, int]) -> RawDetection:
+    if det.track_id is None or det.object_class == "ball":
+        return det
+    offset = shifts.get(det.object_class, 0)
+    if offset == 0:
+        return det
+    return RawDetection(det.object_class, det.bbox, det.conf, det.track_id + offset)
+
+
+def _compute_resume_track_shifts(existing_tracks: Sequence[TrackRecord]) -> dict[str, int]:
+    """Shift resumed ByteTrack IDs above existing DB track IDs per class to avoid collisions."""
+    shifts: dict[str, int] = {}
+    for cls_name, base in _CLASS_TRACK_ID_OFFSETS.items():
+        if cls_name == "ball":
+            continue
+        cls_ids = [t.track_id for t in existing_tracks if t.object_class == cls_name]
+        if cls_ids:
+            # ByteTrack starts from 1..N plus _CLASS_TRACK_ID_OFFSETS[cls_name].
+            max_rel = max(0, max(cls_ids) - base)
+            shifts[cls_name] = max_rel + 100
+    return shifts
+
+
+def _reconstruct_points_from_repo(
+    repo: AnalysisRepository, job_id: str
+) -> tuple[dict[int | None, list[tuple[float, float]]], list[tuple[float, float]]]:
+    """Stream persisted detections for a resumed job to build complete heatmaps."""
+    player_pts: dict[int | None, list[tuple[float, float]]] = {}
+    ball_pts: list[tuple[float, float]] = []
+    offset = 0
+    page_size = 5000
+    while True:
+        chunk = repo.list_detections(job_id, limit=page_size, offset=offset)
+        if not chunk:
+            break
+        for rec in chunk:
+            if rec.object_class in ("player", "goalkeeper"):
+                player_pts.setdefault(rec.track_id, []).append((rec.foot_x_norm, rec.foot_y_norm))
+            elif rec.object_class == "ball":
+                ball_pts.append((rec.cx_norm, rec.cy_norm))
+        if len(chunk) < page_size:
+            break
+        offset += len(chunk)
+    return player_pts, ball_pts
+
+
 def run_analysis_pipeline(
     *,
     job_id: str,
@@ -474,8 +526,10 @@ def run_analysis_pipeline(
     analyzer: FrameAnalyzer,
     max_sampled_frames: int = DEFAULT_MAX_SAMPLED_FRAMES,
     on_progress: ProgressCallback | None = None,
+    should_pause: Callable[[], bool] | None = None,
+    resume_job: JobRecord | None = None,
 ) -> dict[str, Any]:
-    """Run full chunked CV analysis on ``video_path`` and persist results atomically."""
+    """Run full chunked CV analysis on ``video_path`` with optional resume & pause checkpointing."""
     started = time.perf_counter()
     est_total = max(
         1,
@@ -494,33 +548,127 @@ def run_analysis_pipeline(
     roi_poly = validate_roi_polygon(config.roi_polygon)
     ball_filter = BallTemporalFilter(sample_fps=config.sample_fps, roi_polygon=roi_poly)
     team_clf = JerseyTeamClassifier()
+    segmenter = ShotSegmenter()
     tracks: dict[int, _TrackAccumulator] = {}
     player_pts: dict[int | None, list[tuple[float, float]]] = {}
     ball_pts: list[tuple[float, float]] = []
 
+    resumed = False
+    resume_after_idx: int | None = None
+    track_shifts: dict[str, int] = {}
     frames_processed = 0
     player_det_count = 0
     ball_det_count = 0
     frames_with_ball = 0
     roi_filtered_out = 0
-    prev_outfield_count: int | None = None
     pitch_cluster_frames = 0
+    last_frame_idx = -1
+    last_timestamp_s = 0.0
+    resume_count = 0
+
+    if resume_job is not None and (
+        resume_job.frames_processed > 0 or resume_job.last_frame_idx >= 0
+    ):
+        resumed = True
+        ckpt = resume_job.checkpoint if isinstance(resume_job.checkpoint, dict) else {}
+        resume_after_idx = resume_job.last_frame_idx if resume_job.last_frame_idx >= 0 else None
+        last_frame_idx = resume_job.last_frame_idx
+        frames_processed = max(0, int(resume_job.frames_processed))
+        player_det_count = max(0, int(ckpt.get("player_detections", 0) or 0))
+        ball_det_count = max(0, int(ckpt.get("ball_detections", 0) or 0))
+        frames_with_ball = max(0, int(ckpt.get("frames_with_ball", 0) or 0))
+        roi_filtered_out = max(0, int(ckpt.get("roi_filtered_out", 0) or 0))
+        pitch_cluster_frames = max(0, int(ckpt.get("pitch_cluster_frames", 0) or 0))
+        last_timestamp_s = float(ckpt.get("last_timestamp_s", 0.0) or 0.0)
+        resume_count = max(0, int(ckpt.get("resume_count", 0) or 0)) + 1
+        team_clf.load_checkpoint(ckpt)
+        seg_state = ckpt.get("shot_segmentation_state")
+        if isinstance(seg_state, dict):
+            segmenter.load_state(seg_state)
+        existing_tracks = repo.list_tracks(job_id)
+        track_shifts = _compute_resume_track_shifts(existing_tracks)
+        seed_medians: dict[int, tuple[float, float, float]] = {}
+        for et in existing_tracks:
+            tracks[et.track_id] = _TrackAccumulator(
+                et.track_id, et.object_class, et.first_frame, et.last_frame, et.sample_count
+            )
+            if et.object_class == "player" and et.color_lab is not None:
+                seed_medians[et.track_id] = et.color_lab
+        if seed_medians:
+            team_clf.seed_track_medians(seed_medians, is_pitch_play=False)
+
+    remaining_max = (
+        max(0, max_sampled_frames - frames_processed) if resumed else max_sampled_frames
+    )
+
+    def _build_checkpoint() -> dict[str, Any]:
+        ckpt_data: dict[str, Any] = {
+            **team_clf.export_checkpoint(),
+            "player_detections": player_det_count,
+            "ball_detections": ball_det_count,
+            "frames_with_ball": frames_with_ball,
+            "roi_filtered_out": roi_filtered_out,
+            "pitch_cluster_frames": pitch_cluster_frames,
+            "last_timestamp_s": round(last_timestamp_s, 4),
+            "shot_segmentation_state": segmenter.export_state(),
+            "resume_count": resume_count,
+        }
+        return ckpt_data
+
+    def _flush_chunk(
+        chunk_tracks_ids: set[int],
+        chunk_records: list[DetectionRecord],
+        pct: float,
+    ) -> None:
+        chunk_tracks = [
+            TrackRecord(
+                job_id=job_id,
+                track_id=tracks[tid].track_id,
+                object_class=tracks[tid].object_class,
+                first_frame=tracks[tid].first_frame,
+                last_frame=tracks[tid].last_frame,
+                sample_count=tracks[tid].sample_count,
+                team_id=None,
+                team_confidence=None,
+                color_lab=(
+                    team_clf.track_median(tid)
+                    if tracks[tid].object_class == "player"
+                    else None
+                ),
+                label_source="estimated",
+            )
+            for tid in sorted(chunk_tracks_ids)
+        ]
+        repo.persist_chunk(
+            job_id,
+            tracks=chunk_tracks,
+            detections=chunk_records,
+            progress=pct,
+            stage="detecting_and_tracking",
+            frames_processed=frames_processed,
+            last_frame_idx=last_frame_idx if last_frame_idx >= 0 else None,
+            checkpoint=_build_checkpoint(),
+        )
 
     try:
         for chunk in iter_frame_chunks(
             video_path,
             sample_fps=config.sample_fps,
             chunk_size=config.chunk_frames,
-            max_frames=max_sampled_frames,
+            max_frames=remaining_max,
             start_s=config.start_s,
             end_s=config.end_s,
+            resume_after_frame_idx=resume_after_idx,
         ):
             chunk_records: list[DetectionRecord] = []
             touched_ids: set[int] = set()
+            pause_requested = False
 
             for frame in chunk.frames:
                 fh, fw = frame.image.shape[:2]
                 raw_dets = analyzer.analyze_frame(frame.image, frame_idx=frame.frame_idx)
+                if track_shifts:
+                    raw_dets = [_shift_track_id(d, track_shifts) for d in raw_dets]
 
                 if roi_poly is not None:
                     kept: list[RawDetection] = []
@@ -545,15 +693,13 @@ def run_analysis_pipeline(
                 )
                 frame_dets = [*non_ball_dets, *smooth_balls]
                 outfield_in_frame = sum(1 for d in frame_dets if d.object_class == "player")
-                is_cut_spike = prev_outfield_count is not None and abs(
-                    outfield_in_frame - prev_outfield_count
-                ) >= max(4, int(0.5 * prev_outfield_count))
-                prev_outfield_count = outfield_in_frame
-                pitch_play = is_wide_pitch_play_frame(
+                shot = segmenter.classify_frame(
                     frame.image,
+                    frame_idx=frame.frame_idx,
                     players_in_frame=outfield_in_frame,
-                    is_cut_spike=is_cut_spike,
+                    player_boxes=player_boxes,
                 )
+                pitch_play = shot.is_wide_pitch
                 if pitch_play:
                     pitch_cluster_frames += 1
                 frame_has_ball = False
@@ -565,9 +711,10 @@ def run_analysis_pipeline(
                     chunk_records.append(rec)
                     if det.object_class in ("player", "goalkeeper"):
                         player_det_count += 1
-                        player_pts.setdefault(det.track_id, []).append(
-                            (rec.foot_x_norm, rec.foot_y_norm)
-                        )
+                        if not resumed:
+                            player_pts.setdefault(det.track_id, []).append(
+                                (rec.foot_x_norm, rec.foot_y_norm)
+                            )
                         # Only outfield players enter KMeans k=2 team clustering.
                         if det.object_class == "player" and det.track_id is not None:
                             team_clf.add_sample(
@@ -579,7 +726,8 @@ def run_analysis_pipeline(
                     elif det.object_class == "ball":
                         ball_det_count += 1
                         frame_has_ball = True
-                        ball_pts.append((rec.cx_norm, rec.cy_norm))
+                        if not resumed:
+                            ball_pts.append((rec.cx_norm, rec.cy_norm))
 
                     if det.track_id is not None:
                         touched_ids.add(det.track_id)
@@ -595,38 +743,30 @@ def run_analysis_pipeline(
                 if frame_has_ball:
                     frames_with_ball += 1
                 frames_processed += 1
+                last_frame_idx = frame.frame_idx
+                last_timestamp_s = frame.timestamp_s
+
+                if should_pause is not None and should_pause():
+                    pause_requested = True
+                    break
 
             pct = min(0.85, (frames_processed / est_total) * 0.85)
-            chunk_tracks = [
-                TrackRecord(
-                    job_id=job_id,
-                    track_id=tracks[tid].track_id,
-                    object_class=tracks[tid].object_class,
-                    first_frame=tracks[tid].first_frame,
-                    last_frame=tracks[tid].last_frame,
-                    sample_count=tracks[tid].sample_count,
-                    team_id=None,
-                    team_confidence=None,
-                    color_lab=None,
-                    label_source="estimated",
-                )
-                for tid in sorted(touched_ids)
-            ]
-            repo.persist_chunk(
-                job_id,
-                tracks=chunk_tracks,
-                detections=chunk_records,
-                progress=pct,
-                stage="detecting_and_tracking",
-                frames_processed=frames_processed,
-            )
+            _flush_chunk(touched_ids, chunk_records, pct)
             if on_progress is not None:
                 on_progress(pct, "detecting_and_tracking", frames_processed)
+            if pause_requested:
+                raise JobPausedSignal(
+                    f"Job {job_id} paused at frame_idx={last_frame_idx} "
+                    f"({frames_processed} frames processed)"
+                )
     finally:
         analyzer.close()
 
     if frames_processed == 0:
         raise ValueError("video produced zero decodable frames")
+
+    if resumed:
+        player_pts, ball_pts = _reconstruct_points_from_repo(repo, job_id)
 
     if on_progress is not None:
         on_progress(0.90, "classifying_teams", frames_processed)
@@ -704,6 +844,9 @@ def run_analysis_pipeline(
         "team_method": "hsv_grass_mask_cielab_kmeans_k2",
         "team_clustering_pitch_gated": team_clf.used_pitch_gate,
         "team_clustering_pitch_frames": pitch_cluster_frames,
+        "shot_segmentation": segmenter.summary(include_ranges=True),
+        "resumed": resumed,
+        "resume_count": resume_count,
         "start_s": config.start_s,
         "end_s": config.end_s,
         "coordinate_space": "image_normalized",

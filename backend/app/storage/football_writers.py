@@ -18,6 +18,7 @@ from app.storage.football_models import (
     MatchRecord,
     MatchTeamStatRecord,
     MatchWithTeams,
+    PlayerMatchStatRecord,
     PlayerRecord,
     PlayerStatRecord,
     StandingRecord,
@@ -93,8 +94,8 @@ def prepare_bundle(bundle: SyncBundle) -> PreparedBundle:
         player_rows=[
             (
                 p.id, p.source_name, p.external_id, p.team_id, p.name, p.canonical_name,
-                p.position, p.nationality, p.date_of_birth, p.shirt_number,
-                p.source_url, p.retrieved_at, json.dumps(p.metadata),
+                p.position, p.nickname, p.base_rating, p.nationality, p.date_of_birth,
+                p.shirt_number, p.source_url, p.retrieved_at, json.dumps(p.metadata),
             )
             for p in players
         ],
@@ -209,6 +210,7 @@ def row_to_team(row: sqlite3.Row) -> TeamRecord:
 
 
 def row_to_player(row: sqlite3.Row) -> PlayerRecord:
+    keys = set(row.keys())
     return PlayerRecord(
         id=row["id"],
         source_name=row["source_name"],
@@ -217,12 +219,44 @@ def row_to_player(row: sqlite3.Row) -> PlayerRecord:
         name=row["name"],
         canonical_name=row["canonical_name"],
         position=row["position"],
+        nickname=row["nickname"] if "nickname" in keys else None,
+        base_rating=(
+            float(row["base_rating"])
+            if "base_rating" in keys and row["base_rating"] is not None
+            else None
+        ),
         nationality=row["nationality"],
         date_of_birth=row["date_of_birth"],
         shirt_number=row["shirt_number"],
         source_url=row["source_url"],
         retrieved_at=row["retrieved_at"],
         metadata=json.loads(row["metadata_json"]),
+    )
+
+
+def row_to_player_match_stat(row: sqlite3.Row) -> PlayerMatchStatRecord:
+    return PlayerMatchStatRecord(
+        id=row["id"],
+        player_id=row["player_id"],
+        match_id=row["match_id"],
+        match_date=row["match_date"],
+        opponent_name=row["opponent_name"],
+        competition=row["competition"],
+        position_played=row["position_played"],
+        minutes_played=row["minutes_played"],
+        goals=int(row["goals"]),
+        assists=int(row["assists"]),
+        shots=row["shots"],
+        fouls_committed=int(row["fouls_committed"]),
+        yellow_cards=int(row["yellow_cards"]),
+        red_cards=int(row["red_cards"]),
+        match_rating=(
+            float(row["match_rating"]) if row["match_rating"] is not None else None
+        ),
+        notes=row["notes"],
+        source_name=row["source_name"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
     )
 
 
@@ -432,13 +466,16 @@ def persist_prepared_on(conn: sqlite3.Connection, prepared: PreparedBundle) -> d
             """
             INSERT INTO players (
                 id, source_name, external_id, team_id, name, canonical_name, position,
-                nationality, date_of_birth, shirt_number, source_url, retrieved_at, metadata_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                nickname, base_rating, nationality, date_of_birth, shirt_number,
+                source_url, retrieved_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source_name, external_id) DO UPDATE SET
                 team_id = COALESCE(excluded.team_id, players.team_id),
                 name = excluded.name,
                 canonical_name = excluded.canonical_name,
                 position = COALESCE(excluded.position, players.position),
+                nickname = COALESCE(excluded.nickname, players.nickname),
+                base_rating = COALESCE(excluded.base_rating, players.base_rating),
                 nationality = COALESCE(excluded.nationality, players.nationality),
                 date_of_birth = COALESCE(excluded.date_of_birth, players.date_of_birth),
                 shirt_number = COALESCE(excluded.shirt_number, players.shirt_number),

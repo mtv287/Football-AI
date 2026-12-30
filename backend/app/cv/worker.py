@@ -13,15 +13,23 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
+import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
 from app.cv.models import JobConfig
 from app.cv.models_catalog import validate_local_model_name
-from app.cv.pipeline import DEFAULT_MAX_SAMPLED_FRAMES, YoloByteTrackAnalyzer, run_analysis_pipeline
+from app.cv.pipeline import (
+    DEFAULT_MAX_SAMPLED_FRAMES,
+    JobPausedSignal,
+    YoloByteTrackAnalyzer,
+    run_analysis_pipeline,
+)
 from app.logging_config import setup_logging
+from app.services.stdio import duplicate_stdin_fd, read_fd_chunk
 from app.storage.db import init_db
 from app.storage.repository import SQLiteAnalysisRepository
 from app.video.sampler import estimate_sampled_frames
@@ -43,6 +51,37 @@ def _public_error_for(exc: Exception) -> tuple[str, str]:
     return ("worker_error", "Computer vision worker failed while analyzing video")
 
 
+def _spawn_stdin_pause_watcher(pause_event: threading.Event) -> None:
+    """Watch stdin pipe for cooperative ``pause`` command (CLI subprocess mode only)."""
+    stdin_fd = duplicate_stdin_fd()
+    if stdin_fd is None:
+        return
+
+    def _watch() -> None:
+        buf = bytearray()
+        try:
+            while not pause_event.is_set():
+                chunk = read_fd_chunk(stdin_fd, 64)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > 128:
+                    del buf[:-128]
+                lower = bytes(buf).lower()
+                if b"pause" in lower:
+                    pause_event.set()
+                    return
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                os.close(stdin_fd)
+            except OSError:
+                pass
+
+    threading.Thread(target=_watch, name="fai-cv-pause-watcher", daemon=True).start()
+
+
 def run_worker_job(
     *,
     job_id: str,
@@ -51,8 +90,9 @@ def run_worker_job(
     models_dir: Path,
     heatmaps_dir: Path,
     max_sampled_frames: int = DEFAULT_MAX_SAMPLED_FRAMES,
+    pause_event: threading.Event | None = None,
 ) -> int:
-    """Execute one persisted analysis job end-to-end and return process exit code."""
+    """Execute one persisted analysis job end-to-end (with optional resume/pause)."""
     try:
         uuid.UUID(job_id)
     except ValueError:
@@ -109,6 +149,7 @@ def run_worker_job(
                     job_id, progress=pct, stage=stage, frames_processed=processed
                 )
 
+        resume_job = job if (job.frames_processed > 0 or job.last_frame_idx >= 0) else None
         provenance = run_analysis_pipeline(
             job_id=job_id,
             video_path=video_path,
@@ -119,6 +160,8 @@ def run_worker_job(
             analyzer=analyzer,
             max_sampled_frames=max_sampled_frames,
             on_progress=on_progress,
+            should_pause=(pause_event.is_set if pause_event is not None else None),
+            resume_job=resume_job,
         )
         repo.finish_job(
             job_id,
@@ -127,6 +170,10 @@ def run_worker_job(
             provenance=provenance,
         )
         logger.info("CV job %s succeeded (%s frames)", job_id, provenance.get("frames_processed"))
+        return 0
+    except JobPausedSignal:
+        repo.mark_job_paused(job_id)
+        logger.info("CV job %s paused cleanly with checkpoint saved", job_id)
         return 0
     except Exception as exc:
         logger.exception("CV job %s failed", job_id)
@@ -150,9 +197,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--heatmaps-dir", type=Path, required=True)
     parser.add_argument("--max-sampled-frames", type=int, default=DEFAULT_MAX_SAMPLED_FRAMES)
     parser.add_argument("--log-level", default="INFO")
+    parser.add_argument("--watch-stdin", action="store_true")
     args = parser.parse_args(argv)
 
     setup_logging(args.log_level)
+    pause_event = threading.Event() if args.watch_stdin else None
+    if pause_event is not None:
+        _spawn_stdin_pause_watcher(pause_event)
     return run_worker_job(
         job_id=args.job_id,
         db_path=args.db_path,
@@ -160,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         models_dir=args.models_dir,
         heatmaps_dir=args.heatmaps_dir,
         max_sampled_frames=args.max_sampled_frames,
+        pause_event=pause_event,
     )
 
 

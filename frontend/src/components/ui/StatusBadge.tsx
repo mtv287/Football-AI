@@ -45,6 +45,10 @@ const STATUS_STYLES: Record<string, StatusStyle> = {
   queued: {
     className: "border border-[#1e2e40] bg-[#142030] text-slate-300",
   },
+  paused: {
+    className: "border border-[#f5b942]/40 bg-[#f5b942]/12 text-[#f5b942]",
+    dotClass: "bg-[#f5b942]",
+  },
   scheduled: {
     className: "border border-[#1e2e40] bg-[#0e1722] text-[#9fb2c7]",
   },

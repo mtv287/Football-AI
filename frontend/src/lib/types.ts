@@ -23,7 +23,7 @@ export type MatchStatus =
   | "postponed"
   | "cancelled"
   | "unknown";
-export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type JobStatus = "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
 export type RagEntityType =
   | "league"
   | "team"
@@ -168,6 +168,7 @@ export interface JobResponse {
   stage: string;
   frames_total: number;
   frames_processed: number;
+  last_frame_idx?: number;
   config: Record<string, unknown>;
   provenance: Record<string, unknown>;
   error_code: string | null;
@@ -273,6 +274,56 @@ export interface ShotsXgSnapshot {
   source: "estimated";
 }
 
+export interface ShotSegmentationSummary {
+  total_frames: number;
+  wide_pitch_frames: number;
+  skipped_frames: number;
+  wide_pitch_ratio: number;
+  shot_cuts: number;
+  breakdown: Record<string, number>;
+  fallback_active: boolean;
+  source: "estimated";
+}
+
+export interface FutsalRulesState {
+  home_fouls: number;
+  away_fouls: number;
+  home_foul_warning: boolean;
+  away_foul_warning: boolean;
+  home_ten_meter_active: boolean;
+  away_ten_meter_active: boolean;
+  power_play: "none" | "home" | "away";
+  red_card_disadvantage: "none" | "home" | "away";
+}
+
+export interface FutsalRuleAdjustment {
+  rule: string;
+  target: string;
+  factor?: number;
+  factor_home?: number;
+  factor_away?: number;
+  reason: string;
+}
+
+export interface ProbabilityTimelineEvent {
+  type: "goal" | "foul_5" | "power_play" | "red_card" | "manual_note" | string;
+  team: "home" | "away" | "none" | string;
+  label: string;
+}
+
+export interface ProbabilityTimelinePoint {
+  minute: number;
+  home_score: number;
+  away_score: number;
+  home_win_pct: number;
+  draw_pct: number;
+  away_win_pct: number;
+  home_win_delta?: number;
+  source: "computed" | "estimated" | string;
+  event: ProbabilityTimelineEvent | null;
+  captured_at: string;
+}
+
 export interface LiveScoreboardState {
   home_team: string | null;
   away_team: string | null;
@@ -289,6 +340,12 @@ export interface LiveScoreboardState {
   last_read_at: string | null;
   accepted_reads: number;
   rejected_reads: number;
+  home_fouls?: number;
+  away_fouls?: number;
+  home_foul_warning?: boolean;
+  away_foul_warning?: boolean;
+  power_play?: "none" | "home" | "away";
+  red_card_disadvantage?: "none" | "home" | "away";
 }
 
 export interface LivePoissonProbabilities {
@@ -300,6 +357,11 @@ export interface LivePoissonProbabilities {
   prior_mode: "match_calibrated" | "neutral_prior";
   state_source: "ocr" | "manual";
   xg_adjusted: boolean;
+  rules_adjusted?: boolean;
+  lambda_multiplier_home?: number;
+  lambda_multiplier_away?: number;
+  rules_state?: FutsalRulesState | null;
+  rules_adjustments?: FutsalRuleAdjustment[];
   remaining_lambda_home: number;
   remaining_lambda_away: number;
   home_win_pct: number;
@@ -329,6 +391,11 @@ export interface UpdateScoreboardRequest {
   period?: string | null;
   manual_lock?: boolean;
   reset_ocr?: boolean;
+  home_fouls?: number | null;
+  away_fouls?: number | null;
+  power_play?: "none" | "home" | "away" | null;
+  red_card_disadvantage?: "none" | "home" | "away" | null;
+  event_note?: string | null;
 }
 
 export interface MatchPreMatchContext {
@@ -564,12 +631,73 @@ export interface PlayerResponse {
   name: string;
   canonical_name: string;
   position: string | null;
+  nickname?: string | null;
+  base_rating?: number | null;
   nationality: string | null;
   date_of_birth: string | null;
   shirt_number: number | null;
   source_url: string;
   retrieved_at: string;
   metadata: Record<string, unknown>;
+}
+
+export interface CreatePlayerRequest {
+  name: string;
+  position?: string | null;
+  nickname?: string | null;
+  base_rating?: number | null;
+  nationality?: string | null;
+  shirt_number?: number | null;
+  team_id?: string | null;
+}
+
+export interface UpdatePlayerProfileRequest {
+  name?: string | null;
+  position?: string | null;
+  nickname?: string | null;
+  base_rating?: number | null;
+  nationality?: string | null;
+  shirt_number?: number | null;
+  team_id?: string | null;
+}
+
+export interface PlayerMatchStatResponse {
+  id: string;
+  player_id: string;
+  match_id: string | null;
+  match_date: string;
+  opponent_name: string;
+  competition: string | null;
+  position_played: string | null;
+  minutes_played: number | null;
+  goals: number;
+  assists: number;
+  shots: number | null;
+  fouls_committed: number;
+  yellow_cards: number;
+  red_cards: number;
+  match_rating: number | null;
+  notes: string | null;
+  source_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreatePlayerMatchStatRequest {
+  match_id?: string | null;
+  match_date: string;
+  opponent_name: string;
+  competition?: string | null;
+  position_played?: string | null;
+  minutes_played?: number | null;
+  goals?: number;
+  assists?: number;
+  shots?: number | null;
+  fouls_committed?: number;
+  yellow_cards?: number;
+  red_cards?: number;
+  match_rating?: number | null;
+  notes?: string | null;
 }
 
 export interface TeamDetailResponse extends TeamResponse {
@@ -902,7 +1030,8 @@ export interface CVTacticalSummary {
         };
     possession_estimate?: PossessionEstimate;
     pass_estimate?: PassEstimate;
-  shots_xg?: ShotsXgSnapshot;
+    shots_xg?: ShotsXgSnapshot;
+    shot_segmentation?: ShotSegmentationSummary;
   };
   data_quality: {
     overall_reliability: "reliable" | "limited" | "insufficient";
@@ -1184,6 +1313,7 @@ export interface LiveEstimatedTelemetry {
   possession_estimate?: PossessionEstimate;
   pass_estimate?: PassEstimate;
   shots_xg?: ShotsXgSnapshot;
+  shot_segmentation?: ShotSegmentationSummary;
 }
 
 export type ReliabilityLevel = "reliable" | "limited" | "insufficient";
@@ -1266,6 +1396,7 @@ export interface LiveStatusResponse {
   replay?: LiveReplayState | null;
   scoreboard?: LiveScoreboardState | null;
   live_probabilities?: LivePoissonProbabilities | null;
+  probability_timeline?: ProbabilityTimelinePoint[];
   linked_match?: {
     match_id: string;
     home_team_name: string;

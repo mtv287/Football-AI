@@ -235,6 +235,8 @@ class _WindowFrame:
     aspect_ratio: float
     outfield_count: int = 0
     outfield_unknown_count: int = 0
+    is_wide_pitch: bool = True
+    is_shot_cut: bool = False
 
 
 @dataclass(frozen=True)
@@ -305,6 +307,8 @@ class RollingLiveAnalytics:
         team_by_track: dict[int, tuple[TeamId, float]],
         inference_ms: float,
         loop_epoch: int = 0,
+        is_wide_pitch: bool = True,
+        is_shot_cut: bool = False,
     ) -> None:
         """Append one sampled frame's compact detection summary into the bounded ring."""
         self._total_frames += 1
@@ -355,6 +359,8 @@ class RollingLiveAnalytics:
                 aspect_ratio=fw / fh,
                 outfield_count=outfield_count,
                 outfield_unknown_count=outfield_unknown_count,
+                is_wide_pitch=is_wide_pitch,
+                is_shot_cut=is_shot_cut,
             )
         )
 
@@ -572,6 +578,7 @@ class RollingLiveAnalytics:
         capture_backend: str | None = None,
         roi_filtered_out_count: int = 0,
         ball_filter_stats: dict[str, int] | None = None,
+        shot_segmentation: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         """Compute rolling telemetry snapshot and 4 rolling ``image_normalized`` heatmap grids."""
         agg = self._aggregate_window()
@@ -588,7 +595,9 @@ class RollingLiveAnalytics:
         session_ball_ratio = (
             self._total_frames_with_ball / self._total_frames if self._total_frames else 0.0
         )
-        cut_spike_seqs: set[int] = set()
+        cut_spike_seqs: set[int] = {f.seq for f in self._window if f.is_shot_cut}
+        if shot_segmentation is not None and not shot_segmentation.get("fallback_active", True):
+            cut_spike_seqs |= {f.seq for f in self._window if not f.is_wide_pitch}
         if len(agg.counts) >= 2:
             med_c = float(np.median(agg.counts))
             spike_thresh = max(4.0, 0.5 * med_c)
@@ -665,6 +674,9 @@ class RollingLiveAnalytics:
             measured["capture_backend"] = capture_backend
         if ball_filter_stats is not None:
             measured.update(ball_filter_stats)
+        if shot_segmentation is not None:
+            measured["wide_pitch_ratio"] = shot_segmentation.get("wide_pitch_ratio")
+            measured["shot_cuts"] = shot_segmentation.get("shot_cuts")
 
         telemetry: dict[str, Any] = {
             "measured": measured,
@@ -707,6 +719,11 @@ class RollingLiveAnalytics:
                 "ball_analytics": self._compute_ball_block(effective_win_ball_ratio, has_ball_data),
                 "possession_estimate": possession_est,
                 "pass_estimate": pass_est,
+                **(
+                    {"shot_segmentation": shot_segmentation}
+                    if shot_segmentation is not None
+                    else {}
+                ),
             },
             "data_quality": self._build_quality(
                 win_len=agg.win_len,

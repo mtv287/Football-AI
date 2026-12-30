@@ -74,6 +74,7 @@ def iter_frame_chunks(
     max_frames: int | None = None,
     start_s: float | None = None,
     end_s: float | None = None,
+    resume_after_frame_idx: int | None = None,
 ) -> Iterator[FrameChunk]:
     """Yield ``FrameChunk``s sequentially; guarantees OpenCV capture handle release."""
     if chunk_size < 1:
@@ -84,6 +85,10 @@ def iter_frame_chunks(
         raise ValueError("end_s must be finite and > 0")
     if start_s is not None and end_s is not None and end_s <= start_s:
         raise ValueError("end_s must be strictly greater than start_s")
+    if resume_after_frame_idx is not None and resume_after_frame_idx < 0:
+        raise ValueError("resume_after_frame_idx must be >= 0")
+    if max_frames is not None and max_frames <= 0:
+        return
     import cv2
 
     cap = cv2.VideoCapture(str(video_path))
@@ -93,16 +98,34 @@ def iter_frame_chunks(
     try:
         src_fps = _safe_fps(float(cap.get(cv2.CAP_PROP_FPS)))
         step = compute_sample_step(src_fps, sample_fps)
+        base_start_frame = 0
         frame_idx = 0
         if start_s is not None and start_s > 0.0:
             cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
             pos_f = float(cap.get(cv2.CAP_PROP_POS_FRAMES))
-            frame_idx = (
+            base_start_frame = (
                 int(pos_f)
                 if math.isfinite(pos_f) and pos_f > 0.0
                 else round(start_s * src_fps)
             )
-        rel_idx = 0
+            frame_idx = base_start_frame
+
+        if resume_after_frame_idx is not None:
+            if resume_after_frame_idx > 400:
+                seek_target = max(base_start_frame, resume_after_frame_idx - 120)
+                cap.set(cv2.CAP_PROP_POS_FRAMES, seek_target)
+                pos_f = float(cap.get(cv2.CAP_PROP_POS_FRAMES))
+                if not math.isfinite(pos_f) or pos_f < 0.0 or pos_f > resume_after_frame_idx:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, base_start_frame)
+                    frame_idx = base_start_frame
+                else:
+                    frame_idx = int(pos_f)
+            # Advance with grab() until strictly past resume_after_frame_idx.
+            while frame_idx <= resume_after_frame_idx:
+                if not cap.grab():
+                    return
+                frame_idx += 1
+
         sampled_count = 0
         chunk_idx = 0
         buffer: list[SampledFrame] = []
@@ -110,6 +133,7 @@ def iter_frame_chunks(
         while max_frames is None or sampled_count < max_frames:
             if not cap.grab():
                 break
+            rel_idx = max(0, frame_idx - base_start_frame)
             if rel_idx % step == 0:
                 ok, image = cap.retrieve()
                 if not ok or image is None:
@@ -131,7 +155,6 @@ def iter_frame_chunks(
                     chunk_idx += 1
                     buffer = []
             frame_idx += 1
-            rel_idx += 1
 
         if buffer:
             yield FrameChunk(chunk_index=chunk_idx, frames=tuple(buffer))

@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS videos (
@@ -37,11 +37,14 @@ CREATE TABLE IF NOT EXISTS analysis_jobs (
     id TEXT PRIMARY KEY,
     video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
     status TEXT NOT NULL
-        CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+        CHECK (status IN ('queued', 'running', 'paused', 'succeeded', 'failed', 'cancelled')),
     progress REAL NOT NULL DEFAULT 0.0 CHECK (progress >= 0.0 AND progress <= 1.0),
     stage TEXT NOT NULL DEFAULT 'queued',
     frames_total INTEGER NOT NULL DEFAULT 0 CHECK (frames_total >= 0),
     frames_processed INTEGER NOT NULL DEFAULT 0 CHECK (frames_processed >= 0),
+    last_frame_idx INTEGER NOT NULL DEFAULT -1 CHECK (last_frame_idx >= -1),
+    checkpoint_json TEXT NOT NULL DEFAULT '{}'
+        CHECK (json_valid(checkpoint_json) AND json_type(checkpoint_json) = 'object'),
     config_json TEXT NOT NULL,
     provenance_json TEXT NOT NULL DEFAULT '{}',
     error_code TEXT,
@@ -166,6 +169,10 @@ CREATE TABLE IF NOT EXISTS players (
     name TEXT NOT NULL,
     canonical_name TEXT NOT NULL,
     position TEXT,
+    nickname TEXT,
+    base_rating REAL CHECK (
+        base_rating IS NULL OR (base_rating >= 0.0 AND base_rating <= 100.0)
+    ),
     nationality TEXT,
     date_of_birth TEXT,
     shirt_number INTEGER CHECK (
@@ -666,6 +673,70 @@ V5_SCHEMA_STATEMENTS: tuple[str, ...] = (
     "ON match_context_snapshots(retrieved_at DESC)",
 )
 
+_REBUILD_ANALYSIS_JOBS_V6_SQL = """
+CREATE TABLE analysis_jobs_new (
+    id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    status TEXT NOT NULL
+        CHECK (status IN ('queued', 'running', 'paused', 'succeeded', 'failed', 'cancelled')),
+    progress REAL NOT NULL DEFAULT 0.0 CHECK (progress >= 0.0 AND progress <= 1.0),
+    stage TEXT NOT NULL DEFAULT 'queued',
+    frames_total INTEGER NOT NULL DEFAULT 0 CHECK (frames_total >= 0),
+    frames_processed INTEGER NOT NULL DEFAULT 0 CHECK (frames_processed >= 0),
+    last_frame_idx INTEGER NOT NULL DEFAULT -1 CHECK (last_frame_idx >= -1),
+    checkpoint_json TEXT NOT NULL DEFAULT '{}'
+        CHECK (json_valid(checkpoint_json) AND json_type(checkpoint_json) = 'object'),
+    config_json TEXT NOT NULL,
+    provenance_json TEXT NOT NULL DEFAULT '{}',
+    error_code TEXT,
+    error_message TEXT,
+    unload_ollama INTEGER NOT NULL DEFAULT 1 CHECK (unload_ollama IN (0, 1)),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+)
+"""
+
+V6_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS player_match_stats (
+        id TEXT PRIMARY KEY,
+        player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+        match_id TEXT REFERENCES matches(id) ON DELETE SET NULL,
+        match_date TEXT NOT NULL,
+        opponent_name TEXT NOT NULL,
+        competition TEXT,
+        position_played TEXT,
+        minutes_played INTEGER CHECK (
+            minutes_played IS NULL OR (minutes_played >= 0 AND minutes_played <= 150)
+        ),
+        goals INTEGER NOT NULL DEFAULT 0 CHECK (goals >= 0 AND goals <= 50),
+        assists INTEGER NOT NULL DEFAULT 0 CHECK (assists >= 0 AND assists <= 50),
+        shots INTEGER CHECK (shots IS NULL OR (shots >= 0 AND shots <= 100)),
+        fouls_committed INTEGER NOT NULL DEFAULT 0
+            CHECK (fouls_committed >= 0 AND fouls_committed <= 30),
+        yellow_cards INTEGER NOT NULL DEFAULT 0
+            CHECK (yellow_cards >= 0 AND yellow_cards <= 2),
+        red_cards INTEGER NOT NULL DEFAULT 0
+            CHECK (red_cards >= 0 AND red_cards <= 1),
+        match_rating REAL CHECK (
+            match_rating IS NULL OR (match_rating >= 0.0 AND match_rating <= 10.0)
+        ),
+        notes TEXT,
+        source_name TEXT NOT NULL DEFAULT 'manual_local',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_player_match_stats_player_date "
+    "ON player_match_stats(player_id, match_date DESC, id ASC)",
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_players_ad_rag AFTER DELETE ON players BEGIN
+        DELETE FROM rag_docs WHERE entity_type = 'player' AND entity_id = old.id;
+    END
+    """,
+)
+
 
 def _table_column_names(conn: sqlite3.Connection, table_name: str) -> set[str]:
     rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
@@ -681,6 +752,68 @@ def _apply_v5_video_columns(conn: sqlite3.Connection) -> None:
         )
     if "linked_path" not in cols:
         conn.execute("ALTER TABLE videos ADD COLUMN linked_path TEXT")
+
+
+def _apply_v6_player_columns(conn: sqlite3.Connection) -> None:
+    cols = _table_column_names(conn, "players")
+    if "nickname" not in cols:
+        conn.execute("ALTER TABLE players ADD COLUMN nickname TEXT")
+    if "base_rating" not in cols:
+        conn.execute(
+            "ALTER TABLE players ADD COLUMN base_rating REAL "
+            "CHECK (base_rating IS NULL OR (base_rating >= 0.0 AND base_rating <= 100.0))"
+        )
+
+
+def _table_supports_paused_jobs(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name = 'analysis_jobs'",
+    ).fetchone()
+    if row is None or not row[0]:
+        return True
+    sql = str(row[0])
+    return "'paused'" in sql and "last_frame_idx" in sql and "checkpoint_json" in sql
+
+
+def _rebuild_analysis_jobs_for_v6(conn: sqlite3.Connection) -> None:
+    """Rebuild analysis_jobs with paused status & checkpoint columns (caller sets FK OFF)."""
+    fk_row = conn.execute("PRAGMA foreign_keys").fetchone()
+    if fk_row is not None and int(fk_row[0]) != 0:
+        raise RuntimeError("_rebuild_analysis_jobs_for_v6 requires PRAGMA foreign_keys = OFF")
+    conn.execute("DROP TABLE IF EXISTS analysis_jobs_new")
+    conn.execute(_REBUILD_ANALYSIS_JOBS_V6_SQL)
+    conn.execute(
+        """
+        INSERT INTO analysis_jobs_new (
+            id, video_id, status, progress, stage, frames_total, frames_processed,
+            config_json, provenance_json, error_code, error_message, unload_ollama,
+            created_at, started_at, finished_at
+        )
+        SELECT id, video_id, status, progress, stage, frames_total, frames_processed,
+               config_json, provenance_json, error_code, error_message, unload_ollama,
+               created_at, started_at, finished_at
+        FROM analysis_jobs
+        """
+    )
+    conn.execute("DROP TABLE analysis_jobs")
+    conn.execute("ALTER TABLE analysis_jobs_new RENAME TO analysis_jobs")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON analysis_jobs(created_at DESC)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_jobs_video_created "
+        "ON analysis_jobs(video_id, created_at DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_jobs_active "
+        "ON analysis_jobs(status) WHERE status IN ('queued', 'running')"
+    )
+    # Recreate RAG cleanup trigger dropped when old analysis_jobs was dropped.
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_jobs_ad_rag AFTER DELETE ON analysis_jobs BEGIN
+            DELETE FROM rag_docs WHERE entity_type = 'cv_job' AND entity_id = old.id;
+        END
+        """
+    )
 
 
 def _configure_connection(conn: sqlite3.Connection) -> None:
@@ -801,8 +934,10 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         not _table_supports_four_classes(conn, "tracks")
         or not _table_supports_four_classes(conn, "detections")
     )
+    needs_v6_rebuild = current < 6 and not _table_supports_paused_jobs(conn)
+    needs_fk_off = needs_v3_rebuild or needs_v6_rebuild
     # SQLite requires PRAGMA foreign_keys = OFF outside any active transaction.
-    if needs_v3_rebuild:
+    if needs_fk_off:
         conn.execute("PRAGMA foreign_keys = OFF")
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -842,6 +977,19 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
                 for stmt in V5_SCHEMA_STATEMENTS:
                     conn.execute(stmt)
                 conn.execute("PRAGMA user_version = 5")
+            if current < 6:
+                if needs_v6_rebuild:
+                    _rebuild_analysis_jobs_for_v6(conn)
+                _apply_v6_player_columns(conn)
+                for stmt in V6_SCHEMA_STATEMENTS:
+                    conn.execute(stmt)
+                fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if fk_violations:
+                    raise RuntimeError(
+                        "Schema v6 migration failed foreign_key_check: "
+                        f"{len(fk_violations)} error(s)"
+                    )
+                conn.execute("PRAGMA user_version = 6")
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -851,7 +999,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
                     pass
             raise
     finally:
-        if needs_v3_rebuild:
+        if needs_fk_off:
             conn.execute("PRAGMA foreign_keys = ON")
 
 

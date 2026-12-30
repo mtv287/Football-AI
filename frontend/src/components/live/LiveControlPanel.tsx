@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Camera, Film, Globe, Lock, Monitor, Play, RefreshCw, Square } from "lucide-react";
 import { listMatches } from "@/lib/api";
 import { parseTimeInputToSeconds } from "@/lib/format";
@@ -74,8 +74,18 @@ export function LiveControlPanel({
   onStop,
   onRefreshSources,
 }: LiveControlPanelProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const initialPrefs = useRef(loadLivePrefs()).current;
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const sourceTabRefs = useRef<Partial<Record<LiveSourceType, HTMLButtonElement | null>>>({});
+  const [sourcePill, setSourcePill] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    ready: boolean;
+    animate: boolean;
+  }>({ left: 0, top: 0, width: 0, height: 0, ready: false, animate: false });
 
   const [sourceType, setSourceType] = useState<LiveSourceType>("file_replay");
   const [selectedVideoId, setSelectedVideoId] = useState<string>("");
@@ -271,6 +281,50 @@ export function LiveControlPanel({
     { id: "stream_url", label: t.live.sourceStreamUrl, icon: Globe },
   ];
 
+  useLayoutEffect(() => {
+    const container = tablistRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const el = sourceTabRefs.current[sourceType];
+      if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) {
+        setSourcePill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+        return;
+      }
+      const nextLeft = el.offsetLeft;
+      const nextTop = el.offsetTop;
+      const nextWidth = el.offsetWidth;
+      const nextHeight = el.offsetHeight;
+      setSourcePill((prev) => {
+        if (
+          prev.ready &&
+          prev.left === nextLeft &&
+          prev.top === nextTop &&
+          prev.width === nextWidth &&
+          prev.height === nextHeight
+        ) {
+          return prev;
+        }
+        return {
+          left: nextLeft,
+          top: nextTop,
+          width: nextWidth,
+          height: nextHeight,
+          ready: true,
+          animate: prev.ready,
+        };
+      });
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    const activeEl = sourceTabRefs.current[sourceType];
+    if (activeEl) observer.observe(activeEl);
+    return () => observer.disconnect();
+  }, [sourceType, locale]);
+
   const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
     if (controlsDisabled) return;
     const dir = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -294,16 +348,36 @@ export function LiveControlPanel({
 
       {/* Sleek Rounded-Full Source Selector Pill Bar */}
       <div
-        className="flex flex-wrap gap-1 rounded-full border border-[#1e2e40] bg-[#0a121b] p-1"
+        ref={tablistRef}
+        className="relative flex flex-wrap gap-1 rounded-full border border-[#1e2e40] bg-[#0a121b] p-1"
         role="tablist"
         aria-label={t.live.sourceTitle}
       >
+        {sourcePill.ready ? (
+          <span
+            aria-hidden="true"
+            data-testid="live-source-indicator"
+            className={`ns-gold-cta pointer-events-none absolute left-0 top-0 rounded-full ${
+              sourcePill.animate
+                ? "transition-[transform,width,height] duration-200 ease-out motion-reduce:transition-none"
+                : ""
+            }`}
+            style={{
+              transform: `translate3d(${sourcePill.left}px, ${sourcePill.top}px, 0)`,
+              width: `${sourcePill.width}px`,
+              height: `${sourcePill.height}px`,
+            }}
+          />
+        ) : null}
         {sourceTabs.map((tab, idx) => {
           const Icon = tab.icon;
           const active = sourceType === tab.id;
           return (
             <button
               key={tab.id}
+              ref={(el) => {
+                sourceTabRefs.current[tab.id] = el;
+              }}
               id={`live-source-tab-${tab.id}`}
               type="button"
               role="tab"
@@ -313,10 +387,10 @@ export function LiveControlPanel({
               disabled={controlsDisabled || tab.disabled}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
               onClick={() => setSourceType(tab.id)}
-              className={`flex min-w-[110px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none ${
+              className={`relative z-10 flex min-w-[110px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none ${
                 active
-                  ? "ns-gold-cta font-semibold text-[#07130d]"
-                  : "text-[#9fb2c7] hover:bg-[#142030] hover:text-white"
+                  ? `${sourcePill.ready ? "" : "ns-gold-cta"} font-semibold text-[#07130d]`
+                  : "text-[#9fb2c7] hover:bg-[#142030]/60 hover:text-white"
               }`}
             >
               <Icon

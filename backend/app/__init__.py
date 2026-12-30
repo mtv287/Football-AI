@@ -1,3 +1,3 @@
 """FOOTBALL AI backend package."""
 
-__version__ = "2.5.6"
+__version__ = "3.0.0"

@@ -25,6 +25,7 @@ from app.cv.lineup_ocr import (
     _probe_header_dimensions,
     is_ocr_available,
 )
+from app.football.normalize import opt_str
 from app.live.ipc import MAX_SCOREBOARD_CROP_BYTES
 
 ScoreboardRoi = tuple[float, float, float, float]  # (x1, y1, x2, y2) normalized in [0, 1]
@@ -48,6 +49,7 @@ _TEAM_SCORE_PAIR_RE = re.compile(
     r"\b([A-Z]{2,4})\s+(\d{1,2})(?:\s*[\-\u2013\u2014]\s*|\s+)(\d{1,2})\s+([A-Z]{2,4})\b"
 )
 _TEAM_CODE_RE = re.compile(r"\b([A-Z]{2,4})\b")
+_FOULS_PAIR_RE = re.compile(r"\bF(?:OULS?)?\s*[:\-]?\s*(\d{1,2})\s*[\-\u2013/]\s*(\d{1,2})\b")
 _NON_TEAM_TOKENS = frozenset({
     "LIVE", "HD", "FHD", "UHD", "TV", "HT", "FT", "ET", "AET", "PEN", "MIN", "SEC",
     "VAR", "GOAL", "KICK", "OFF", "HALF", "FULL", "TIME", "AGG", "PRE", "POST",
@@ -64,6 +66,8 @@ class ScoreboardRead:
     period: str | None
     raw_text: str
     confidence: float
+    home_fouls: int | None = None
+    away_fouls: int | None = None
 
 
 def validate_scoreboard_roi(raw: Any) -> ScoreboardRoi | None:
@@ -173,6 +177,14 @@ def parse_scoreboard_lines(lines: Sequence[OcrLine]) -> ScoreboardRead | None:
         if len(codes) >= 2:
             home_team, away_team = codes[0], codes[1]
 
+    home_fouls: int | None = None
+    away_fouls: int | None = None
+    fp_match = _FOULS_PAIR_RE.search(residual.upper())
+    if fp_match:
+        f1, f2 = int(fp_match.group(1)), int(fp_match.group(2))
+        if 0 <= f1 <= 15 and 0 <= f2 <= 15:
+            home_fouls, away_fouls = f1, f2
+
     if minute is None and (home_score is None or away_score is None) and period is None:
         return None
 
@@ -185,6 +197,8 @@ def parse_scoreboard_lines(lines: Sequence[OcrLine]) -> ScoreboardRead | None:
         period=period,
         raw_text=raw_text,
         confidence=round(avg_conf, 3),
+        home_fouls=home_fouls,
+        away_fouls=away_fouls,
     )
 
 
@@ -236,6 +250,10 @@ class ScoreboardTracker:
         self.last_read_at: str | None = None
         self.rejected_reads: int = 0
         self.accepted_reads: int = 0
+        self.home_fouls: int = 0
+        self.away_fouls: int = 0
+        self.power_play: Literal["none", "home", "away"] = "none"
+        self.red_card_disadvantage: Literal["none", "home", "away"] = "none"
         self._has_score_baseline: bool = False
         self._has_clock_baseline: bool = False
         self._pending_score: tuple[int, int] | None = None
@@ -257,6 +275,10 @@ class ScoreboardTracker:
         self.last_read_at = None
         self.rejected_reads = 0
         self.accepted_reads = 0
+        self.home_fouls = 0
+        self.away_fouls = 0
+        self.power_play = "none"
+        self.red_card_disadvantage = "none"
         self._has_score_baseline = False
         self._has_clock_baseline = False
         self._pending_score = None
@@ -273,17 +295,33 @@ class ScoreboardTracker:
         match_duration_min: float | None = None,
         period: str | None = None,
         manual_lock: bool = True,
+        home_fouls: int | None = None,
+        away_fouls: int | None = None,
+        power_play: Literal["none", "home", "away"] | None = None,
+        red_card_disadvantage: Literal["none", "home", "away"] | None = None,
     ) -> dict[str, Any]:
         if match_duration_min is not None:
             self.match_duration_min = max(10.0, min(150.0, float(match_duration_min)))
         if home_team is not None:
-            self.home_team = home_team.strip().upper()[:12] or None
+            clean_h = opt_str(home_team, max_len=12)
+            self.home_team = clean_h.upper() if clean_h else None
         if away_team is not None:
-            self.away_team = away_team.strip().upper()[:12] or None
+            clean_a = opt_str(away_team, max_len=12)
+            self.away_team = clean_a.upper() if clean_a else None
         self.home_score = max(0, min(MAX_SCORE_VALUE, int(home_score)))
         self.away_score = max(0, min(MAX_SCORE_VALUE, int(away_score)))
         self.minute = max(0.0, min(self.match_duration_min, float(minute)))
-        self.period = period.strip().upper()[:8] if period else self.period
+        if period:
+            clean_p = opt_str(period, max_len=8)
+            self.period = clean_p.upper() if clean_p else self.period
+        if home_fouls is not None:
+            self.home_fouls = max(0, min(15, int(home_fouls)))
+        if away_fouls is not None:
+            self.away_fouls = max(0, min(15, int(away_fouls)))
+        if power_play in ("none", "home", "away"):
+            self.power_play = power_play
+        if red_card_disadvantage in ("none", "home", "away"):
+            self.red_card_disadvantage = red_card_disadvantage
         self.state_source = "manual"
         self.manual_lock = bool(manual_lock)
         self._has_score_baseline = True
@@ -374,6 +412,22 @@ class ScoreboardTracker:
                         accepted_any = True
                         changed = True
 
+        if (
+            read.home_fouls is not None
+            and read.away_fouls is not None
+            and 0 <= read.home_fouls <= 10
+            and 0 <= read.away_fouls <= 10
+        ):
+            if read.home_fouls >= self.home_fouls and read.away_fouls >= self.away_fouls:
+                if (
+                    read.home_fouls != self.home_fouls
+                    or read.away_fouls != self.away_fouls
+                ):
+                    self.home_fouls = read.home_fouls
+                    self.away_fouls = read.away_fouls
+                    accepted_any = True
+                    changed = True
+
         if accepted_any:
             if (
                 read.home_team
@@ -407,4 +461,10 @@ class ScoreboardTracker:
             "last_read_at": self.last_read_at,
             "accepted_reads": self.accepted_reads,
             "rejected_reads": self.rejected_reads,
+            "home_fouls": self.home_fouls,
+            "away_fouls": self.away_fouls,
+            "home_foul_warning": self.home_fouls >= 5,
+            "away_foul_warning": self.away_fouls >= 5,
+            "power_play": self.power_play,
+            "red_card_disadvantage": self.red_card_disadvantage,
         }

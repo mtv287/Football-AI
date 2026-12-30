@@ -6,6 +6,8 @@ import type {
   ChatScopeInput,
   ComputedStandingsResult,
   CreateJobRequest,
+  CreatePlayerMatchStatRequest,
+  CreatePlayerRequest,
   CreateReportRequest,
   CvModelsCatalogResponse,
   CVTacticalSummary,
@@ -33,6 +35,7 @@ import type {
   MatchResponse,
   MatchStatus,
   PaginatedResponse,
+  PlayerMatchStatResponse,
   PlayerResponse,
   PlayerStatsResponse,
   PlayerSummaryResult,
@@ -52,6 +55,7 @@ import type {
   TeamResponse,
   UpdateApiKeysRequest,
   UpdateCheckResponse,
+  UpdatePlayerProfileRequest,
   UpdateScoreboardRequest,
   UpsertMatchLinkRequest,
   VideoDetailResponse,
@@ -195,7 +199,7 @@ function encodeSeg(value: string): string {
 async function requestJson<T>(
   path: string,
   options?: {
-    method?: "GET" | "POST" | "PUT" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     body?: unknown;
     signal?: AbortSignal;
   },
@@ -604,6 +608,20 @@ export function getJob(jobId: string, signal?: AbortSignal): Promise<JobResponse
   return requestJson<JobResponse>(`/api/v1/jobs/${encodeSeg(jobId)}`, { signal });
 }
 
+export function pauseJob(jobId: string, signal?: AbortSignal): Promise<JobResponse> {
+  return requestJson<JobResponse>(`/api/v1/jobs/${encodeSeg(jobId)}/pause`, {
+    method: "POST",
+    signal,
+  });
+}
+
+export function resumeJob(jobId: string, signal?: AbortSignal): Promise<JobResponse> {
+  return requestJson<JobResponse>(`/api/v1/jobs/${encodeSeg(jobId)}/resume`, {
+    method: "POST",
+    signal,
+  });
+}
+
 export function getJobResults(
   jobId: string,
   params?: { frame_from?: number; frame_to?: number; limit?: number; offset?: number },
@@ -789,6 +807,75 @@ export function getPlayerStats(
       offset: params?.offset,
     })}`,
     { signal },
+  );
+}
+
+export function createPlayer(
+  body: CreatePlayerRequest,
+  signal?: AbortSignal,
+): Promise<PlayerResponse> {
+  return requestJson<PlayerResponse>("/api/v1/football/players", {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+export function updatePlayerProfile(
+  playerId: string,
+  body: UpdatePlayerProfileRequest,
+  signal?: AbortSignal,
+): Promise<PlayerResponse> {
+  return requestJson<PlayerResponse>(`/api/v1/football/players/${encodeSeg(playerId)}`, {
+    method: "PATCH",
+    body,
+    signal,
+  });
+}
+
+export function deletePlayer(
+  playerId: string,
+  signal?: AbortSignal,
+): Promise<{ deleted: boolean; id: string }> {
+  return requestJson<{ deleted: boolean; id: string }>(
+    `/api/v1/football/players/${encodeSeg(playerId)}`,
+    { method: "DELETE", signal },
+  );
+}
+
+export function listPlayerMatchStats(
+  playerId: string,
+  params?: { limit?: number; offset?: number },
+  signal?: AbortSignal,
+): Promise<PlayerMatchStatResponse[]> {
+  return requestJson<PlayerMatchStatResponse[]>(
+    `/api/v1/football/players/${encodeSeg(playerId)}/match-stats${buildQuery({
+      limit: params?.limit,
+      offset: params?.offset,
+    })}`,
+    { signal },
+  );
+}
+
+export function createPlayerMatchStat(
+  playerId: string,
+  body: CreatePlayerMatchStatRequest,
+  signal?: AbortSignal,
+): Promise<PlayerMatchStatResponse> {
+  return requestJson<PlayerMatchStatResponse>(
+    `/api/v1/football/players/${encodeSeg(playerId)}/match-stats`,
+    { method: "POST", body, signal },
+  );
+}
+
+export function deletePlayerMatchStat(
+  playerId: string,
+  statId: string,
+  signal?: AbortSignal,
+): Promise<{ deleted: boolean; id: string }> {
+  return requestJson<{ deleted: boolean; id: string }>(
+    `/api/v1/football/players/${encodeSeg(playerId)}/match-stats/${encodeSeg(statId)}`,
+    { method: "DELETE", signal },
   );
 }
 
