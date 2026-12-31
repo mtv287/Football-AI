@@ -64,8 +64,13 @@ export default function RuntimesPage() {
   const logEndRef = useRef<HTMLPreElement | null>(null);
   const isMountedRef = useRef(true);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
+  const checkErrorTitleRef = useRef(t.runtimes.checkErrorTitle);
   const [webBackendOnline, setWebBackendOnline] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<RuntimeId | null>(null);
+
+  useEffect(() => {
+    checkErrorTitleRef.current = t.runtimes.checkErrorTitle;
+  }, [t.runtimes.checkErrorTitle]);
 
   const probeWebHealth = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -109,8 +114,8 @@ export default function RuntimesPage() {
   }, [openMenuId]);
 
   useEffect(() => {
-    void ensureChecked(t.runtimes.checkErrorTitle);
-  }, [ensureChecked, t.runtimes.checkErrorTitle]);
+    void ensureChecked(checkErrorTitleRef.current);
+  }, [ensureChecked]);
 
   // First-run auto-resume: automatically start backend once all required items pass.
   useEffect(() => {

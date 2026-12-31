@@ -113,7 +113,6 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
   const [startedOffline, setStartedOffline] = useState(false);
   const [autoStartAttempted, setAutoStartAttempted] = useState(false);
 
-  const hasCheckedRef = useRef(false);
   const startedOfflineKnownRef = useRef(false);
   const checkingRef = useRef(false);
   const actionLockRef = useRef(false);
@@ -177,7 +176,6 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
   const verifyAll = useCallback(async (fallbackError: string) => {
     if (checkingRef.current) return undefined;
     checkingRef.current = true;
-    hasCheckedRef.current = true;
     setChecking(true);
     setCheckError(null);
     try {
@@ -205,7 +203,7 @@ export function RuntimesProvider({ children }: { children: ReactNode }) {
   const ensureChecked = useCallback(
     async (fallbackError: string) => {
       if (!isTauriDesktop()) return;
-      if (hasCheckedRef.current || checkingRef.current) return;
+      if (checkingRef.current || actionLockRef.current) return;
       await verifyAll(fallbackError);
     },
     [verifyAll],

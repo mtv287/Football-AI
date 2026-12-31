@@ -30,9 +30,13 @@ MIN_CHROMATIC_SURFACE_FRACTION = 0.12
 GRAY_FALLBACK_MAX_CHROMATIC = 0.14
 MIN_GRAY_CONTOUR_AREA_RATIO = 0.14
 MIN_HULL_AREA_RATIO = 0.14
+MAX_HULL_AREA_RATIO = 0.90
+MIN_HULL_SOLIDITY = 0.55
+MIN_HULL_FILL_RATIO = 0.55
+MIN_HULL_CENTROID_Y = 0.35
 DEFAULT_BALL_TOP_MARGIN = 0.06
-DEFAULT_PERSON_FOOT_MARGIN = 0.015
-DEFAULT_HULL_EXPAND_MARGIN = 0.015
+DEFAULT_PERSON_FOOT_MARGIN = 0.02
+DEFAULT_HULL_EXPAND_MARGIN = 0.04
 
 _CLOSE_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 _OPEN_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -51,6 +55,47 @@ def downsample_for_pitch_hsv(
     step_x = max(1, w // max(1, max_width))
     small = frame_bgr[::step_y, ::step_x]
     return cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+
+
+def _merge_wood_shadow_glare(hsv: np.ndarray, primary_mask: np.ndarray) -> np.ndarray:
+    """Merge shadowed/red-brown/glare wood pixels connected to the primary bright court."""
+    primary_u8 = primary_mask.astype(np.uint8) * 255
+    cleaned = cv2.morphologyEx(primary_u8, cv2.MORPH_OPEN, _OPEN_KERNEL)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, _CLOSE_KERNEL)
+    contours, _ = cv2.findContours(cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return primary_u8
+
+    primary_largest = max(contours, key=cv2.contourArea)
+    outer_mask = np.zeros(primary_u8.shape, dtype=np.uint8)
+    cv2.drawContours(outer_mask, [primary_largest], -1, 255, thickness=cv2.FILLED)
+    # Preserve actual interior holes so hollow perimeter rings still trip low_hull_fill.
+    seed_mask = cv2.bitwise_and(cleaned, outer_mask)
+    # Gentle 2px dilation bridges touching edges and thin dark court lines without jumping barriers.
+    seed_dilated = cv2.dilate(seed_mask, _CLOSE_KERNEL)
+
+    h_ch = hsv[:, :, 0]
+    s_ch = hsv[:, :, 1]
+    v_ch = hsv[:, :, 2]
+    shadow_wood = (
+        ((h_ch <= 32) | (h_ch >= 165))
+        & (s_ch >= 18)
+        & (s_ch <= 200)
+        & (v_ch >= 30)
+        & (v_ch <= 245)
+    )
+    glare_wood = (s_ch <= 30) & (v_ch >= 110) & (v_ch <= 250)
+    permissive_u8 = (primary_mask | shadow_wood | glare_wood).astype(np.uint8) * 255
+    permissive_opened = cv2.morphologyEx(permissive_u8, cv2.MORPH_OPEN, _OPEN_KERNEL)
+
+    _, labels = cv2.connectedComponents(permissive_opened, connectivity=8)
+    touching_labels = np.unique(labels[seed_dilated > 0])
+    touching_labels = touching_labels[touching_labels > 0]
+    if touching_labels.size == 0:
+        return primary_u8
+
+    merged = np.isin(labels, touching_labels) | (seed_mask > 0)
+    return merged.astype(np.uint8) * 255
 
 
 def compute_court_surface_mask(
@@ -94,6 +139,10 @@ def compute_court_surface_mask(
     ]
     best_type, best_mask, best_frac = max(chromatic, key=lambda item: item[2])
     if best_frac >= MIN_CHROMATIC_SURFACE_FRACTION:
+        if best_type == "wood":
+            merged_u8 = _merge_wood_shadow_glare(hsv, best_mask)
+            merged_frac = float(np.count_nonzero(merged_u8)) / total_px
+            return ("wood", merged_u8, merged_frac, green_frac)
         return (best_type, (best_mask.astype(np.uint8) * 255), best_frac, green_frac)
 
     if best_frac < GRAY_FALLBACK_MAX_CHROMATIC:
@@ -144,6 +193,9 @@ class PitchMaskResult:
     hull_norm: tuple[tuple[float, float], ...] | None
     coverage_ratio: float
     surface_fraction: float
+    solidity: float = 0.0
+    hull_fill_ratio: float = 0.0
+    rejection_reason: str | None = None
 
     def contains_point(self, x_norm: float, y_norm: float) -> bool:
         """Return True when ``(x_norm, y_norm)`` lies inside/on the pitch hull (or fallback)."""
@@ -190,7 +242,10 @@ class PitchMaskResult:
         if self.contains_point(cx, foot_y):
             return True
         if person_foot_margin > 0.0:
-            return self.contains_point(cx, max(0.0, foot_y - person_foot_margin))
+            if self.contains_point(cx, max(0.0, foot_y - person_foot_margin)):
+                return True
+            if self.contains_point(cx, min(1.0, foot_y + person_foot_margin)):
+                return True
         return False
 
 
@@ -220,6 +275,10 @@ def extract_dynamic_pitch_mask(
     *,
     min_contour_area_ratio: float = MIN_SURFACE_FRACTION,
     min_hull_area_ratio: float = MIN_HULL_AREA_RATIO,
+    max_hull_area_ratio: float = MAX_HULL_AREA_RATIO,
+    min_hull_solidity: float = MIN_HULL_SOLIDITY,
+    min_hull_fill_ratio: float = MIN_HULL_FILL_RATIO,
+    min_hull_centroid_y: float = MIN_HULL_CENTROID_Y,
     expand_margin: float = DEFAULT_HULL_EXPAND_MARGIN,
 ) -> PitchMaskResult:
     """Extract the largest valid pitch contour convex hull from ``frame_bgr`` (0 VRAM)."""
@@ -236,24 +295,69 @@ def extract_dynamic_pitch_mask(
     if surface_type == "none":
         return PitchMaskResult(False, "none", None, 0.0, round(surface_frac, 4))
 
-    cleaned = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, _CLOSE_KERNEL)
-    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, _OPEN_KERNEL)
+    # Strip isolated crowd/stand speckles and thin seat bridges before closing court lines.
+    cleaned = cv2.morphologyEx(binary_mask, cv2.MORPH_OPEN, _OPEN_KERNEL)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, _CLOSE_KERNEL)
     contours, _ = cv2.findContours(cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         return PitchMaskResult(False, surface_type, None, 0.0, round(surface_frac, 4))
 
     largest = max(contours, key=cv2.contourArea)
-    contour_area_ratio = float(cv2.contourArea(largest)) / total_px
+    contour_area = float(cv2.contourArea(largest))
+    contour_area_ratio = contour_area / total_px
     if contour_area_ratio < min_contour_area_ratio:
         return PitchMaskResult(
             False, surface_type, None, round(contour_area_ratio, 4), round(surface_frac, 4)
         )
 
     hull = cv2.convexHull(largest)
-    hull_area_ratio = float(cv2.contourArea(hull)) / total_px
+    hull_area = float(cv2.contourArea(hull))
+    hull_area_ratio = hull_area / total_px
     if hull_area_ratio < min_hull_area_ratio or len(hull) < 3:
         return PitchMaskResult(
             False, surface_type, None, round(hull_area_ratio, 4), round(surface_frac, 4)
+        )
+
+    # Guard 1: oversized hull covering virtually the whole frame (crowd/stand/wall shot).
+    if hull_area_ratio > max_hull_area_ratio:
+        return PitchMaskResult(
+            False,
+            surface_type,
+            None,
+            round(hull_area_ratio, 4),
+            round(surface_frac, 4),
+            rejection_reason="crowd_guard:oversized_hull",
+        )
+
+    # Guard 2: concave U/L-shaped stand contours bridging non-court regions.
+    solidity = contour_area / max(1.0, hull_area)
+    if solidity < min_hull_solidity:
+        return PitchMaskResult(
+            False,
+            surface_type,
+            None,
+            round(hull_area_ratio, 4),
+            round(surface_frac, 4),
+            solidity=round(solidity, 4),
+            rejection_reason="crowd_guard:low_solidity",
+        )
+
+    # Guard 3: hollow perimeter rings enclosing a non-court crowd interior.
+    hull_mask = np.zeros((sh, sw), dtype=np.uint8)
+    cv2.fillConvexPoly(hull_mask, hull.astype(np.int32), 255)
+    hull_px = int(np.count_nonzero(hull_mask))
+    inside_px = int(np.count_nonzero(cv2.bitwise_and(cleaned, hull_mask)))
+    hull_fill_ratio = inside_px / max(1, hull_px)
+    if hull_fill_ratio < min_hull_fill_ratio:
+        return PitchMaskResult(
+            False,
+            surface_type,
+            None,
+            round(hull_area_ratio, 4),
+            round(surface_frac, 4),
+            solidity=round(solidity, 4),
+            hull_fill_ratio=round(hull_fill_ratio, 4),
+            rejection_reason="crowd_guard:low_hull_fill",
         )
 
     peri = cv2.arcLength(hull, True)
@@ -268,6 +372,21 @@ def extract_dynamic_pitch_mask(
         )
         for pt in poly_pts
     ]
+
+    # Guard 4: upper-frame banner/stand hulls whose centroid sits far above the playing surface.
+    centroid_y = sum(p[1] for p in pts_norm) / len(pts_norm)
+    if centroid_y < min_hull_centroid_y:
+        return PitchMaskResult(
+            False,
+            surface_type,
+            None,
+            round(hull_area_ratio, 4),
+            round(surface_frac, 4),
+            solidity=round(solidity, 4),
+            hull_fill_ratio=round(hull_fill_ratio, 4),
+            rejection_reason="crowd_guard:upper_frame_hull",
+        )
+
     hull_norm = _expand_hull_from_centroid(pts_norm, expand_margin)
     return PitchMaskResult(
         valid=True,
@@ -275,6 +394,8 @@ def extract_dynamic_pitch_mask(
         hull_norm=hull_norm,
         coverage_ratio=round(hull_area_ratio, 4),
         surface_fraction=round(surface_frac, 4),
+        solidity=round(solidity, 4),
+        hull_fill_ratio=round(hull_fill_ratio, 4),
     )
 
 
@@ -289,6 +410,7 @@ class DynamicPitchMaskTracker:
         self._frames_evaluated = 0
         self._valid_mask_frames = 0
         self._fallback_frames = 0
+        self._crowd_guard_rejected = 0
         self._person_rejected = 0
         self._ball_rejected = 0
         self._surface_counts: dict[str, int] = {}
@@ -300,6 +422,10 @@ class DynamicPitchMaskTracker:
     @property
     def ball_rejected(self) -> int:
         return self._ball_rejected
+
+    @property
+    def crowd_guard_rejected_frames(self) -> int:
+        return self._crowd_guard_rejected
 
     def update(self, frame_bgr: np.ndarray) -> PitchMaskResult:
         if not self._enabled:
@@ -313,6 +439,8 @@ class DynamicPitchMaskTracker:
             )
         else:
             self._fallback_frames += 1
+            if (res.rejection_reason or "").startswith("crowd_guard:"):
+                self._crowd_guard_rejected += 1
         return res
 
     def record_person_rejected(self, count: int = 1) -> None:
@@ -328,6 +456,7 @@ class DynamicPitchMaskTracker:
             "frames_evaluated": self._frames_evaluated,
             "valid_mask_frames": self._valid_mask_frames,
             "fallback_frames": self._fallback_frames,
+            "crowd_guard_rejected_frames": self._crowd_guard_rejected,
             "person_pitch_mask_rejected": self._person_rejected,
             "ball_pitch_mask_rejected": self._ball_rejected,
             "surface_counts": dict(self._surface_counts),
@@ -339,6 +468,7 @@ class DynamicPitchMaskTracker:
         self._frames_evaluated = max(0, int(state.get("frames_evaluated", 0) or 0))
         self._valid_mask_frames = max(0, int(state.get("valid_mask_frames", 0) or 0))
         self._fallback_frames = max(0, int(state.get("fallback_frames", 0) or 0))
+        self._crowd_guard_rejected = max(0, int(state.get("crowd_guard_rejected_frames", 0) or 0))
         self._person_rejected = max(0, int(state.get("person_pitch_mask_rejected", 0) or 0))
         self._ball_rejected = max(0, int(state.get("ball_pitch_mask_rejected", 0) or 0))
         raw_counts = state.get("surface_counts")
@@ -358,6 +488,7 @@ class DynamicPitchMaskTracker:
             "frames_evaluated": self._frames_evaluated,
             "valid_mask_frames": self._valid_mask_frames,
             "fallback_frames": self._fallback_frames,
+            "crowd_guard_rejected_frames": self._crowd_guard_rejected,
             "dominant_surface": dominant,
             "surface_counts": dict(self._surface_counts),
             "person_pitch_mask_rejected": self._person_rejected,

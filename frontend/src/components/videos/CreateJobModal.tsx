@@ -49,6 +49,38 @@ interface CreateJobModalProps {
 
 const IMGSZ_OPTIONS = [640, 960, 1280] as const;
 
+const SAMPLE_FPS_MIN = 0.5;
+const SAMPLE_FPS_MAX = 15;
+const CONF_MIN = 0.05;
+const CONF_MAX = 0.95;
+const DECIMAL_INPUT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+type ParseDecimalResult =
+  | { ok: true; value: number }
+  | { ok: false; reason: "invalid" }
+  | { ok: false; reason: "out_of_range"; clamped: number };
+
+function parseDecimalInRange(raw: string, min: number, max: number): ParseDecimalResult {
+  const trimmed = raw.trim();
+  if (!DECIMAL_INPUT_RE.test(trimmed)) {
+    return { ok: false, reason: "invalid" };
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (num < min || num > max) {
+    return { ok: false, reason: "out_of_range", clamped: Math.min(max, Math.max(min, num)) };
+  }
+  return { ok: true, value: Math.min(max, Math.max(min, num)) };
+}
+
+interface NumericFieldErrors {
+  sampleFps?: string;
+  playerConf?: string;
+  ballConf?: string;
+}
+
 export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -56,9 +88,15 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
   const initialPrefs = useRef(loadCvJobPrefs()).current;
 
   const [sampleFps, setSampleFps] = useState(initialPrefs.sample_fps ?? 5);
+  const [sampleFpsText, setSampleFpsText] = useState(() => String(initialPrefs.sample_fps ?? 5));
   const [imgsz, setImgsz] = useState<number>(initialPrefs.imgsz ?? 640);
   const [playerConf, setPlayerConf] = useState(initialPrefs.player_conf ?? 0.25);
+  const [playerConfText, setPlayerConfText] = useState(() =>
+    String(initialPrefs.player_conf ?? 0.25),
+  );
   const [ballConf, setBallConf] = useState(initialPrefs.ball_conf ?? 0.15);
+  const [ballConfText, setBallConfText] = useState(() => String(initialPrefs.ball_conf ?? 0.15));
+  const [fieldErrors, setFieldErrors] = useState<NumericFieldErrors>({});
   const [startTimeText, setStartTimeText] = useState("");
   const [endTimeText, setEndTimeText] = useState("");
   const [modelName, setModelName] = useState<string>(initialPrefs.model_name ?? "");
@@ -180,8 +218,68 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
     };
   }, [onClose, submitting]);
 
+  const handleNumericBlur = (
+    field: keyof NumericFieldErrors,
+    raw: string,
+    min: number,
+    max: number,
+    errorMessage: string,
+    setNum: (val: number) => void,
+    setText: (val: string) => void,
+  ) => {
+    const parsed = parseDecimalInRange(raw, min, max);
+    if (parsed.ok) {
+      setNum(parsed.value);
+      setText(String(parsed.value));
+      setFieldErrors((prev) => {
+        if (!prev[field]) return prev;
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    } else {
+      setFieldErrors((prev) => ({ ...prev, [field]: errorMessage }));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const fpsRes = parseDecimalInRange(sampleFpsText, SAMPLE_FPS_MIN, SAMPLE_FPS_MAX);
+    const playerRes = parseDecimalInRange(playerConfText, CONF_MIN, CONF_MAX);
+    const ballRes = parseDecimalInRange(ballConfText, CONF_MIN, CONF_MAX);
+    const nextFieldErrors: NumericFieldErrors = {};
+    if (!fpsRes.ok) nextFieldErrors.sampleFps = t.videos.sampleFpsInvalid;
+    if (!playerRes.ok) nextFieldErrors.playerConf = t.videos.playerConfInvalid;
+    if (!ballRes.ok) nextFieldErrors.ballConf = t.videos.ballConfInvalid;
+    if (Object.keys(nextFieldErrors).length > 0 || !fpsRes.ok || !playerRes.ok || !ballRes.ok) {
+      setFieldErrors(nextFieldErrors);
+      return;
+    }
+    const fpsVal = fpsRes.value;
+    const playerVal = playerRes.value;
+    const ballVal = ballRes.value;
+    setFieldErrors({});
+    setSampleFps(fpsVal);
+    setSampleFpsText(String(fpsVal));
+    setPlayerConf(playerVal);
+    setPlayerConfText(String(playerVal));
+    setBallConf(ballVal);
+    setBallConfText(String(ballVal));
+    saveCvJobPrefs({
+      ...(modelName ? { model_name: modelName } : {}),
+      sample_fps: fpsVal,
+      imgsz,
+      player_conf: playerVal,
+      ball_conf: ballVal,
+      ball_tiled_pass: ballTiledPass,
+      dynamic_pitch_mask: dynamicPitchMask,
+      audio_momentum_enabled: audioMomentumEnabled,
+      audio_time_sync_s: audioTimeSyncS,
+      unload_ollama: unloadOllama,
+      roi_polygon: roiPolygon,
+      homography_preset: homographyPreset,
+    });
+
     const parsedStart = parseTimeInputToSeconds(startTimeText);
     const parsedEnd = parseTimeInputToSeconds(endTimeText);
     if (
@@ -204,10 +302,10 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
           : null;
       const job = await createAnalysisJob(video.id, {
         ...(modelName ? { model_name: modelName } : {}),
-        sample_fps: sampleFps,
+        sample_fps: fpsVal,
         imgsz,
-        player_conf: playerConf,
-        ball_conf: ballConf,
+        player_conf: playerVal,
+        ball_conf: ballVal,
         roi_polygon: roiPolygon,
         ...(pitchCal ? { pitch_calibration: pitchCal } : {}),
         ...(ballTiledPass ? { ball_tiled_pass: true } : {}),
@@ -312,14 +410,43 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
             <label className="block space-y-1.5">
               <span className="tpr-kicker block">Sample FPS (0.5 – 15)</span>
               <input
-                type="number"
-                min={0.5}
-                max={15}
-                step={0.5}
-                value={sampleFps}
-                onChange={(e) => setSampleFps(Number(e.target.value))}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={Boolean(fieldErrors.sampleFps)}
+                value={sampleFpsText}
+                onChange={(e) => {
+                  setSampleFpsText(e.target.value);
+                  if (fieldErrors.sampleFps) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.sampleFps;
+                      return next;
+                    });
+                  }
+                }}
+                onBlur={() =>
+                  handleNumericBlur(
+                    "sampleFps",
+                    sampleFpsText,
+                    SAMPLE_FPS_MIN,
+                    SAMPLE_FPS_MAX,
+                    t.videos.sampleFpsInvalid,
+                    setSampleFps,
+                    setSampleFpsText,
+                  )
+                }
                 className="tpr-input w-full rounded-md px-3 py-2 font-mono"
               />
+              {fieldErrors.sampleFps ? (
+                <span
+                  role="alert"
+                  data-testid="sample-fps-error"
+                  className="block text-[11px] text-rose-400"
+                >
+                  {fieldErrors.sampleFps}
+                </span>
+              ) : null}
             </label>
 
             <label className="block space-y-1.5">
@@ -350,27 +477,85 @@ export function CreateJobModal({ video, onClose, onCreated }: CreateJobModalProp
             <label className="block space-y-1.5">
               <span className="tpr-kicker block">Player Confidence (0.05 – 0.95)</span>
               <input
-                type="number"
-                min={0.05}
-                max={0.95}
-                step={0.05}
-                value={playerConf}
-                onChange={(e) => setPlayerConf(Number(e.target.value))}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={Boolean(fieldErrors.playerConf)}
+                value={playerConfText}
+                onChange={(e) => {
+                  setPlayerConfText(e.target.value);
+                  if (fieldErrors.playerConf) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.playerConf;
+                      return next;
+                    });
+                  }
+                }}
+                onBlur={() =>
+                  handleNumericBlur(
+                    "playerConf",
+                    playerConfText,
+                    CONF_MIN,
+                    CONF_MAX,
+                    t.videos.playerConfInvalid,
+                    setPlayerConf,
+                    setPlayerConfText,
+                  )
+                }
                 className="tpr-input w-full rounded-md px-3 py-2 font-mono"
               />
+              {fieldErrors.playerConf ? (
+                <span
+                  role="alert"
+                  data-testid="player-conf-error"
+                  className="block text-[11px] text-rose-400"
+                >
+                  {fieldErrors.playerConf}
+                </span>
+              ) : null}
             </label>
 
             <label className="block space-y-1.5">
               <span className="tpr-kicker block">Ball Confidence (0.05 – 0.95)</span>
               <input
-                type="number"
-                min={0.05}
-                max={0.95}
-                step={0.05}
-                value={ballConf}
-                onChange={(e) => setBallConf(Number(e.target.value))}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={Boolean(fieldErrors.ballConf)}
+                value={ballConfText}
+                onChange={(e) => {
+                  setBallConfText(e.target.value);
+                  if (fieldErrors.ballConf) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.ballConf;
+                      return next;
+                    });
+                  }
+                }}
+                onBlur={() =>
+                  handleNumericBlur(
+                    "ballConf",
+                    ballConfText,
+                    CONF_MIN,
+                    CONF_MAX,
+                    t.videos.ballConfInvalid,
+                    setBallConf,
+                    setBallConfText,
+                  )
+                }
                 className="tpr-input w-full rounded-md px-3 py-2 font-mono"
               />
+              {fieldErrors.ballConf ? (
+                <span
+                  role="alert"
+                  data-testid="ball-conf-error"
+                  className="block text-[11px] text-rose-400"
+                >
+                  {fieldErrors.ballConf}
+                </span>
+              ) : null}
             </label>
           </div>
 

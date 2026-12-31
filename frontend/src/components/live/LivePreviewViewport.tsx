@@ -110,15 +110,31 @@ export function LivePreviewViewport({
             </div>
           )}
 
-          {status?.active && status.source ? (
-            <div className="pointer-events-none absolute top-3 left-3 rounded-md border border-[#303b4a] bg-[#090b0e]/85 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-100">
-              {status.source.label}
-            </div>
-          ) : null}
+          {(status?.active && status.source) || replayPaused ? (
+            <div
+              data-testid="live-viewport-overlay-header"
+              className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2"
+            >
+              {status?.active && status.source ? (
+                <div
+                  data-testid="live-source-label"
+                  title={status.source.label}
+                  className="min-w-0 flex-1 max-w-fit truncate rounded-md border border-[#303b4a] bg-[#090b0e]/85 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-100"
+                >
+                  {status.source.label}
+                </div>
+              ) : (
+                <div className="min-w-0 flex-1" />
+              )}
 
-          {replayPaused ? (
-            <div className="pointer-events-none absolute top-3 right-3 rounded-md border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 font-mono text-[11px] font-semibold tracking-wide text-amber-200">
-              {t.live.replayPausedBadge}
+              {replayPaused ? (
+                <div
+                  data-testid="replay-paused-badge"
+                  className="shrink-0 rounded-md border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 font-mono text-[11px] font-semibold tracking-wide text-amber-200"
+                >
+                  {t.live.replayPausedBadge}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

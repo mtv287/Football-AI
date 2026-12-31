@@ -2,6 +2,31 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [3.1.2] - 2026-12-31 (Indoor Wood Court Pitch Mask, Replay Overlay Layout & Auto-Verify Runtimes)
+### Fixed
+- **Dynamic Pitch Mask Splitting Shadowed/Glare Indoor Wood Courts (`backend/app/cv/pitch_mask.py`):**
+  - Added `_merge_wood_shadow_glare()` invoked only when `best_type == "wood"`: builds a permissive candidate mask for dark/red-brown shadowed wood (`H <= 32` or `H >= 165`, `S: 18–200`, `V: 30–245`) and glossy specular glare (`S <= 30`, `V: 110–250`), opens speckles, and merges **only** 8-connected components touching a gentle 2px dilation of the primary bright wood contour.
+  - Unifies shadowed indoor penalty boxes (e.g., *Thái Sơn Bắc vs Sahako*) with the bright court half while keeping detached upper ad boards and bottom crowd benches excluded. Grass/blue/gray court paths and all 4 crowd-hull guards (`oversized_hull`, `low_solidity`, `low_hull_fill`, `upper_frame_hull`) remain unchanged.
+- **`PAUSED` Badge Overlapping Long Replay Filenames (`frontend/src/components/live/LivePreviewViewport.tsx`):**
+  - Replaced separate absolute overlay badges with a single `inset-x-3 top-3 flex items-center justify-between gap-2` header bar using `min-w-0 flex-1 max-w-fit truncate` (plus `title` tooltip) on the source filename and `shrink-0` on the `PAUSED` badge.
+- **Always Auto-Verify Runtimes on `/runtimes` Entry (`frontend/src/lib/runtimes-context.tsx`, `frontend/src/app/runtimes/page.tsx`):**
+  - Removed `hasCheckedRef` so navigating into `/runtimes` always triggers `checkRuntimes()` even when a previous `report` exists, skipping only while `checking`, `installingId !== null`, or `batchRunning` is active.
+  - Anchored the entry effect to `[ensureChecked]` (with a ref for `t.runtimes.checkErrorTitle`) so locale switches do not cause redundant checks, while keeping previous report, active installs, and `runtime:progress` logs persistent across tab switches.
+### Changed
+- Added targeted unit/component tests (`backend/tests/unit/test_v312_features.py`, `frontend/src/components/__tests__/V312Features.test.tsx`) and expanded `RuntimesPage.test.tsx` (idle re-entry re-verify, in-flight check skip, single-item install skip).
+- Bumped version to **`3.1.2`** across all 5 manifests, workspace lockfile entries, and `scripts/build_release.ps1` (`dist\release-v3.1.2\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
+## [3.1.1] - 2026-12-31 (CreateJobModal Numeric Inputs, Audio Momentum Axis Alignment & Futsal Pitch Mask Tuning)
+### Fixed
+- **Jumping Numeric Inputs in `CreateJobModal.tsx`:** Replaced direct `Number(e.target.value)` updates on `Sample FPS (0.5–15)`, `Player Confidence (0.05–0.95)`, and `Ball Confidence (0.05–0.95)` with draft string states (`sampleFpsText`, `playerConfText`, `ballConfText`) using `type="text"` and `inputMode="decimal"`. Users can freely clear, backspace, and type intermediate decimals (`"0."` → `"0.3"`) with zero cursor jumps or premature `0` resets. Parsing, validation, and clamping run only on `onBlur` or form submit with localized inline EN/VI/JA errors (`sampleFpsInvalid`, `playerConfInvalid`, `ballConfInvalid`) and preserved `localStorage` persistence for valid values.
+- **`AudioMomentumPanel.tsx` X-Axis Start Alignment:** Anchored the SVG momentum domain `[minT, maxT]` directly to the actual sample range instead of forcing `minT = 0`, removing the diagonal ramp from `0:00` when jobs use `[start_s, end_s]` (e.g., starting at `41:05`). Clamped X coordinates onto `[0, svgW]` for safe single-sample rendering and aligned axis start/end labels.
+### Changed
+- **Dynamic Pitch Mask Margin & Crowd-Hull Guard (`backend/app/cv/pitch_mask.py`):**
+  - Expanded active court convex-hull margin (`DEFAULT_HULL_EXPAND_MARGIN: 0.015 → 0.04`) and symmetric vertical foot tolerance (`DEFAULT_PERSON_FOOT_MARGIN: 0.015 → 0.02`) so far-touchline futsal players are no longer clipped.
+  - Reordered morphology (`MORPH_OPEN` before `MORPH_CLOSE`) and added 4 lightweight crowd-hull guards (`oversized_hull > 0.90`, `low_solidity < 0.55`, `low_hull_fill < 0.55`, `upper_frame_hull` centroid y `< 0.35`) falling back safely on stand/banner frames while tracking `crowd_guard_rejected_frames` alongside accurate `person_pitch_mask_rejected` and `ball_pitch_mask_rejected` counters.
+- Added targeted unit/component test suites (`frontend/src/components/__tests__/V311Features.test.tsx`, `backend/tests/unit/test_v311_features.py`).
+- Bumped version to **`3.1.1`** across all 5 manifests, lockfiles, and `scripts/build_release.ps1` (`dist\release-v3.1.1\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [3.1.0] - 2026-12-30 (Dynamic Pitch Mask, Futsal Shot Tuning, Report Recall Clarity, Live Job Timer, Audio Momentum & Optional Vietnamese ASR)
 ### Added
 - **Dynamic Pitch Mask (`backend/app/cv/pitch_mask.py`, 0 VRAM):**

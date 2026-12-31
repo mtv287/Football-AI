@@ -134,26 +134,41 @@ export function AudioMomentumPanel({
   );
   const svgW = 640;
   const svgH = 120;
-  const maxT = timeline.length > 0 ? Math.max(...timeline.map((p) => p.t_s), 1) : 1;
-  const minT = timeline.length > 0 ? Math.min(...timeline.map((p) => p.t_s), 0) : 0;
-  const spanT = Math.max(1, maxT - minT);
+  const { minT, maxT, spanT } = useMemo(() => {
+    const first = timeline[0];
+    if (!first) {
+      return { minT: 0, maxT: 1, spanT: 1 };
+    }
+    let lo = first.t_s;
+    let hi = first.t_s;
+    for (const pt of timeline) {
+      if (pt.t_s < lo) lo = pt.t_s;
+      if (pt.t_s > hi) hi = pt.t_s;
+    }
+    return { minT: lo, maxT: hi, spanT: Math.max(1, hi - lo) };
+  }, [timeline]);
+
+  const toX = (tS: number) => Math.max(0, Math.min(svgW, ((tS - minT) / spanT) * svgW));
 
   const areaPath = useMemo(() => {
-    if (timeline.length === 0) return "";
+    const first = timeline[0];
+    const last = timeline[timeline.length - 1];
+    if (!first || !last) return "";
     const pts = timeline.map((p) => {
-      const x = ((p.t_s - minT) / spanT) * svgW;
+      const x = Math.max(0, Math.min(svgW, ((p.t_s - minT) / spanT) * svgW));
       const y = svgH - 8 - Math.max(0, Math.min(1, p.energy)) * (svgH - 22);
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     });
-    const lastX = (((timeline[timeline.length - 1]?.t_s ?? maxT) - minT) / spanT) * svgW;
-    return `M 0,${svgH - 8} L ${pts.join(" L ")} L ${lastX.toFixed(1)},${svgH - 8} Z`;
-  }, [timeline, minT, spanT, maxT]);
+    const firstX = Math.max(0, Math.min(svgW, ((first.t_s - minT) / spanT) * svgW));
+    const lastX = Math.max(0, Math.min(svgW, ((last.t_s - minT) / spanT) * svgW));
+    return `M ${firstX.toFixed(1)},${svgH - 8} L ${pts.join(" L ")} L ${lastX.toFixed(1)},${svgH - 8} Z`;
+  }, [timeline, minT, spanT]);
 
   const linePoints = useMemo(
     () =>
       timeline
         .map((p) => {
-          const x = ((p.t_s - minT) / spanT) * svgW;
+          const x = Math.max(0, Math.min(svgW, ((p.t_s - minT) / spanT) * svgW));
           const y = svgH - 8 - Math.max(0, Math.min(1, p.energy)) * (svgH - 22);
           return `${x.toFixed(1)},${y.toFixed(1)}`;
         })
@@ -222,16 +237,21 @@ export function AudioMomentumPanel({
                   role="img"
                   aria-label={t.cvUpgrades.audioMomentumTitle}
                 >
-                  <path d={areaPath} fill="rgba(16, 185, 129, 0.16)" />
+                  <path
+                    data-testid="audio-momentum-area"
+                    d={areaPath}
+                    fill="rgba(16, 185, 129, 0.16)"
+                  />
                   <polyline
+                    data-testid="audio-momentum-line"
                     fill="none"
                     stroke="rgb(52, 211, 153)"
                     strokeWidth="1.75"
                     points={linePoints}
                   />
                   {adjustedPeaks.map((pk) => {
-                    const rawX = ((pk.raw_timestamp_s - minT) / spanT) * svgW;
-                    const syncX = ((pk.adjusted_synced_s - minT) / spanT) * svgW;
+                    const rawX = toX(pk.raw_timestamp_s);
+                    const syncX = toX(pk.adjusted_synced_s);
                     const y = svgH - 8 - Math.max(0, Math.min(1, pk.intensity)) * (svgH - 22);
                     return (
                       <g key={pk.raw_timestamp_s}>
@@ -250,9 +270,9 @@ export function AudioMomentumPanel({
                   })}
                 </svg>
                 <div className="mt-1 flex justify-between font-mono text-[10.5px] text-[#788496] tabular-nums">
-                  <span>{formatDuration(minT)}</span>
+                  <span data-testid="audio-axis-start">{formatDuration(minT)}</span>
                   <span>{t.cvUpgrades.timeSyncHint}</span>
-                  <span>{formatDuration(maxT)}</span>
+                  <span data-testid="audio-axis-end">{formatDuration(maxT)}</span>
                 </div>
               </div>
             ) : null}

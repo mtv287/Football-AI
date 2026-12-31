@@ -166,5 +166,16 @@
 - [ ] **Ensemble ML + Calibration (`XGBoost` / Logistic Regression, `Brier Score`, `Log Loss`):** Gated on collecting at least ~20–50 ground-truth labeled Vietnamese futsal matches.
 - [ ] **ONNX / TensorRT Export:** Final inference-speed pass once measured bottlenecks justify model export.
 
-## Backlog (v3.0.1+ — Polish)
-- [ ] **Live elapsed timer & total run duration on `CV Analysis Jobs` (`/videos`, `/videos/job`):** Show a ticking elapsed clock while a job is `running` (e.g., `04:12`) and the total duration once `paused` / `succeeded` / `failed` (e.g., `12m 34s`) so users always know how long a job has been running or took to finish.
+## Backlog (v3.1.1 — Futsal & Audio Polish)
+- [x] **Fix jumping numeric inputs in `CreateJobModal.tsx` (`Sample FPS`, `Player Confidence`, `Ball Confidence`):** Currently `onChange={(e) => setX(Number(e.target.value))}` turns `""` into `0` and strips `"0."` mid-typing, making backspace/decimal editing jump. Keep draft strings in state (`sampleFpsText`, `playerConfText`, `ballConfText`) with `inputMode="decimal"`, and parse/clamp only on `onBlur` or form submit (with inline validation error if out of range).
+- [x] **Fix `AudioMomentumPanel.tsx` X-axis start alignment:** Start the SVG momentum timeline at the first sample timestamp (e.g., `41:05`) when a job uses `[start_s, end_s]`, instead of drawing a diagonal ramp from `0:00`.
+- [x] **Tune `Dynamic Pitch Mask` margin (`pitch_mask.py`):** Gently expand the court boundary margin (~3–5%) so far-touchline futsal players aren't clipped (lifting `p50` from `4` toward `~8–10`), and guard against crowd-frame convex hulls (`max 53` spike).
+- [ ] **Cross `25%` ball recall gate for `Estimated Passes`:** Validate with an imported 4-class fine-tuned football/futsal `.pt` model (and/or `ball_tiled_pass`) on *Thái Sơn Bắc vs Sahako* to move `ball analytics` from `Limited` (`18.6%`) to `Reliable` (`>= 25%`).
+
+## Backlog (v3.1.2 — Indoor Court Mask, Runtimes & Replay UI Fix — Completed)
+- [x] **Fix `Dynamic Pitch Mask` splitting shadowed/glare indoor wood courts (`pitch_mask.py`):** In *Thái Sơn Bắc vs Sahako*, `wood_mask` (`H: 8–28, S: 25–160, V: 80–245`) drops the shadowed/glossy left penalty area (dark brown/red-brown `V < 80`, glare `S < 25`), causing the hull to cut the court in half and discard the GK, defenders, attackers, and ball. Fix by merging adjacent shadowed/low-saturation court pixels connected to the primary wood region (plus relaxing `wood` `V`/`H` bounds and adding a safe hull check) while still excluding the bottom crowd and upper ad boards.
+- [x] **Fix `PAUSED` badge overlapping long replay filenames (`LivePreviewViewport.tsx`):** Give the replay overlay title bar proper flex spacing / `min-w-0 truncate` / right padding so the `PAUSED` pill never overlaps long filenames.
+- [x] **Always re-verify runtimes on `/runtimes` tab visit (`runtimes-context.tsx`, `runtimes/page.tsx`):** Trigger `checkRuntimes()` automatically every time the user enters `/runtimes` (even if `report !== null` from an earlier visit), while preserving any active install state and `runtime:progress` logs in the shell context (skip auto-recheck only if a check/install is already in progress).
+
+## Backlog (v3.0.1+ — Polish — Completed in v3.1.0)
+- [x] **Live elapsed timer & total run duration on `CV Analysis Jobs` (`/videos`, `/videos/job`):** Show a ticking elapsed clock while a job is `running` (e.g., `04:12`) and the total duration once `paused` / `succeeded` / `failed` (e.g., `12m 34s`) so users always know how long a job has been running or took to finish.

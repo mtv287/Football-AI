@@ -462,4 +462,172 @@ describe("RuntimesPage", () => {
       expect(tauri.openRuntimeFolder).toHaveBeenCalledWith("python");
     });
   });
+
+  it("auto-verifies runtimes on every /runtimes re-entry when idle while keeping previous report visible", async () => {
+    let resolveSecondCheck: ((r: RuntimeCheckReport) => void) | null = null;
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "managed",
+      url: "http://127.0.0.1:8000",
+      version: "3.1.2",
+      message: null,
+    });
+    vi.mocked(tauri.checkRuntimes)
+      .mockResolvedValueOnce(MISSING_REPORT)
+      .mockImplementationOnce(
+        () =>
+          new Promise<RuntimeCheckReport>((resolve) => {
+            resolveSecondCheck = resolve;
+          }),
+      );
+
+    const { rerender } = render(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    expect(await screen.findByText("1/4 Verified")).toBeInTheDocument();
+    expect(tauri.checkRuntimes).toHaveBeenCalledTimes(1);
+
+    // Navigate away and back while idle -> must trigger checkRuntimes() again.
+    rerender(
+      <RuntimesProvider>
+        <div>Other Tab</div>
+      </RuntimesProvider>,
+    );
+    expect(screen.getByText("Other Tab")).toBeInTheDocument();
+
+    rerender(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    await waitFor(() => {
+      expect(tauri.checkRuntimes).toHaveBeenCalledTimes(2);
+    });
+    // Previous report stays visible during refresh.
+    expect(screen.getByText("1/4 Verified")).toBeInTheDocument();
+
+    act(() => {
+      resolveSecondCheck?.(ALL_READY_REPORT);
+    });
+    expect(await screen.findByText("4/4 Verified")).toBeInTheDocument();
+  });
+
+  it("skips duplicate checkRuntimes call when re-entering /runtimes while a check is in flight", async () => {
+    let resolveFirstCheck: ((r: RuntimeCheckReport) => void) | null = null;
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "managed",
+      url: "http://127.0.0.1:8000",
+      version: "3.1.2",
+      message: null,
+    });
+    vi.mocked(tauri.checkRuntimes).mockImplementation(
+      () =>
+        new Promise<RuntimeCheckReport>((resolve) => {
+          resolveFirstCheck = resolve;
+        }),
+    );
+
+    const { rerender } = render(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    await waitFor(() => {
+      expect(tauri.checkRuntimes).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch away and return while first check is still running.
+    rerender(
+      <RuntimesProvider>
+        <div>Other Tab</div>
+      </RuntimesProvider>,
+    );
+    rerender(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    expect(tauri.checkRuntimes).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      resolveFirstCheck?.(ALL_READY_REPORT);
+    });
+    expect(await screen.findByText("4/4 Verified")).toBeInTheDocument();
+  });
+
+  it("skips checkRuntimes when re-entering /runtimes during a single-item install and keeps logs", async () => {
+    let progressHandler: ((ev: RuntimeProgressEvent) => void) | null = null;
+    let resolveInstall: ((r: RuntimeCheckReport) => void) | null = null;
+    vi.mocked(tauri.isTauriDesktop).mockReturnValue(true);
+    vi.mocked(tauri.listenRuntimeProgress).mockImplementation(async (cb) => {
+      progressHandler = cb;
+      return () => {};
+    });
+    vi.mocked(tauri.getBackendStatus).mockResolvedValue({
+      mode: "managed",
+      url: "http://127.0.0.1:8000",
+      version: "3.1.2",
+      message: null,
+    });
+    vi.mocked(tauri.checkRuntimes).mockResolvedValue(MISSING_REPORT);
+    vi.mocked(tauri.installRuntime).mockImplementation(
+      () =>
+        new Promise<RuntimeCheckReport>((resolve) => {
+          resolveInstall = resolve;
+        }),
+    );
+
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    await screen.findByText("Recommended for your GPU");
+    expect(tauri.checkRuntimes).toHaveBeenCalledTimes(1);
+
+    const row = screen.getByTestId("runtime-row-backend_venv");
+    const installBtn = row.querySelector("button")!;
+    await user.click(installBtn);
+
+    act(() => {
+      progressHandler?.({
+        id: "backend_venv",
+        stage: "pip",
+        line: "Single install log line",
+        stream: "stdout",
+        done: false,
+        ok: null,
+      });
+    });
+
+    // Switch away and back while single install is active.
+    rerender(
+      <RuntimesProvider>
+        <div>Other Tab</div>
+      </RuntimesProvider>,
+    );
+    rerender(
+      <RuntimesProvider>
+        <RuntimesPage />
+      </RuntimesProvider>,
+    );
+
+    expect(tauri.checkRuntimes).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("runtime-log-output")).toHaveTextContent("Single install log line");
+    expect(screen.getByTestId("runtime-row-backend_venv")).toHaveTextContent("Installing");
+
+    act(() => {
+      resolveInstall?.(ALL_READY_REPORT);
+    });
+    expect(await screen.findByText("4/4 Verified")).toBeInTheDocument();
+  });
 });
