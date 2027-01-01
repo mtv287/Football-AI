@@ -625,6 +625,16 @@ export function resumeJob(jobId: string, signal?: AbortSignal): Promise<JobRespo
   });
 }
 
+export function deleteJob(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<{ deleted: boolean; id: string; previous_status: string }> {
+  return requestJson<{ deleted: boolean; id: string; previous_status: string }>(
+    `/api/v1/jobs/${encodeSeg(jobId)}`,
+    { method: "DELETE", signal },
+  );
+}
+
 export function getJobResults(
   jobId: string,
   params?: { frame_from?: number; frame_to?: number; limit?: number; offset?: number },

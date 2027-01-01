@@ -109,10 +109,10 @@ class BallTemporalFilter:
         self,
         *,
         sample_fps: float = 5.0,
-        min_area_ratio: float = 0.00003,
+        min_area_ratio: float = 0.000018,
         max_area_ratio: float = 0.0045,
-        min_aspect: float = 0.55,
-        max_aspect: float = 1.80,
+        min_aspect: float = 0.48,
+        max_aspect: float = 2.10,
         max_speed_norm_per_s: float = 1.35,
         cold_start_conf: float = 0.25,
         alpha: float = 0.65,
@@ -201,6 +201,27 @@ class BallTemporalFilter:
             ball_pitch_mask_rejected=self._pitch_mask_rejected,
             ball_predicted_detections=self._predicted,
         )
+
+    def load_stats(self, data: dict[str, int | float | str | None]) -> None:
+        """Restore persisted filter counters when resuming a paused CV job."""
+        def _nonneg_int(key: str) -> int:
+            val = data.get(key)
+            if isinstance(val, bool) or val is None:
+                return 0
+            try:
+                return max(0, int(val))
+            except (TypeError, ValueError):
+                return 0
+
+        self._raw = _nonneg_int("ball_raw_detections")
+        self._accepted = _nonneg_int("ball_accepted_detections")
+        self._outliers_rejected = _nonneg_int("ball_outliers_rejected")
+        self._size_rejected = _nonneg_int("ball_size_rejected")
+        self._conf_rejected = _nonneg_int("ball_conf_rejected")
+        self._overlap_rejected = _nonneg_int("ball_overlap_rejected")
+        self._roi_rejected = _nonneg_int("ball_roi_rejected")
+        self._pitch_mask_rejected = _nonneg_int("ball_pitch_mask_rejected")
+        self._predicted = _nonneg_int("ball_predicted_detections")
 
     def _is_plausible_box(self, det: RawDetection, width: int, height: int) -> bool:
         x1, y1, x2, y2 = det.bbox

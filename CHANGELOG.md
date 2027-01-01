@@ -2,6 +2,31 @@
 
 All notable changes to FOOTBALL AI are documented here.
 
+## [3.1.4] - 2027-01-01 (Cancel/Delete CV Jobs, Resume Telemetry Accumulation & Lower-Edge Pitch Mask)
+### Added
+- **Cancel / Delete CV Jobs (`DELETE /api/v1/jobs/{job_id}`, `/videos`, `/videos/job`):**
+  - Added `list_heatmap_relpaths_for_job()` and `delete_job()` in `backend/app/storage/repository.py`, `JobManager.delete()` in `backend/app/cv/jobs.py` (cancels active/queued tasks safely without overwriting status after delete), and `DELETE /api/v1/jobs/{job_id}` in `backend/app/api/videos.py` (removes orphaned heatmap PNGs & DB rows atomically via CASCADE/RAG triggers so accidental jobs no longer get stuck or block video relink/delete).
+  - Added `deleteJob()` in `frontend/src/lib/api.ts`, EN/VI/JA strings in `frontend/src/lib/i18n.ts`, and confirm-guarded **Cancel / Delete** buttons in `frontend/src/app/videos/page.tsx` and `frontend/src/app/videos/job/page.tsx`.
+### Fixed
+- **Resume Telemetry Accumulation (`backend/app/cv/ball_tracker.py`, `backend/app/cv/pipeline.py`):**
+  - Added `BallTemporalFilter.load_stats()` and saved/restored `elapsed_s` and `ball_filter_stats` in `checkpoint_json` so resumed CV jobs report accurate cumulative `elapsed_s`, `processing_fps`, and all 9 `BallFilterStats` counters.
+- **Unexpanded Lower Court Edge (`backend/app/cv/pitch_mask.py`):**
+  - Kept `_expand_hull_from_centroid()` expanding upper/side edges outward (`0.04`) while leaving the lower court edge (`dy > 0.0`) unexpanded so substitutes and coaches standing just below the touchline are not pulled into the mask.
+- Added targeted tests (`backend/tests/unit/test_v314_features.py`, `frontend/src/components/__tests__/V314Features.test.tsx`) and bumped all 5 manifests and `scripts/build_release.ps1` to **`3.1.4`**.
+
+## [3.1.3] - 2026-12-31 (Dynamic Pitch Mask Surface Ranking, Runner-Up Fallback & Futsal Ball Gate)
+### Fixed
+- **Dynamic Pitch Mask Surface Ranking & Runner-Up Fallback (`backend/app/cv/pitch_mask.py`):**
+  - Added lower-frame weighted ranking (`_surface_rank_score()`: `0.35 * full_frac + 0.65 * lower_frac` for `y > 0.35`) in `_rank_court_surface_candidates()` so upper-frame green curtains, banners, and stadium seats cannot outrank the active playing surface below.
+  - Evaluated `wood` via `_merge_wood_shadow_glare()` during candidate ranking (keeping raw `wood_frac >= 0.12` eligibility to match v3.1.2 and prevent warm-strip bleed into gray concrete or white shirts, without regressing grass, blue/cyan, or gray courts).
+  - Updated `extract_dynamic_pitch_mask()` to iterate eligible candidates in descending score order via `_evaluate_surface_candidate()`, automatically falling back to the runner-up surface (e.g., `green` → `wood` / `blue_cyan`) when the top candidate fails a `crowd_guard` instead of aborting with `valid=False`.
+  - Preserved candidate eligibility gating on full-frame `surface_frac >= 0.12` (so upper-frame banners still trip `crowd_guard:upper_frame_hull`), kept gray fallback disabled when chromatic candidates exist, and preserved all 4 crowd-hull guards, `DEFAULT_HULL_EXPAND_MARGIN` (`0.04`), and interior-hole integrity (`seed_mask = cv2.bitwise_and(cleaned, outer_mask)`).
+### Changed
+- **Futsal Small/Motion-Blurred Ball Size Gate (`backend/app/cv/ball_tracker.py`):**
+  - Relaxed `min_area_ratio` (`0.00003 → 0.000018`) and aspect ratio (`0.55–1.80 → 0.48–2.10`) to recover small/motion-blurred futsal balls at `1280px` while keeping `max_area_ratio` (`0.0045`), player head/torso overlap suppression, velocity/jump bounds, Kalman smoothing, and all 9 `BallFilterStats` provenance keys unchanged.
+- Added targeted unit tests (`backend/tests/unit/test_v313_features.py`) and updated `test_v312_features.py` version assertion to `>= (3, 1, 2)`.
+- Bumped version to **`3.1.3`** across all 5 manifests, workspace lockfile entries, and `scripts/build_release.ps1` (`dist\release-v3.1.3\FootballAI-win64x.zip` + `SHA256SUMS.txt`).
+
 ## [3.1.2] - 2026-12-31 (Indoor Wood Court Pitch Mask, Replay Overlay Layout & Auto-Verify Runtimes)
 ### Fixed
 - **Dynamic Pitch Mask Splitting Shadowed/Glare Indoor Wood Courts (`backend/app/cv/pitch_mask.py`):**

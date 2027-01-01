@@ -162,6 +162,7 @@ class JobManager:
         self._job_tasks: dict[str, asyncio.Task[None]] = {}
         self._job_locks: dict[str, asyncio.Lock] = {}
         self._pausing_jobs: set[str] = set()
+        self._deleting_jobs: set[str] = set()
         self._inflight = 0
 
     def _job_lock(self, job_id: str) -> asyncio.Lock:
@@ -300,6 +301,28 @@ class JobManager:
                 raise KeyError(job_id)
             return updated
 
+    async def delete(self, job_id: str) -> tuple[JobRecord, list[str]]:
+        """Cancel any active/queued task and delete a CV job and its DB rows atomically."""
+        async with self._job_lock(job_id):
+            job = await asyncio.to_thread(self._repo.get_job, job_id)
+            if job is None:
+                raise KeyError(job_id)
+            self._deleting_jobs.add(job_id)
+            try:
+                task = self._job_tasks.get(job_id)
+                if task is not None and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                heatmap_relpaths = await asyncio.to_thread(
+                    self._repo.list_heatmap_relpaths_for_job, job_id
+                )
+                deleted = await asyncio.to_thread(self._repo.delete_job, job_id)
+                if deleted is None:
+                    raise KeyError(job_id)
+                return (deleted, heatmap_relpaths)
+            finally:
+                self._deleting_jobs.discard(job_id)
+
     async def _unload_ollama_safely(self) -> None:
         """Briefly coordinate with ``llm_limiter`` so we do not evict an active chat request."""
         if self._llm_limiter is None:
@@ -334,6 +357,8 @@ class JobManager:
                             _clean_log_line(str(idx_exc)),
                         )
         except asyncio.CancelledError:
+            if job_id in self._deleting_jobs:
+                raise
             if job_id in self._pausing_jobs:
                 await asyncio.to_thread(self._repo.mark_job_paused, job_id)
             else:

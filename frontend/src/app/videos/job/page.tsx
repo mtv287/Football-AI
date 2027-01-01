@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Bot, FileText, Pause, Play, RefreshCw } from "lucide-react";
+import { Bot, FileText, Pause, Play, RefreshCw, Trash2 } from "lucide-react";
 import {
   ApiError,
   createReport,
+  deleteJob,
   getCVTacticalSummary,
   getJob,
   getJobResults,
@@ -52,7 +53,7 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
     jobId ? null : "Missing CV job identifier in URL.",
   );
   const [creatingReport, setCreatingReport] = useState(false);
-  const [actionBusy, setActionBusy] = useState<"pausing" | "resuming" | null>(null);
+  const [actionBusy, setActionBusy] = useState<"pausing" | "resuming" | "deleting" | null>(null);
 
   const coreCtrlRef = useRef<AbortController | null>(null);
   const detCtrlRef = useRef<AbortController | null>(null);
@@ -211,6 +212,22 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
     }
   };
 
+  const handleDelete = async () => {
+    if (!jobId) return;
+    if (typeof window !== "undefined" && !window.confirm(t.videos.confirmDeleteJob)) {
+      return;
+    }
+    setError(null);
+    setActionBusy("deleting");
+    try {
+      await deleteJob(jobId);
+      router.push("/videos");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete job");
+      setActionBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#232b36] pb-5">
@@ -254,6 +271,21 @@ function JobDetailContent({ jobId }: { jobId: string | null }) {
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               {actionBusy === "resuming" ? t.videos.resumingBtn : t.videos.resumeJobBtn}
+            </button>
+          ) : null}
+          {jobId && job ? (
+            <button
+              type="button"
+              disabled={actionBusy !== null}
+              onClick={() => void handleDelete()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition-colors duration-150 hover:bg-rose-500/20 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {actionBusy === "deleting"
+                ? t.videos.deletingJobBtn
+                : job.status === "queued" || job.status === "running"
+                  ? t.videos.cancelJobBtn
+                  : t.videos.deleteJobBtn}
             </button>
           ) : null}
           <button

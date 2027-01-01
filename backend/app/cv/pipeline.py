@@ -567,6 +567,7 @@ def run_analysis_pipeline(
     pitch_cluster_frames = 0
     last_frame_idx = -1
     last_timestamp_s = 0.0
+    prior_elapsed_s = 0.0
     resume_count = 0
 
     if resume_job is not None and (
@@ -583,8 +584,19 @@ def run_analysis_pipeline(
         roi_filtered_out = max(0, int(ckpt.get("roi_filtered_out", 0) or 0))
         pitch_cluster_frames = max(0, int(ckpt.get("pitch_cluster_frames", 0) or 0))
         last_timestamp_s = float(ckpt.get("last_timestamp_s", 0.0) or 0.0)
+        prior_elapsed_raw = ckpt.get("elapsed_s", 0.0)
+        if not isinstance(prior_elapsed_raw, bool):
+            try:
+                val = float(prior_elapsed_raw or 0.0)
+                if math.isfinite(val) and val > 0.0:
+                    prior_elapsed_s = val
+            except (TypeError, ValueError):
+                prior_elapsed_s = 0.0
         resume_count = max(0, int(ckpt.get("resume_count", 0) or 0)) + 1
         team_clf.load_checkpoint(ckpt)
+        bf_stats = ckpt.get("ball_filter_stats")
+        if isinstance(bf_stats, dict):
+            ball_filter.load_stats(bf_stats)
         seg_state = ckpt.get("shot_segmentation_state")
         if isinstance(seg_state, dict):
             segmenter.load_state(seg_state)
@@ -616,6 +628,8 @@ def run_analysis_pipeline(
             "roi_filtered_out": roi_filtered_out,
             "pitch_cluster_frames": pitch_cluster_frames,
             "last_timestamp_s": round(last_timestamp_s, 4),
+            "elapsed_s": round(prior_elapsed_s + max(0.0, time.perf_counter() - started), 2),
+            "ball_filter_stats": ball_filter.stats().to_dict(),
             "shot_segmentation_state": segmenter.export_state(),
             "dynamic_pitch_mask_state": pitch_mask_tracker.export_state(),
             "resume_count": resume_count,
@@ -872,7 +886,7 @@ def run_analysis_pipeline(
         team_by_track=team_by_track,
     )
 
-    elapsed_s = round(time.perf_counter() - started, 2)
+    elapsed_s = round(prior_elapsed_s + max(0.0, time.perf_counter() - started), 2)
     peak_vram_fn = getattr(analyzer, "peak_vram_mb", None)
     b_stats = ball_filter.stats().to_dict()
     return {

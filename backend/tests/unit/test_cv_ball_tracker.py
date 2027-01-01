@@ -18,7 +18,7 @@ def test_ball_filter_rejects_oversized_tiny_and_elongated_false_positives() -> N
         flt.filter_frame([_ball(500, 500, size=100)], timestamp_s=0.0, width=1000, height=1000)
         == []
     )
-    # Tiny box (2x2 on 1000x1000 = 0.000004 < 0.00003)
+    # Tiny box (2x2 on 1000x1000 = 0.000004 < 0.000018)
     assert (
         flt.filter_frame([_ball(500, 500, size=2)], timestamp_s=0.1, width=1000, height=1000)
         == []

@@ -702,6 +702,25 @@ async def pause_analysis_job(job_id: UUID, request: Request) -> JobResponse:
     return _job_resp(job)
 
 
+@router.delete("/jobs/{job_id}")
+async def delete_analysis_job(job_id: UUID, request: Request) -> dict[str, Any]:
+    """Cancel if active/queued and delete a CV job plus orphaned heatmap PNG artifacts."""
+    jid = str(job_id)
+    settings = request.app.state.settings
+    try:
+        deleted, heatmap_relpaths = await request.app.state.job_manager.delete(jid)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="job not found") from exc
+    for rel in heatmap_relpaths:
+        try:
+            await asyncio.to_thread(
+                delete_quietly, safe_resolve_under(settings.heatmaps_dir, rel)
+            )
+        except ValueError:
+            pass
+    return {"deleted": True, "id": deleted.id, "previous_status": deleted.status}
+
+
 @router.post("/jobs/{job_id}/resume", response_model=JobResponse, status_code=202)
 async def resume_analysis_job(job_id: UUID, request: Request) -> JobResponse:
     """Resume a paused CV job from its saved checkpoint without duplicating frames."""

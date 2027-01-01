@@ -136,7 +136,7 @@ def test_non_wood_surfaces_do_not_regress() -> None:
 
 
 def test_v312_version_schema_and_zero_torch(tmp_path) -> None:
-    assert __version__ == "3.1.2"
+    assert tuple(int(p) for p in __version__.split(".")) >= (3, 1, 2)
     assert SCHEMA_VERSION == 6
     settings = Settings(
         _env_file=None,

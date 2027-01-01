@@ -15,7 +15,7 @@ import {
   ScanText,
   Trash2,
 } from "lucide-react";
-import { deleteVideo, listJobs, listVideos, pauseJob, resumeJob } from "@/lib/api";
+import { deleteJob, deleteVideo, listJobs, listVideos, pauseJob, resumeJob } from "@/lib/api";
 import {
   formatBytes,
   formatDateTime,
@@ -134,6 +134,22 @@ export default function VideosLabPage() {
     setJobBusyId(jobId);
     try {
       await resumeJob(jobId);
+      void refresh(false);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setJobBusyId(null);
+    }
+  };
+
+  const handleDeleteJob = async (jobId: string) => {
+    if (typeof window !== "undefined" && !window.confirm(t.videos.confirmDeleteJob)) {
+      return;
+    }
+    setMediaError(null);
+    setJobBusyId(jobId);
+    try {
+      await deleteJob(jobId);
       void refresh(false);
     } catch (err) {
       setMediaError(err instanceof Error ? err.message : String(err));
@@ -442,6 +458,19 @@ export default function VideosLabPage() {
                           {jobBusyId === job.id ? t.videos.resumingBtn : t.videos.resumeJobBtn}
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        disabled={jobBusyId === job.id}
+                        onClick={() => void handleDeleteJob(job.id)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition-colors duration-150 hover:bg-rose-500/20 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {jobBusyId === job.id
+                          ? t.videos.deletingJobBtn
+                          : job.status === "queued" || job.status === "running"
+                            ? t.videos.cancelJobBtn
+                            : t.videos.deleteJobBtn}
+                      </button>
                       <Link
                         href={detailHref}
                         className="inline-flex items-center gap-1.5 rounded-md border border-[#232b36] bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors duration-150 hover:border-[#303b4a] hover:bg-[#1d242e]"

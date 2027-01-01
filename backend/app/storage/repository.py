@@ -124,7 +124,9 @@ class AnalysisRepository(Protocol):
     ) -> VideoRecord | None: ...
     def has_active_jobs(self, video_id: str) -> bool: ...
     def list_job_heatmap_relpaths(self, video_id: str) -> list[str]: ...
+    def list_heatmap_relpaths_for_job(self, job_id: str) -> list[str]: ...
     def delete_video(self, video_id: str) -> VideoRecord | None: ...
+    def delete_job(self, job_id: str) -> JobRecord | None: ...
     def create_job(self, job: JobRecord) -> None: ...
     def get_job(self, job_id: str) -> JobRecord | None: ...
     def list_jobs(self, *, video_id: str | None = None, limit: int = 50) -> list[JobRecord]: ...
@@ -415,6 +417,31 @@ class SQLiteAnalysisRepository:
                 (video_id,),
             ).fetchall()
         return [str(r[0]) for r in rows if r[0]]
+
+    def list_heatmap_relpaths_for_job(self, job_id: str) -> list[str]:
+        with open_connection(self.db_path, readonly=True) as conn:
+            rows = conn.execute(
+                "SELECT png_relpath FROM heatmaps WHERE job_id = ?",
+                (job_id,),
+            ).fetchall()
+        return [str(r[0]) for r in rows if r[0]]
+
+    def delete_job(self, job_id: str) -> JobRecord | None:
+        with open_connection(self.db_path) as conn:
+            row = conn.execute(
+                """
+                SELECT id, video_id, status, progress, stage, frames_total, frames_processed,
+                       last_frame_idx, checkpoint_json, config_json, provenance_json, error_code,
+                       error_message, unload_ollama, created_at, started_at, finished_at
+                FROM analysis_jobs WHERE id = ?
+                """,
+                (job_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            record = _row_to_job(row)
+            conn.execute("DELETE FROM analysis_jobs WHERE id = ?", (job_id,))
+        return record
 
     def delete_video(self, video_id: str) -> VideoRecord | None:
         with open_connection(self.db_path) as conn:
